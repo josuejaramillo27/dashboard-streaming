@@ -4077,7 +4077,7 @@ body {
         margin: 0 auto !important;
     }
 
-    .portal-platforms-grid>div {
+    .portal-platforms-grid > div {
         flex: 1 1 0 !important;
         max-width: 320px !important;
     }
