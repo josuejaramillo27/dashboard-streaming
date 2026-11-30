@@ -1210,19 +1210,29 @@
     </div>
 
     <!-- PORTAL DE CONSULTAS EXTERNAS -->
-    <div id="externalQueryPortal" style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; align-items: center; justify-content: center; background: transparent; z-index: 9999;">
-        <div style="background: var(--mac-surface); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); border: 1px solid var(--mac-border); padding: 40px; border-radius: 24px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3); text-align: center; width: 90%; max-width: 400px; position: relative;">
-            <button onclick="window.logoutExternalUser()" style="position: absolute; top: 15px; right: 15px; background: rgba(255,59,48,0.1); color: var(--mac-red); border: none; padding: 6px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; cursor: pointer; transition: 0.2s; width: auto;"><i class='bx bx-log-out'></i> Salir</button>
-            <img id="externalPortalLogo" src="AGC.png" style="width: 80px; height: 80px; border-radius: 16px; margin-bottom: 20px; object-fit: contain;">
+    <div id="externalQueryPortal"
+        style="display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; align-items: center; justify-content: center; background: transparent; z-index: 9999;">
+        <div
+            style="background: var(--mac-surface); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); border: 1px solid var(--mac-border); padding: 40px; border-radius: 24px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3); text-align: center; width: 90%; max-width: 400px; position: relative;">
+            <button onclick="window.logoutExternalUser()"
+                style="position: absolute; top: 15px; right: 15px; background: rgba(255,59,48,0.1); color: var(--mac-red); border: none; padding: 6px 12px; border-radius: 12px; font-size: 12px; font-weight: bold; cursor: pointer; transition: 0.2s; width: auto;"><i
+                    class='bx bx-log-out'></i> Salir</button>
+            <img id="externalPortalLogo" src="AGC.png"
+                style="width: 80px; height: 80px; border-radius: 16px; margin-bottom: 20px; object-fit: contain;">
             <h2 style="color: var(--mac-text-main); margin: 0 0 10px 0; font-size: 24px;">Portal de Consultas</h2>
-            <p id="externalPortalSellerName" style="color: var(--mac-text-secondary); margin-bottom: 25px; font-size: 14px;">Inicia sesión para ejecutar tu consulta</p>
+            <p id="externalPortalSellerName"
+                style="color: var(--mac-text-secondary); margin-bottom: 25px; font-size: 14px;">Inicia sesión para
+                ejecutar tu consulta</p>
 
             <div id="externalLoginForm">
-                <input type="text" id="externalUsername" placeholder="Nombre de Usuario" style="width: 85%; max-width: 320px; margin: 0 auto 20px auto; display: block; padding: 14px; border-radius: 12px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 15px; box-sizing: border-box; outline: none;">
-                <button class="btn-primary" onclick="window.verifyExternalUser()" style="width: 85%; max-width: 320px; margin: 0 auto; display: block; padding: 14px; border-radius: 12px; font-size: 16px; font-weight: bold; background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%); border: none;">Ingresar</button>
+                <input type="text" id="externalUsername" placeholder="Nombre de Usuario"
+                    style="width: 85%; max-width: 320px; margin: 0 auto 20px auto; display: block; padding: 14px; border-radius: 12px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 15px; box-sizing: border-box; outline: none;">
+                <button class="btn-primary" onclick="window.verifyExternalUser()"
+                    style="width: 85%; max-width: 320px; margin: 0 auto; display: block; padding: 14px; border-radius: 12px; font-size: 16px; font-weight: bold; background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%); border: none;">Ingresar</button>
             </div>
 
-            <div id="externalActionContainer" style="display: none; flex-direction: column; gap: 15px; margin-top: 20px;">
+            <div id="externalActionContainer"
+                style="display: none; flex-direction: column; gap: 15px; margin-top: 20px;">
                 <!-- Tarjeta visual se inyectará aquí -->
             </div>
         </div>
@@ -1378,7 +1388,8 @@
                         <div
                             style="display: flex; gap: 30px; margin-bottom: 20px; flex-wrap: wrap; align-items: center;">
                             <div style="display: flex; flex-direction: column;">
-                                <span style="color: var(--mac-text-secondary); font-size: 13px; font-weight: 600; margin-bottom: 4px;">En
+                                <span
+                                    style="color: var(--mac-text-secondary); font-size: 13px; font-weight: 600; margin-bottom: 4px;">En
                                     vivo</span>
                                 <div style="display: flex; align-items: center; gap: 8px;">
                                     <div
@@ -1386,7 +1397,8 @@
                                     </div>
                                     <span style="color: var(--mac-text-main); font-size: 22px; font-weight: 800;"
                                         id="chartHeaderCuentas">0</span>
-                                    <span style="color: var(--mac-text-secondary); font-size: 13px;">cuentas activas</span>
+                                    <span style="color: var(--mac-text-secondary); font-size: 13px;">cuentas
+                                        activas</span>
                                 </div>
                             </div>
                             <div style="width: 1px; height: 40px; background: var(--mac-border);"></div>
@@ -1442,7 +1454,8 @@
                                 del Cliente:</label>
                             <button type="button" onclick="window.toggleClientInputMode()"
                                 style="background: rgba(0, 122, 255, 0.08); border: 1px solid rgba(0, 122, 255, 0.25); color: var(--mac-blue); font-weight: 600; padding: 2px 8px; font-size: 10.5px; border-radius: 6px; cursor: pointer; width: auto; margin: 0; line-height: 1.3; display: inline-flex; align-items: center; gap: 3px;">
-                                <i class='bx bx-search' style="font-size: 12px; margin: 0;"></i> <span id="clientModeText">Clientes Frecuentes</span>
+                                <i class='bx bx-search' style="font-size: 12px; margin: 0;"></i> <span
+                                    id="clientModeText">Clientes Frecuentes</span>
                             </button>
                         </div>
                         <!-- Eliminamos el botón de aquí y añadimos el datalist invisible -->
@@ -1485,7 +1498,9 @@
 
                     <!-- 3. Datos de Cuenta -->
                     <div style="display:flex; flex-direction:column; gap:4px;">
-                        <label style="font-size:11px; color:var(--mac-text-secondary); font-weight: bold; padding-left: 2px;">Credenciales de Acceso:</label>
+                        <label
+                            style="font-size:11px; color:var(--mac-text-secondary); font-weight: bold; padding-left: 2px;">Credenciales
+                            de Acceso:</label>
                         <button type="button" id="btnAccountData" class="btn-secondary"
                             style="width: 100%; padding: 13px; font-size: 14px; border-radius: 8px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 8px; height: 46px;"
                             onclick="window.openAccountModal()"><i class='bx bx-key'></i> Datos de Cuenta</button>
@@ -1539,7 +1554,8 @@
                             style="width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); font-size: 14px; box-sizing: border-box; outline: none; height: 46px;">
                     </div>
 
-                    <div id="actionButtonsContainer" style="grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 10px;">
+                    <div id="actionButtonsContainer"
+                        style="grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 10px;">
                         <button type="button" class="btn-primary"
                             style="min-width: 200px; width: auto; padding: 12px 24px; font-size: 14px; font-weight: 600; border-radius: 10px;"
                             onclick="window.saveClientData()">Guardar Cliente</button>
@@ -1556,7 +1572,8 @@
                                 oninput="if(document.getElementById('btnTabClientes').style.background !== 'transparent') { window.renderTable(); } else { window.renderMasterAccounts(); }">
                             <i class='bx bx-search'></i>
                         </div>
-                        <button type="button" class="btn-secondary" id="btnSyncCostos" onclick="window.actualizarCostosAntiguos()"
+                        <button type="button" class="btn-secondary" id="btnSyncCostos"
+                            onclick="window.actualizarCostosAntiguos()"
                             style="width: auto; margin: 0; padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;">
                             <i class='bx bx-sync' style="color: var(--mac-orange); font-size: 16px;"></i> Sync Costos
                         </button>
@@ -2104,18 +2121,25 @@
             <!-- GESTOR DE ACCESOS -->
             <div id="accessManagerSection" class="dashboard-section" style="display: none;">
                 <!-- PESTAÑAS TIPO CHROME PARA SEPARAR API DE SUB-USUARIOS -->
-                <div class="chrome-tabs-container" style="margin: 0 0 20px 0; border: none; background: transparent; padding: 0;">
-                    <div class="chrome-tab active access-tab-btn" onclick="window.switchAccessTab('tabAccesosAPI', this)"><i class='bx bx-key'></i> Accesos API</div>
-                    <div class="chrome-tab access-tab-btn" onclick="window.switchAccessTab('tabSubUsuarios', this)"><i class='bx bx-group'></i> Sub-Usuarios</div>
+                <div class="chrome-tabs-container"
+                    style="margin: 0 0 20px 0; border: none; background: transparent; padding: 0;">
+                    <div class="chrome-tab active access-tab-btn"
+                        onclick="window.switchAccessTab('tabAccesosAPI', this)"><i class='bx bx-key'></i> Accesos API
+                    </div>
+                    <div class="chrome-tab access-tab-btn" onclick="window.switchAccessTab('tabSubUsuarios', this)"><i
+                            class='bx bx-group'></i> Sub-Usuarios</div>
                 </div>
 
                 <!-- PESTAÑA: ACCESOS API -->
                 <div id="tabAccesosAPI" class="access-tab-content">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+                    <div
+                        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                         <div>
-                            <h2 style="margin: 0; font-size: 24px; color: var(--mac-text-main);"><i class='bx bx-key'></i>
+                            <h2 style="margin: 0; font-size: 24px; color: var(--mac-text-main);"><i
+                                    class='bx bx-key'></i>
                                 Gestor de Accesos Externos</h2>
-                            <p style="color:var(--mac-text-secondary); font-size:14px; margin:5px 0 0 0;">Vincula servicios
+                            <p style="color:var(--mac-text-secondary); font-size:14px; margin:5px 0 0 0;">Vincula
+                                servicios
                                 externos a tu cuenta mediante tokens.</p>
                         </div>
                         <div style="text-align: center; margin-bottom: 20px;">
@@ -2227,18 +2251,25 @@
 
                     <div
                         style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 25px;">
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 20px; border-radius: 16px;">
-                            <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);">Ingresos Brutos</h4>
-                            <p id="bdIncomeFin" style="margin: 0; font-size: 26px; font-weight: 900; color: var(--mac-text-main);">0.00
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 20px; border-radius: 16px;">
+                            <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);">Ingresos
+                                Brutos</h4>
+                            <p id="bdIncomeFin"
+                                style="margin: 0; font-size: 26px; font-weight: 900; color: var(--mac-text-main);">0.00
                             </p>
                         </div>
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 20px; border-radius: 16px;">
-                            <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);">Inversión (Costo)</h4>
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 20px; border-radius: 16px;">
+                            <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);">Inversión
+                                (Costo)</h4>
                             <p id="bdCostFin"
                                 style="margin: 0; font-size: 26px; font-weight: 900; color: var(--mac-red);">0.00</p>
                         </div>
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 20px; border-radius: 16px;">
-                            <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);">Ganancia Neta Actual</h4>
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 20px; border-radius: 16px;">
+                            <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);">Ganancia
+                                Neta Actual</h4>
                             <p id="bdProfitFin"
                                 style="margin: 0; font-size: 26px; font-weight: 900; color: var(--mac-green);">0.00</p>
                         </div>
@@ -2283,18 +2314,21 @@
                             style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
                             <div
                                 style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px; box-shadow: var(--glass-shadow);">
-                                <h3 style="margin-top:0; margin-bottom:15px; font-size:16px; color: var(--mac-text-main);"><i
-                                        class='bx bx-pie-chart-alt-2' style="color:var(--mac-orange);"></i> Top
+                                <h3
+                                    style="margin-top:0; margin-bottom:15px; font-size:16px; color: var(--mac-text-main);">
+                                    <i class='bx bx-pie-chart-alt-2' style="color:var(--mac-orange);"></i> Top
                                     Plataformas</h3>
                                 <div id="platformChartFin"></div>
                             </div>
 
                             <div
                                 style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px; box-shadow: var(--glass-shadow);">
-                                <h3 style="margin-top:0; margin-bottom:5px; font-size:16px; color: var(--mac-text-main);"><i
-                                        class='bx bx-filter-alt' style="color:var(--mac-green);"></i> Embudo Financiero
+                                <h3
+                                    style="margin-top:0; margin-bottom:5px; font-size:16px; color: var(--mac-text-main);">
+                                    <i class='bx bx-filter-alt' style="color:var(--mac-green);"></i> Embudo Financiero
                                 </h3>
-                                <p style="margin:0 0 15px 0; font-size:12px; color:var(--mac-text-secondary);">Ingresos vs Inversión y
+                                <p style="margin:0 0 15px 0; font-size:12px; color:var(--mac-text-secondary);">Ingresos
+                                    vs Inversión y
                                     Ganancia neta.</p>
                                 <div id="funnelChartFin"></div>
                             </div>
@@ -2324,7 +2358,8 @@
                                 </div>
                             </div>
                             <div style="text-align: right;">
-                                <span style="font-size: 14px; color: var(--mac-text-secondary); font-weight: bold;">Progreso</span>
+                                <span
+                                    style="font-size: 14px; color: var(--mac-text-secondary); font-weight: bold;">Progreso</span>
                                 <h3 style="margin: 0; font-size: 32px; color: var(--mac-green);" id="goalProgressText">
                                     0%</h3>
                             </div>
@@ -2343,32 +2378,38 @@
 
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
                         <!-- Métrica: Retención -->
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
-                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i class='bx bx-refresh'
-                                    style="color:var(--mac-green);"></i> Tasa de Retención</h3>
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
+                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i
+                                    class='bx bx-refresh' style="color:var(--mac-green);"></i> Tasa de Retención</h3>
                             <div style="display: flex; align-items: baseline; gap: 10px; margin-bottom: 15px;">
                                 <span style="font-size: 32px; font-weight: 900; color: var(--mac-text-main);"
                                     id="retentionRateText">0%</span>
-                                <span style="font-size: 13px; color: var(--mac-text-secondary);">clientes renovaron</span>
+                                <span style="font-size: 13px; color: var(--mac-text-secondary);">clientes
+                                    renovaron</span>
                             </div>
                             <div
                                 style="width: 100%; background: var(--mac-border); border-radius: 6px; height: 8px; overflow: hidden;">
                                 <div id="retentionBar" style="height: 100%; background: var(--mac-green); width: 0%;">
                                 </div>
                             </div>
-                            <p style="margin: 10px 0 0 0; font-size: 12px; color: var(--mac-text-secondary);" id="retentionDetailsText">
+                            <p style="margin: 10px 0 0 0; font-size: 12px; color: var(--mac-text-secondary);"
+                                id="retentionDetailsText">
                                 Cargando datos...</p>
                         </div>
 
                         <!-- Métrica: Comparativa -->
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
-                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i class='bx bx-trending-up'
-                                    style="color:var(--mac-blue);"></i> Crecimiento (Mes a Mes)</h3>
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
+                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i
+                                    class='bx bx-trending-up' style="color:var(--mac-blue);"></i> Crecimiento (Mes a
+                                Mes)</h3>
                             <div style="display: flex; align-items: baseline; gap: 10px; margin-bottom: 5px;">
                                 <span style="font-size: 32px; font-weight: 900; color: var(--mac-text-main);"
                                     id="growthRateText">0%</span>
                             </div>
-                            <p style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);" id="growthDetailsText">
+                            <p style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-text-secondary);"
+                                id="growthDetailsText">
                                 Comparativa contra el mes pasado.</p>
                         </div>
                     </div>
@@ -2380,19 +2421,23 @@
                 <div id="tabPagos" class="finance-tab" style="display: none;">
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
 
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
-                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i class='bx bx-wallet'
-                                    style="color:#bf5af2;"></i> Ingresos por Método de Pago</h3>
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
+                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i
+                                    class='bx bx-wallet' style="color:#bf5af2;"></i> Ingresos por Método de Pago</h3>
                             <div id="paymentMethodsStatsList" style="display: flex; flex-direction: column; gap: 12px;">
-                                <p style="color: var(--mac-text-secondary); font-size: 13px;">(Próximamente: Las ventas de tu tiendita web se
+                                <p style="color: var(--mac-text-secondary); font-size: 13px;">(Próximamente: Las ventas
+                                    de tu tiendita web se
                                     clasificarán aquí automáticamente)</p>
                             </div>
                         </div>
 
-                        <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
-                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i class='bx bx-diamond'
-                                    style="color:#FFD700;"></i> Top Rentabilidad (Margen)</h3>
-                            <p style="font-size: 12px; color: var(--mac-text-secondary); margin-bottom: 15px;">Servicios que te dejan mayor
+                        <div
+                            style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 16px; padding: 25px;">
+                            <h3 style="margin: 0 0 15px 0; color: var(--mac-text-main); font-size: 16px;"><i
+                                    class='bx bx-diamond' style="color:#FFD700;"></i> Top Rentabilidad (Margen)</h3>
+                            <p style="font-size: 12px; color: var(--mac-text-secondary); margin-bottom: 15px;">Servicios
+                                que te dejan mayor
                                 ganancia neta por unidad.</p>
                             <div id="topMarginStatsList" style="display: flex; flex-direction: column; gap: 12px;">
                                 <!-- Se llenará con JS -->
@@ -2461,10 +2506,21 @@
                                 style="padding: 10px; border-radius: 8px; background: var(--mac-bg); color: var(--mac-text-main); border: 1px solid var(--mac-border);">
 
                             <label
-                                style="font-size: 11px; font-weight: bold; color: var(--mac-blue); margin-top: 5px;">Link
-                                personalizado de tu tienda (Sin espacios):</label>
+                                style="font-size: 11px; font-weight: bold; color: var(--mac-blue); margin-top: 5px;">Link personalizado de tu Tienda y Portal (Sin espacios):</label>
                             <input type="text" id="editProfileAlias" placeholder="Ej: mariano-store"
+                                oninput="if(typeof window.updateAliasPreviewUI === 'function') window.updateAliasPreviewUI(this.value)"
                                 style="padding: 10px; border-radius: 8px; background: var(--mac-bg); color: var(--mac-text-main); border: 1px solid var(--mac-border);">
+                            <div id="aliasLivePreview"
+                                style="background: var(--mac-bg); border: 1px solid var(--mac-border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--mac-text-secondary);">
+                                <div style="display: flex; align-items: center; gap: 6px; word-break: break-all;">
+                                    <i class='bx bx-store' style="color: var(--mac-blue); flex-shrink: 0;"></i>
+                                    <span>Tienda: <strong id="aliasPreviewStore" style="color: var(--mac-blue); font-family: monospace;"></strong></span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 6px; word-break: break-all;">
+                                    <i class='bx bx-globe' style="color: var(--mac-blue); flex-shrink: 0;"></i>
+                                    <span>Portal: <strong id="aliasPreviewPortal" style="color: var(--mac-blue); font-family: monospace;"></strong></span>
+                                </div>
+                            </div>
 
                             <div style="display: flex; gap: 10px;">
                                 <select id="editProfileCountry"
@@ -2900,43 +2956,56 @@
     <div id="waModal" class="modal-overlay" style="display: none;">
         <div class="modal-card" style="max-width: 540px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                <h3 style="margin: 0; font-size: 18px; color: var(--mac-text-main); display: flex; align-items: center; gap: 8px;">
-                    <i class='bx bxl-whatsapp' style="color: var(--mac-green); font-size: 22px;"></i> Centro de Plantillas Auto-WA
+                <h3
+                    style="margin: 0; font-size: 18px; color: var(--mac-text-main); display: flex; align-items: center; gap: 8px;">
+                    <i class='bx bxl-whatsapp' style="color: var(--mac-green); font-size: 22px;"></i> Centro de
+                    Plantillas Auto-WA
                 </h3>
-                <button onclick="window.closeModals()" style="background: transparent; border: none; font-size: 26px; color: var(--mac-text-secondary); cursor: pointer; padding: 0; line-height: 1; width: auto; margin: 0;">&times;</button>
+                <button onclick="window.closeModals()"
+                    style="background: transparent; border: none; font-size: 26px; color: var(--mac-text-secondary); cursor: pointer; padding: 0; line-height: 1; width: auto; margin: 0;">&times;</button>
             </div>
 
             <!-- Segmented Control / Píldoras de 4 Opciones -->
-            <div id="waTemplateTabs" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; background: var(--mac-bg); padding: 6px; border-radius: 12px; border: 1px solid var(--mac-border); margin-bottom: 14px;">
-                <button type="button" class="wa-tpl-tab active" data-type="recordatorio" onclick="window.switchWaTemplateTab('recordatorio')"
+            <div id="waTemplateTabs"
+                style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; background: var(--mac-bg); padding: 6px; border-radius: 12px; border: 1px solid var(--mac-border); margin-bottom: 14px;">
+                <button type="button" class="wa-tpl-tab active" data-type="recordatorio"
+                    onclick="window.switchWaTemplateTab('recordatorio')"
                     style="padding: 8px 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); font-size: 12px; font-weight: 700; cursor: pointer; margin: 0; width: 100%; transition: all 0.2s;">
                     📅 Recordatorio Cobro
                 </button>
-                <button type="button" class="wa-tpl-tab" data-type="entrega" onclick="window.switchWaTemplateTab('entrega')"
+                <button type="button" class="wa-tpl-tab" data-type="entrega"
+                    onclick="window.switchWaTemplateTab('entrega')"
                     style="padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--mac-text-secondary); font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; width: 100%; transition: all 0.2s;">
                     🍿 Entrega de Venta
                 </button>
-                <button type="button" class="wa-tpl-tab" data-type="renovacion" onclick="window.switchWaTemplateTab('renovacion')"
+                <button type="button" class="wa-tpl-tab" data-type="renovacion"
+                    onclick="window.switchWaTemplateTab('renovacion')"
                     style="padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--mac-text-secondary); font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; width: 100%; transition: all 0.2s;">
                     🔄 Renovación Exitosa
                 </button>
-                <button type="button" class="wa-tpl-tab" data-type="portal" onclick="window.switchWaTemplateTab('portal')"
+                <button type="button" class="wa-tpl-tab" data-type="portal"
+                    onclick="window.switchWaTemplateTab('portal')"
                     style="padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--mac-text-secondary); font-size: 12px; font-weight: 600; cursor: pointer; margin: 0; width: 100%; transition: all 0.2s;">
                     🌐 Link Portal Web
                 </button>
             </div>
 
             <!-- Contenedor Dinámico de Variables Disponibles (Chips Clicables) -->
-            <div style="background: var(--mac-bg); border: 1px solid var(--mac-border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;">
+            <div
+                style="background: var(--mac-bg); border: 1px solid var(--mac-border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                    <span style="font-size: 11px; font-weight: 700; color: var(--mac-text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">Variables Disponibles (Clic para insertar):</span>
+                    <span
+                        style="font-size: 11px; font-weight: 700; color: var(--mac-text-secondary); text-transform: uppercase; letter-spacing: 0.03em;">Variables
+                        Disponibles (Clic para insertar):</span>
                 </div>
                 <div id="waDynamicVarsContainer" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
             </div>
 
             <!-- Cabecera del Textarea Activo + Restaurar predeterminado -->
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <label id="waActiveTemplateLabel" style="font-size: 12px; font-weight: 700; color: var(--mac-text-main); margin: 0;">Plantilla de Recordatorio de Cobro:</label>
+                <label id="waActiveTemplateLabel"
+                    style="font-size: 12px; font-weight: 700; color: var(--mac-text-main); margin: 0;">Plantilla de
+                    Recordatorio de Cobro:</label>
                 <button type="button" onclick="window.restoreDefaultWaTemplate()"
                     style="background: transparent; border: none; color: var(--mac-blue); font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 2px 6px; width: auto; margin: 0; text-decoration: underline;">
                     <i class='bx bx-revision'></i> Restaurar predeterminado
@@ -2971,6 +3040,11 @@
 
             <!-- CONTENEDOR DE PESTAÑAS TIPO CHROME -->
             <div id="accTabsContainer" class="chrome-tabs-container" style="display: none;"></div>
+            <button type="button" id="btnRemovePlatformTab" class="btn-del"
+                style="display: none; width: 100%; margin-bottom: 12px; padding: 8px; border-radius: 8px; font-size: 12px; font-weight: bold;"
+                onclick="window.removeCurrentPlatformFromCombo()">
+                <i class='bx bx-trash'></i> Eliminar esta plataforma del combo
+            </button>
 
             <div style="display: flex; flex-direction: column; gap: 12px;">
                 <input type="email" id="accEmail" placeholder="Correo de la cuenta"
@@ -3123,8 +3197,8 @@
                             style="font-size: 11px; font-weight: bold; color: var(--mac-text-secondary);">Correo:</label><input
                             type="email" id="matEmail" style="width:100%;"></div>
                     <div style="flex: 1;" id="matPassWrapper"><label
-                            style="font-size: 11px; font-weight: bold; color: var(--mac-text-secondary);">Contraseña (Opcional en Invitación):</label><input
-                            type="text" id="matPass" style="width:100%;"></div>
+                            style="font-size: 11px; font-weight: bold; color: var(--mac-text-secondary);">Contraseña
+                            (Opcional en Invitación):</label><input type="text" id="matPass" style="width:100%;"></div>
                 </div>
                 <div style="display: flex; gap: 10px;">
                     <div style="flex: 1;"><label
@@ -3263,7 +3337,8 @@
 =================================================== -->
     <div id="ticketTemplate"
         style="position: fixed; left: -9999px; top: -9999px; background: #1c1c1e; color: #ffffff; width: 380px; padding: 30px; border-radius: 16px; font-family: -apple-system, sans-serif; box-sizing: border-box; border: 1px solid #38383a; box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: -9999;">
-        <div style="text-align: center; border-bottom: 1px solid var(--mac-border); padding-bottom: 20px; margin-bottom: 20px;">
+        <div
+            style="text-align: center; border-bottom: 1px solid var(--mac-border); padding-bottom: 20px; margin-bottom: 20px;">
             <img id="ticketLogo" src=""
                 style="width: 70px; height: 70px; border-radius: 12px; object-fit: cover; margin-bottom: 10px; display: none;">
             <h2 id="ticketBrand" style="margin: 0; font-size: 24px; color: #ffffff; font-weight: 800;">A.G.C.</h2>
@@ -3391,8 +3466,7 @@
             </div>
 
             <!-- FOOTER: Footer fijo -->
-            <div
-                style="padding: 50px 80px 80px 80px; text-align: center; border-top: 1px solid var(--mac-border);">
+            <div style="padding: 50px 80px 80px 80px; text-align: center; border-top: 1px solid var(--mac-border);">
                 <p style="margin: 0 0 25px 0; font-size: 28px; color: #86868b; font-weight: bold; letter-spacing: 2px;">
                     ACEPTAMOS</p>
                 <div id="statusPaymentMethods"
@@ -3994,7 +4068,8 @@
         <div class="ai-header">
             <h3><i class='bx bx-bot' style="color: #10b981;"></i> Asistente A.G.C. IA</h3>
             <div style="display: flex; align-items: center; gap: 8px;">
-                <button type="button" class="ai-guide-btn" onclick="window.startContextTutorial()" title="Iniciar recorrido guiado">
+                <button type="button" class="ai-guide-btn" onclick="window.startContextTutorial()"
+                    title="Iniciar recorrido guiado">
                     🎯 Guía
                 </button>
                 <button type="button" class="ai-close-btn" onclick="window.closeAssistant()">&times;</button>
@@ -4208,7 +4283,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=10"></script>
+    <script type="module" src="app.js?v=11"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
@@ -4437,7 +4512,9 @@
             <span id="arcadeText"></span><span class="arcade-cursor">_</span>
         </div>
         <!-- Avatar Retro Guile Idle Stance -->
-        <img src="./guile-stance.gif" alt="Guile" class="arcade-avatar" id="arcadeAvatar" title="Asistente Virtual Guile" onclick="if(document.body.classList.contains('logged-in') && typeof window.openAssistant === 'function') window.openAssistant();">
+        <img src="./guile-stance.gif" alt="Guile" class="arcade-avatar" id="arcadeAvatar"
+            title="Asistente Virtual Guile"
+            onclick="if(document.body.classList.contains('logged-in') && typeof window.openAssistant === 'function') window.openAssistant();">
     </div>
 </body>
 

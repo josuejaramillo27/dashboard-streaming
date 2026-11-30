@@ -76,6 +76,151 @@ window.toggleTheme = () => {
 };
 window.showNotification = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 5000); }
 
+/* --- HELPERS CENTRALIZADOS DE ALIAS, URLS Y VARIABLES AUTO-WA --- */
+window.normalizeStoreAlias = (raw) => {
+    if (!raw) return '';
+    return String(raw)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '-')
+        .replace(/[^a-z0-9-]/g, '')
+        .replace(/-+/g, '-')
+        .replace(/^-+|-+$/g, '');
+};
+
+window.getAliasOrUid = (userData = currentUserData, uid = currentUser?.uid) => {
+    const normalized = window.normalizeStoreAlias(userData?.storeAlias);
+    return normalized || uid || userData?.uid || '';
+};
+
+window.getStoreUrl = (userData = currentUserData, uid = currentUser?.uid) => {
+    const baseUrl = window.location.origin + window.location.pathname;
+    const alias = window.getAliasOrUid(userData, uid);
+    return `${baseUrl}?tienda=${alias}`;
+};
+
+window.getPortalUrl = (userData = currentUserData, uid = currentUser?.uid) => {
+    const baseUrl = window.location.origin + window.location.pathname;
+    const alias = window.getAliasOrUid(userData, uid);
+    return `${baseUrl}?portal=${alias}`;
+};
+
+window.syncDynamicLinksUI = () => {
+    const storeInput = document.getElementById('storeLinkInput');
+    if (storeInput) storeInput.value = window.getStoreUrl();
+    const portalInput = document.getElementById('globalPortalUrlInput');
+    if (portalInput) portalInput.value = window.getPortalUrl();
+};
+
+window.updateAliasPreviewUI = (rawVal) => {
+    const storePreview = document.getElementById('aliasPreviewStore');
+    const portalPreview = document.getElementById('aliasPreviewPortal');
+    if (!storePreview && !portalPreview) return;
+
+    const inputVal = rawVal !== undefined
+        ? rawVal
+        : (document.getElementById('editProfileAlias')?.value ?? currentUserData?.storeAlias ?? '');
+    const normalized = window.normalizeStoreAlias(inputVal);
+    const effectiveAlias = normalized || currentUser?.uid || 'tu-alias';
+    const baseUrl = window.location.origin + window.location.pathname;
+
+    if (storePreview) storePreview.textContent = `${baseUrl}?tienda=${effectiveAlias}`;
+    if (portalPreview) portalPreview.textContent = `${baseUrl}?portal=${effectiveAlias}`;
+};
+
+window.resolveUserByAliasOrUid = async (rawParam) => {
+    const rawTrimmed = String(rawParam || '').trim();
+    if (!rawTrimmed) return null;
+
+    const normalized = window.normalizeStoreAlias(rawTrimmed);
+    if (normalized) {
+        const qNorm = query(collection(db, "users"), where("storeAlias", "==", normalized), limit(1));
+        const snapNorm = await getDocs(qNorm);
+        if (!snapNorm.empty) {
+            const docSnap = snapNorm.docs[0];
+            return { ...docSnap.data(), uid: docSnap.id };
+        }
+    }
+
+    if (rawTrimmed !== normalized) {
+        const qRaw = query(collection(db, "users"), where("storeAlias", "==", rawTrimmed), limit(1));
+        const snapRaw = await getDocs(qRaw);
+        if (!snapRaw.empty) {
+            const docSnap = snapRaw.docs[0];
+            return { ...docSnap.data(), uid: docSnap.id };
+        }
+    }
+
+    if (!rawTrimmed.includes('/')) {
+        try {
+            const docRef = await getDoc(doc(db, "users", rawTrimmed));
+            if (docRef.exists()) {
+                return { ...docRef.data(), uid: docRef.id };
+            }
+        } catch (err) {
+            console.warn("Error resolviendo usuario por UID:", err);
+        }
+    }
+
+    return null;
+};
+
+window.formatPaymentMethodsForWa = (methods = currentUserData?.paymentMethods) => {
+    if (!Array.isArray(methods) || methods.length === 0) {
+        return currentUserData?.waPaymentInfo || "(Pregúntame por mis métodos de pago)";
+    }
+    const lines = methods
+        .filter(m => m && (m.bank || m.number))
+        .map(m => {
+            const bank = String(m.bank || '').trim();
+            const number = String(m.number || '').trim();
+            const holder = String(m.holder || '').trim();
+            let line = `💳 *${bank || 'Pago'}:* ${number}`;
+            if (holder) line += ` (${holder})`;
+            return line;
+        });
+    return lines.length > 0 ? lines.join('\n') : "(Pregúntame por mis métodos de pago)";
+};
+
+window.applyWaVariables = (template, ctx = {}) => {
+    if (!template) return '';
+    const userData = ctx.userData || currentUserData || {};
+    const uid = ctx.uid || currentUser?.uid || '';
+    const portalUrl = ctx.link || ctx.portal || window.getPortalUrl(userData, uid);
+    const storeUrl = ctx.tienda || window.getStoreUrl(userData, uid);
+    const marca = ctx.marca ?? (userData?.name || 'Mi Tienda');
+    const moneda = ctx.moneda ?? (userData?.currency || globalCurrency || 'S/');
+    const precioVal = ctx.precio !== undefined && ctx.precio !== null ? ctx.precio : '';
+    const pagoVal = ctx.pago !== undefined && ctx.pago !== null ? ctx.pago : window.formatPaymentMethodsForWa(userData?.paymentMethods);
+
+    const replacements = {
+        nombre: ctx.nombre ?? 'Cliente',
+        plataforma: ctx.plataforma ?? 'Streaming',
+        fecha: ctx.fecha ?? '',
+        precio: String(precioVal),
+        moneda: String(moneda),
+        pago: String(pagoVal),
+        correo: ctx.correo ?? '-',
+        pass: ctx.pass ?? '-',
+        profile: ctx.profile ?? 'N/A',
+        pin: ctx.pin ?? 'N/A',
+        reglas: ctx.reglas ?? '',
+        bloqueCuentas: ctx.bloqueCuentas ?? '',
+        link: portalUrl,
+        portal: portalUrl,
+        tienda: storeUrl,
+        marca: String(marca),
+        numero: ctx.numero ?? '',
+        codigo: ctx.codigo ?? 'N/A'
+    };
+
+    return Object.entries(replacements).reduce((acc, [key, val]) => {
+        return acc.replace(new RegExp(`\\{${key}\\}`, 'gi'), () => String(val ?? ''));
+    }, String(template));
+};
+
 /* --- VALIDACIÓN Y DETECCIÓN ROBUSTA DE ROL ADMINISTRADOR --- */
 window.isUserAdmin = (userData = null, userAuth = null) => {
     // Si no se pasa userData explícitamente, usar currentUserData
@@ -713,10 +858,10 @@ window.switchWaTemplateTab = (tipo) => {
 
     // 2. Mostrar solo el textarea activo
     const mapTextareas = {
-        'recordatorio': { id: 'editWaMessage', label: '📅 Plantilla de Recordatorio de Cobro:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{pago}', '{link}', '{numero}', '{codigo}'] },
-        'entrega': { id: 'editWaDeliveryMessage', label: '🍿 Plantilla de Entrega de Venta:', vars: ['{nombre}', '{plataforma}', '{correo}', '{pass}', '{profile}', '{pin}', '{fecha}', '{reglas}', '{bloqueCuentas}'] },
-        'renovacion': { id: 'editWaRenewMessage', label: '🔄 Plantilla de Renovación Exitosa:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{link}', '{numero}', '{codigo}'] },
-        'portal': { id: 'editWaPortalMessage', label: '🌐 Plantilla de Link Portal Web:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{link}', '{numero}', '{codigo}'] }
+        'recordatorio': { id: 'editWaMessage', label: '📅 Plantilla de Recordatorio de Cobro:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{pago}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] },
+        'entrega': { id: 'editWaDeliveryMessage', label: '🍿 Plantilla de Entrega de Venta:', vars: ['{nombre}', '{plataforma}', '{correo}', '{pass}', '{profile}', '{pin}', '{fecha}', '{reglas}', '{bloqueCuentas}', '{link}', '{portal}', '{tienda}', '{marca}'] },
+        'renovacion': { id: 'editWaRenewMessage', label: '🔄 Plantilla de Renovación Exitosa:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] },
+        'portal': { id: 'editWaPortalMessage', label: '🌐 Plantilla de Link Portal Web:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] }
     };
 
     Object.entries(mapTextareas).forEach(([key, cfg]) => {
@@ -730,7 +875,7 @@ window.switchWaTemplateTab = (tipo) => {
     // 3. Renderizar chips clicables de Variables Disponibles
     const varsContainer = document.getElementById('waDynamicVarsContainer');
     if (varsContainer) {
-        const allVars = ['{nombre}', '{plataforma}', '{fecha}', '{pago}', '{correo}', '{pass}', '{profile}', '{pin}', '{reglas}', '{bloqueCuentas}', '{link}', '{numero}', '{codigo}'];
+        const allVars = ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{pago}', '{correo}', '{pass}', '{profile}', '{pin}', '{reglas}', '{bloqueCuentas}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'];
         const recommended = mapTextareas[tipo]?.vars || allVars;
         // Mostrar primero las recomendadas de la pestaña y luego el resto
         const orderedVars = [...recommended, ...allVars.filter(v => !recommended.includes(v))];
@@ -852,7 +997,10 @@ window.openProfileModal = () => {
     if (document.getElementById('editProfileName')) document.getElementById('editProfileName').value = currentUserData.name || '';
     if (document.getElementById('editProfileCountry')) document.getElementById('editProfileCountry').value = currentUserData.country || '';
     if (document.getElementById('editProfilePhone')) document.getElementById('editProfilePhone').value = currentUserData.phone || '';
-    if (document.getElementById('editProfileAlias')) document.getElementById('editProfileAlias').value = currentUserData.storeAlias || '';
+    if (document.getElementById('editProfileAlias')) {
+        document.getElementById('editProfileAlias').value = currentUserData.storeAlias || '';
+        window.updateAliasPreviewUI(currentUserData.storeAlias || '');
+    }
     if (document.getElementById('editReferencesLink')) document.getElementById('editReferencesLink').value = currentUserData.referencesLink || '';
 
     // Bloquear/Desbloquear Pasarelas según el plan
@@ -1217,12 +1365,11 @@ window.confirmPaymentMethod = (idx) => {
 };
 
 window.saveProfile = async () => {
-    const phone = document.getElementById('editProfilePhone').value.trim();
-    const name = document.getElementById('editProfileName').value;
-    const country = document.getElementById('editProfileCountry').value;
+    const phone = document.getElementById('editProfilePhone')?.value?.trim() || '';
+    const name = document.getElementById('editProfileName')?.value?.trim() || '';
+    const country = document.getElementById('editProfileCountry')?.value || 'Perú';
 
     // --- NUEVO: Capturar datos de Pasarelas de Pago ---
-    // (Asegúrate de que los IDs en tu HTML coincidan con estos)
     const mpAccessToken = document.getElementById('mpAccessTokenInput') ? document.getElementById('mpAccessTokenInput').value.trim() : '';
     const binanceApiKey = document.getElementById('binanceApiKeyInput') ? document.getElementById('binanceApiKeyInput').value.trim() : '';
     const binanceSecretKey = document.getElementById('binanceSecretKeyInput') ? document.getElementById('binanceSecretKeyInput').value.trim() : '';
@@ -1232,10 +1379,25 @@ window.saveProfile = async () => {
 
     if (!phone.startsWith('+')) return window.showNotification("⚠️ El teléfono DEBE incluir el código de país");
 
-    const btn = document.querySelector('#profileModal .btn-primary');
-    if (btn) { btn.innerText = "Subiendo... ⏳"; btn.disabled = true; }
+    const btn = document.querySelector('#tabPerfilMarca button[onclick*="saveProfile"]') || document.querySelector('#profileSection .btn-primary');
+    if (btn) { btn.innerText = "Guardando... ⏳"; btn.disabled = true; }
 
     try {
+        const aliasEl = document.getElementById('editProfileAlias');
+        const rawAlias = aliasEl ? aliasEl.value : (currentUserData.storeAlias || '');
+        const finalAlias = window.normalizeStoreAlias(rawAlias);
+
+        // Validar unicidad del alias en Firestore si no está vacío
+        if (finalAlias) {
+            const qAlias = query(collection(db, "users"), where("storeAlias", "==", finalAlias));
+            const snapAlias = await getDocs(qAlias);
+            const takenByOther = snapAlias.docs.some(d => d.id !== currentUser.uid);
+            if (takenByOther) {
+                window.showNotification("⚠️ Ese alias personalizado ya está en uso por otra tienda. Elige otro.");
+                return;
+            }
+        }
+
         let logoUrl = currentUserData.logoUrl || null;
         const fileInput = document.getElementById('editLogoUpload');
         if (fileInput && fileInput.files.length > 0) {
@@ -1254,22 +1416,22 @@ window.saveProfile = async () => {
             bannerUrl = await getDownloadURL(storageRefBanner);
         }
 
-        // Procesar métodos de pago manuales
+        // Procesar métodos de pago manuales (sin campos undefined)
         let finalPaymentMethods = [];
         for (let i = 0; i < tempPaymentMethods.length; i++) {
             let m = tempPaymentMethods[i];
 
             if (m.isEditing) {
-                m.bank = document.getElementById(`pmBank_${i}`).value.trim();
-                m.number = document.getElementById(`pmNumber_${i}`).value.trim();
-                m.holder = document.getElementById(`pmHolder_${i}`).value.trim();
+                m.bank = document.getElementById(`pmBank_${i}`)?.value?.trim() || '';
+                m.number = document.getElementById(`pmNumber_${i}`)?.value?.trim() || '';
+                m.holder = document.getElementById(`pmHolder_${i}`)?.value?.trim() || '';
                 const fInput = document.getElementById(`pmQrFile_${i}`);
                 if (fInput && fInput.files.length > 0) m.fileObj = fInput.files[0];
             }
 
             if (!m.bank && !m.number) continue;
 
-            let finalQrUrl = m.qrUrl;
+            let finalQrUrl = m.qrUrl || '';
 
             if (m.fileObj) {
                 const storageRefQR = ref(storage, `qrs/${currentUser.uid}_qr_${Date.now()}_${i}`);
@@ -1278,52 +1440,73 @@ window.saveProfile = async () => {
             }
 
             finalPaymentMethods.push({
-                bank: m.bank,
-                number: m.number,
-                holder: m.holder,
-                qrUrl: finalQrUrl
+                bank: String(m.bank || ''),
+                number: String(m.number || ''),
+                holder: String(m.holder || ''),
+                qrUrl: String(finalQrUrl || '')
             });
         }
 
-        let rawAlias = document.getElementById('editProfileAlias').value;
-        let finalAlias = rawAlias.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
-
-        // Guardado de botConfig
+        // Guardado defensivo de botConfig (preserva valores previos si el tab del bot no se ha renderizado)
+        const prevBotConfig = currentUserData.botConfig || {};
         let estadosArray = [];
         let gruposArray = [];
         for (let i = 0; i < 5; i++) {
+            const slotTxtEl = document.getElementById(`slotTxt_${i}`);
+            const slotImgEl = document.getElementById(`slotImg_${i}`);
+            const prevEstado = Array.isArray(prevBotConfig.estados) && prevBotConfig.estados[i] ? prevBotConfig.estados[i] : {};
             estadosArray.push({
-                texto: document.getElementById(`slotTxt_${i}`).value.trim(),
-                imgUrl: document.getElementById(`slotImg_${i}`).value.trim()
+                texto: slotTxtEl ? slotTxtEl.value.trim() : String(prevEstado.texto || ''),
+                imgUrl: slotImgEl ? slotImgEl.value.trim() : String(prevEstado.imgUrl || '')
             });
+
+            const grpTxtEl = document.getElementById(`grpTxt_${i}`);
+            const grpImgEl = document.getElementById(`grpImg_${i}`);
+            const prevGrupo = Array.isArray(prevBotConfig.gruposMensajes) && prevBotConfig.gruposMensajes[i] ? prevBotConfig.gruposMensajes[i] : {};
             gruposArray.push({
-                texto: document.getElementById(`grpTxt_${i}`).value.trim(),
-                imgUrl: document.getElementById(`grpImg_${i}`).value.trim()
+                texto: grpTxtEl ? grpTxtEl.value.trim() : String(prevGrupo.texto || ''),
+                imgUrl: grpImgEl ? grpImgEl.value.trim() : String(prevGrupo.imgUrl || '')
             });
         }
 
-        const selectedGroups = Array.from(document.querySelectorAll('.wa-group-checkbox:checked')).map(cb => cb.value);
+        const groupCheckboxes = document.querySelectorAll('.wa-group-checkbox');
+        const selectedGroups = groupCheckboxes.length > 0
+            ? Array.from(groupCheckboxes).filter(cb => cb.checked).map(cb => cb.value)
+            : (Array.isArray(prevBotConfig.gruposTarget) ? prevBotConfig.gruposTarget : []);
+
+        const autoStatusEl = document.getElementById('autoStatusActive');
+        const autoStatusIntEl = document.getElementById('autoStatusInterval');
+        const autoGroupEl = document.getElementById('autoGroupActive');
+        const autoGroupIntEl = document.getElementById('autoGroupInterval');
 
         const botConfig = {
-            estadosActivos: document.getElementById('autoStatusActive').checked,
-            estadosIntervaloHoras: parseInt(document.getElementById('autoStatusInterval').value) || 24,
+            estadosActivos: autoStatusEl ? autoStatusEl.checked : Boolean(prevBotConfig.estadosActivos),
+            estadosIntervaloHoras: autoStatusIntEl ? (parseInt(autoStatusIntEl.value) || 24) : (prevBotConfig.estadosIntervaloHoras || 24),
             estados: estadosArray,
-            estadosLastRun: (currentUserData.botConfig && currentUserData.botConfig.estadosLastRun) ? currentUserData.botConfig.estadosLastRun : null,
-            estadosCurrentIndex: (currentUserData.botConfig && currentUserData.botConfig.estadosCurrentIndex) ? currentUserData.botConfig.estadosCurrentIndex : 0,
+            estadosLastRun: prevBotConfig.estadosLastRun || null,
+            estadosCurrentIndex: prevBotConfig.estadosCurrentIndex || 0,
 
-            gruposActivos: document.getElementById('autoGroupActive').checked,
-            gruposIntervaloHoras: parseInt(document.getElementById('autoGroupInterval').value) || 2,
+            gruposActivos: autoGroupEl ? autoGroupEl.checked : Boolean(prevBotConfig.gruposActivos),
+            gruposIntervaloHoras: autoGroupIntEl ? (parseInt(autoGroupIntEl.value) || 2) : (prevBotConfig.gruposIntervaloHoras || 2),
             gruposMensajes: gruposArray,
             gruposTarget: selectedGroups,
-            gruposLastRun: (currentUserData.botConfig && currentUserData.botConfig.gruposLastRun) ? currentUserData.botConfig.gruposLastRun : null,
-            gruposCurrentIndex: (currentUserData.botConfig && currentUserData.botConfig.gruposCurrentIndex) ? currentUserData.botConfig.gruposCurrentIndex : 0
+            gruposLastRun: prevBotConfig.gruposLastRun || null,
+            gruposCurrentIndex: prevBotConfig.gruposCurrentIndex || 0
         };
 
-        // --- NUEVO: OBJETO DE ACTUALIZACIÓN CON PASARELAS ---
+        const formattedWaPayment = window.formatPaymentMethodsForWa(finalPaymentMethods);
+
+        // --- OBJETO DE ACTUALIZACIÓN CON PASARELAS ---
         let updateData = {
-            name: name, country: country, currency: getCurrencyForCountry(country),
-            phone: phone, logoUrl: logoUrl, bannerUrl: bannerUrl, storeAlias: finalAlias,
+            name: name,
+            country: country,
+            currency: getCurrencyForCountry(country),
+            phone: phone,
+            logoUrl: logoUrl,
+            bannerUrl: bannerUrl,
+            storeAlias: finalAlias,
             paymentMethods: finalPaymentMethods,
+            waPaymentInfo: formattedWaPayment,
             botConfig: botConfig,
             binancePayId: binancePayId,
             binanceAlias: binanceAlias,
@@ -1332,7 +1515,6 @@ window.saveProfile = async () => {
 
         // Solo guardamos si el usuario escribió algo, o si quiso borrarlas
         if (document.getElementById('mpAccessTokenInput')) {
-            // Solo lo actualizamos si el input NO tiene los asteriscos de seguridad
             if (!mpAccessToken.includes('***')) updateData.mpAccessToken = mpAccessToken;
         }
         if (document.getElementById('binanceApiKeyInput')) {
@@ -1355,7 +1537,7 @@ window.saveProfile = async () => {
 
         await updateDoc(doc(db, "users", currentUser.uid), updateData);
 
-        // Actualizar la memoria global
+        // Actualizar la memoria global inmediatamente
         currentUserData.botConfig = botConfig;
         currentUserData.storeAlias = finalAlias;
         currentUserData.name = name;
@@ -1364,13 +1546,22 @@ window.saveProfile = async () => {
         currentUserData.logoUrl = logoUrl;
         currentUserData.bannerUrl = bannerUrl;
         currentUserData.paymentMethods = finalPaymentMethods;
-        // Actualizamos en memoria local las pasarelas
+        currentUserData.waPaymentInfo = formattedWaPayment;
+        currentUserData.binancePayId = binancePayId;
+        currentUserData.binanceAlias = binanceAlias;
+        currentUserData.binanceExchangeRate = binanceExchangeRate;
+
         if (updateData.mpAccessToken !== undefined) currentUserData.mpAccessToken = updateData.mpAccessToken;
         if (updateData.binanceApiKey !== undefined) currentUserData.binanceApiKey = updateData.binanceApiKey;
         if (updateData.binanceSecretKey !== undefined) currentUserData.binanceSecretKey = updateData.binanceSecretKey;
 
         globalCurrency = getCurrencyForCountry(country);
         currentUserData.currency = globalCurrency;
+
+        // Reflejar alias normalizado y sincronizar links dinámicos en tiempo real
+        if (aliasEl) aliasEl.value = finalAlias;
+        window.updateAliasPreviewUI(finalAlias);
+        window.syncDynamicLinksUI();
 
         // Actualización DOM
         const brandSidebar = document.getElementById('brandNameSidebar');
@@ -1391,14 +1582,15 @@ window.saveProfile = async () => {
         const priceInput = document.getElementById('clientPrice');
         if (priceInput) priceInput.placeholder = `Precio de Venta (${globalCurrency})`;
 
-        window.showNotification("Perfil, Bot y Pasarelas guardadas.");
+        window.showNotification("✅ Perfil, alias y enlaces actualizados correctamente.");
         window.closeModals();
 
         if (document.getElementById('tableBody')) window.renderTable();
         if (document.getElementById('statsPanel')) window.toggleStats(true);
 
     } catch (e) {
-        window.showNotification("Error: " + e.message);
+        console.error("Error en saveProfile:", e);
+        window.showNotification("Error al guardar perfil: " + e.message);
     } finally {
         if (btn) { btn.innerText = "Guardar Perfil"; btn.disabled = false; }
     }
@@ -1513,6 +1705,10 @@ window.renderAccTabs = (platforms, modalType) => {
     });
 
     if (platforms.length > 0) window.switchAccTab(platforms[0], modalType);
+    if (modalType === 'accountModal') {
+        const btnDelPlat = document.getElementById('btnRemovePlatformTab');
+        if (btnDelPlat) btnDelPlat.style.display = platforms.length > 1 ? 'inline-flex' : 'none';
+    }
 };
 
 // 🪄 Cambiador de Pestañas
@@ -1563,13 +1759,40 @@ window.confirmAccountData = () => {
     btn.innerText = `✅ Datos Ingresados (${totalUnits} ud)`;
     btn.style.backgroundColor = "var(--mac-green)"; btn.style.color = "white";
 };
+window.removeCurrentPlatformFromCombo = () => {
+    if (!currentActiveTab) return;
+    const platToRemove = currentActiveTab;
 
+    // 1. Quitar de multiAccData
+    delete multiAccData[platToRemove];
+
+    // 2. Desmarcar el checkbox en el formulario principal
+    document.querySelectorAll('#checkboxDropdown input').forEach(cb => {
+        if (cb.value === platToRemove) cb.checked = false;
+    });
+
+    // 3. Actualizar el texto del selector de plataformas
+    const remaining = Array.from(document.querySelectorAll('#checkboxDropdown input:checked')).map(c => c.value);
+    const selectEl = document.getElementById('selectText');
+    if (selectEl) {
+        selectEl.textContent = remaining.length ? remaining.join(', ') : 'Plataforma(s)...';
+        selectEl.classList.toggle('has-selection', remaining.length > 0);
+    }
+
+    // 4. Redibujar las pestañas del modal
+    window.renderAccTabs(remaining, 'accountModal');
+    window.showNotification(`🗑️ ${platToRemove} quitada del combo. Recuerda presionar Guardar.`);
+};
 window.viewAccountData = (id) => {
     const c = clients.find(x => x.id === id);
 
     // Adaptabilidad para leer clientes con pestañas o clientes viejos sin pestañas
+    const activePlatforms = (c.platform || '').split(',').map(p => p.trim()).filter(Boolean);
     if (c.multiAccounts) {
-        multiAccData = c.multiAccounts;
+        multiAccData = {};
+        activePlatforms.forEach(p => {
+            multiAccData[p] = c.multiAccounts[p] || { email: c.accountEmail, password: c.accountPassword, profile: c.accountProfile, pin: c.accountPin, saleType: c.accountSaleType, units: c.accountUnits, deviceName: c.accountDeviceName, deviceType: c.accountDeviceType };
+        });
     } else {
         const platforms = c.platform.split(', ');
         multiAccData = {};
@@ -2061,22 +2284,12 @@ async function loadUserClients() {
     document.getElementById('mainTable').style.display = 'none';
     if (document.getElementById('loadMoreContainer')) document.getElementById('loadMoreContainer').style.display = 'none';
     clients = [];
-    allClientsLoaded = false;
+    allClientsLoaded = true;
 
     try {
-        const q = query(collection(db, "clients"), where("userId", "==", currentUser.uid), limit(30));
+        // Sin limit(30): carga todos tus clientes para ordenarlos correctamente desde el inicio
+        const q = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
         const snapshot = await getDocs(q);
-
-        if (!snapshot.empty) {
-            lastVisibleDoc = snapshot.docs[snapshot.docs.length - 1];
-            if (snapshot.docs.length === 30 && document.getElementById('loadMoreContainer')) {
-                document.getElementById('loadMoreContainer').style.display = 'block';
-            } else {
-                allClientsLoaded = true;
-            }
-        } else {
-            allClientsLoaded = true;
-        }
 
         snapshot.forEach((d) => { clients.push({ id: d.id, ...d.data() }); });
         window.renderTable();
@@ -2173,6 +2386,13 @@ window.saveClientData = async () => {
             }
         }
 
+        // 🔥 LIMPIEZA: Dejar en multiAccData SOLO las plataformas marcadas actualmente
+        const cleanedMultiAccData = {};
+        checked.forEach(plat => {
+            cleanedMultiAccData[plat] = multiAccData[plat] || window.getDefaultAccData();
+        });
+        multiAccData = cleanedMultiAccData;
+
         // Sacamos la data principal de la primera plataforma seleccionada
         let primaryData = multiAccData[checked[0]] || window.getDefaultAccData();
 
@@ -2237,22 +2457,62 @@ window.saveClientData = async () => {
             const idx = clients.findIndex(c => c.id === editingClientId);
             if (idx !== -1) {
                 clients[idx] = { id: editingClientId, ...data };
-            } else {
-                clients.unshift({ id: editingClientId, ...data });
             }
             window.showNotification("Actualizado");
         }
         else {
-            const clienteExistente = clients.find(c => c.name.trim().toLowerCase() === data.name.trim().toLowerCase() && c.phone === data.phone);
-            if (clienteExistente && clienteExistente.color) {
-                data.color = clienteExistente.color;
-            } else {
-                data.color = macPalette[Math.floor(Math.random() * macPalette.length)];
+            const cleanPhoneToSave = phone.replace(/[^\d]/g, '');
+            const clienteExistente = clients.find(c => (c.phone ? c.phone.replace(/[^\d]/g, '') : '') === cleanPhoneToSave);
+
+            let unirAlExistente = false;
+
+            if (clienteExistente) {
+                const decision = await Swal.fire({
+                    title: 'Cliente ya registrado',
+                    html: `Este número ya tiene <b>${clienteExistente.platform}</b> (vence el <b>${clienteExistente.date}</b>).<br><br>¿Cómo deseas guardar esta nueva plataforma?`,
+                    icon: 'question',
+                    showDenyButton: true,
+                    showCancelButton: true,
+                    confirmButtonText: '📅 Registro aparte (Otra fecha)',
+                    denyButtonText: '🔗 Unir al combo existente',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#007AFF',
+                    denyButtonColor: '#34C759',
+                    background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                    color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+                });
+
+                if (decision.isDismissed) {
+                    btn.innerText = origBtnText;
+                    btn.disabled = false;
+                    return;
+                }
+                unirAlExistente = decision.isDenied;
             }
-            const docRef = await addDoc(collection(db, "clients"), data);
-            // Incluir de inmediato en el arreglo local clients
-            clients.unshift({ id: docRef.id, ...data });
-            window.showNotification("Agregado");
+
+            if (clienteExistente && unirAlExistente) {
+                const plataformasCombinadas = Array.from(new Set([...clienteExistente.platform.split(',').map(p => p.trim()).filter(Boolean), ...checked])).join(', ');
+                const multiAccsCombinadas = { ...(clienteExistente.multiAccounts || {}), ...multiAccData };
+
+                const updateData = {
+                    platform: plataformasCombinadas,
+                    multiAccounts: multiAccsCombinadas,
+                    date: document.getElementById('expirationDate').value,
+                    price: (clienteExistente.price || 0) + price,
+                    cost: (clienteExistente.cost || 0) + cost
+                };
+
+                await updateDoc(doc(db, "clients", clienteExistente.id), updateData);
+                const idx = clients.findIndex(c => c.id === clienteExistente.id);
+                if (idx !== -1) clients[idx] = { ...clients[idx], ...updateData };
+                window.showNotification("✨ Plataformas unidas al combo existente");
+            } else {
+                // Registro aparte con su propia fecha y precio (mantiene mismo color y código de portal)
+                data.color = clienteExistente?.color || macPalette[Math.floor(Math.random() * macPalette.length)];
+                const docRef = await addDoc(collection(db, "clients"), data);
+                clients.unshift({ id: docRef.id, ...data });
+                window.showNotification("✅ Servicio registrado aparte");
+            }
         }
 
         // 🗑️ MAGIA AUTOMÁTICA: Eliminamos del stock lo que haya coincidido (Cero Stock Fantasma)
@@ -2493,24 +2753,20 @@ const aplicarRenovacionFirebase = async (id, strFirebase, nuevaFechaBonita, c) =
         if (plan === 'pro' || plan === 'elite') {
 
             // 👈 AHORA SÍ CONSTRUIMOS TU MENSAJE PERSONALIZADO DE RENOVACIÓN
-            let baseMsg = currentUserData.waRenewMessage || "🎉 *¡Renovación Exitosa, {nombre}!*\n\nTu servicio de *{plataforma}* ha sido renovado correctamente.\n📅 Nueva fecha de vencimiento: *{fecha}*\n\n🌐 *Tu Portal:* {link}\n🔑 *Código Web:* {codigo}\n\n¡Gracias por seguir confiando en nosotros! 🚀";
+            let baseMsg = currentUserData.waRenewMessage || defaultWaRenovacion;
             let uCount = c.accountUnits || 1;
-            let precioCalculado = (c.price || 0) * uCount;
-            let moneda = currentUserData.currency || "S/";
+            let precioCalculado = (parseFloat(c.price) || 0) * uCount;
+            let moneda = currentUserData.currency || globalCurrency || "S/";
 
-            const baseUrl = window.location.origin + window.location.pathname;
-            const portalAlias = currentUserData.storeAlias || currentUser.uid;
-            const portalUrl = `${baseUrl}?portal=${portalAlias}`;
-
-            let finalMsg = baseMsg
-                .replace(/{nombre}/g, c.name)
-                .replace(/{plataforma}/g, c.platform)
-                .replace(/{fecha}/g, nuevaFechaBonita)
-                .replace(/{precio}/g, precioCalculado.toFixed(2))
-                .replace(/{moneda}/g, moneda)
-                .replace(/{link}/g, portalUrl)
-                .replace(/{numero}/g, c.phone)
-                .replace(/{codigo}/g, c.portalCode || 'N/A');
+            let finalMsg = window.applyWaVariables(baseMsg, {
+                nombre: c.name,
+                plataforma: c.platform,
+                fecha: nuevaFechaBonita,
+                precio: precioCalculado.toFixed(2),
+                moneda: moneda,
+                numero: c.phone,
+                codigo: c.portalCode || 'N/A'
+            });
 
             const datosRenovacion = {
                 distribuidorId: currentUser.uid,
@@ -2727,12 +2983,9 @@ window.openWaSendModal = (id) => {
     if (container) {
         container.innerHTML = '';
 
-        let platformsList = [];
-        if (c.multiAccounts && Object.keys(c.multiAccounts).length > 0) {
-            platformsList = Object.keys(c.multiAccounts);
-        } else {
-            platformsList = c.platform ? c.platform.split(',').map(p => p.trim()) : ['Servicio'];
-        }
+        let platformsList = c.platform
+            ? c.platform.split(',').map(p => p.trim()).filter(Boolean)
+            : (c.multiAccounts ? Object.keys(c.multiAccounts) : ['Servicio']);
 
         platformsList.forEach(platName => {
             const options = [
@@ -2874,34 +3127,38 @@ window.confirmSendWa = () => {
     exp.setMinutes(exp.getMinutes() + exp.getTimezoneOffset());
     const dateStr = exp.toLocaleDateString('es-ES');
 
+    const uCount = c.accountUnits || 1;
+    const precioCalc = ((parseFloat(c.price) || 0) * uCount).toFixed(2);
+    const moneda = currentUserData.currency || globalCurrency || 'S/';
+
     if (currentWaType === 'renovacion') {
-        let baseMsg = currentUserData.waTemplate || "¡Hola, *{nombre}*! Tu servicio de *{plataforma}* vence el *{fecha}*.";
-
-        const baseUrl = window.location.origin + window.location.pathname;
-        const portalAlias = currentUserData.storeAlias || currentUser.uid;
-        const portalUrl = `${baseUrl}?portal=${portalAlias}`;
-
-        finalMsg = baseMsg
-            .replace(/{nombre}/g, c.name)
-            .replace(/{plataforma}/g, c.platform)
-            .replace(/{fecha}/g, dateStr)
-            .replace(/{link}/g, portalUrl)
-            .replace(/{numero}/g, c.phone)
-            .replace(/{codigo}/g, c.portalCode || 'N/A');
+        let baseMsg = currentUserData.waTemplate || defaultWaRecordatorio;
+        finalMsg = window.applyWaVariables(baseMsg, {
+            nombre: c.name,
+            plataforma: c.platform,
+            fecha: dateStr,
+            precio: precioCalc,
+            moneda: moneda,
+            pago: window.formatPaymentMethodsForWa(),
+            correo: c.accountEmail || '-',
+            pass: c.accountPassword || '-',
+            profile: c.accountProfile || 'N/A',
+            pin: c.accountPin || 'N/A',
+            numero: c.phone || '',
+            codigo: c.portalCode || 'N/A'
+        });
 
     } else if (currentWaType === 'portal') {
-        const baseUrl = window.location.origin + window.location.pathname;
-        const portalAlias = currentUserData.storeAlias || currentUser.uid;
-        const portalUrl = `${baseUrl}?portal=${portalAlias}`;
         const basePortalMsg = currentUserData.waPortalMessage || defaultPortal;
-
-        finalMsg = basePortalMsg
-            .replace(/{nombre}/g, c.name || 'Cliente')
-            .replace(/{plataforma}/g, c.platform || 'Streaming')
-            .replace(/{fecha}/g, dateStr)
-            .replace(/{link}/g, portalUrl)
-            .replace(/{numero}/g, c.phone || '')
-            .replace(/{codigo}/g, c.portalCode || 'N/A');
+        finalMsg = window.applyWaVariables(basePortalMsg, {
+            nombre: c.name || 'Cliente',
+            plataforma: c.platform || 'Streaming',
+            fecha: dateStr,
+            precio: precioCalc,
+            moneda: moneda,
+            numero: c.phone || '',
+            codigo: c.portalCode || 'N/A'
+        });
 
     } else if (currentWaType === 'datos') {
         const checkboxes = Array.from(document.querySelectorAll('.wa-data-chk:checked'));
@@ -3788,10 +4045,9 @@ window.openStoreModal = () => {
     }
 
     window.closeModals(false);
-    const aliasOrUid = currentUserData.storeAlias || currentUser.uid;
     const linkInput = document.getElementById('storeLinkInput');
     if (linkInput) {
-        linkInput.value = window.location.origin + window.location.pathname + "?tienda=" + aliasOrUid;
+        linkInput.value = window.getStoreUrl();
     }
 
     // 🔥 ACTUALIZAR EL SWITCH DE ESTADO
@@ -4282,7 +4538,7 @@ window.shareProduct = async (itemId) => {
     const item = catalog.find(i => i.id === itemId);
     if (!item) return;
 
-    const storeUrl = window.location.origin + window.location.pathname + "?tienda=" + data.storeAlias;
+    const storeUrl = window.getStoreUrl(data, data?.uid);
     const priceStr = window.formatStorePrice(item.price);
     const text = `🔥 ¡Mira esta oferta de *${item.platform}* a solo *${priceStr}* en la tienda oficial de ${data.name}!`;
 
@@ -4490,7 +4746,7 @@ window.filterStoreCategory = (cat, event) => {
 // EL DETECTOR DEL CLIENTE PÚBLICO (MÓDULO DE TIENDITA OPTIMIZADO)
 const checkPublicStore = async () => {
     const urlParams = new URLSearchParams(window.location.search);
-    const storeId = urlParams.get('tienda');
+    const storeId = urlParams.get('tienda') || urlParams.get('store');
 
     if (storeId) {
         document.getElementById('authView').style.display = 'none';
@@ -4501,21 +4757,7 @@ const checkPublicStore = async () => {
         storeView.style.display = 'block';
 
         try {
-            let data = null;
-            const q = query(collection(db, "users"), where("storeAlias", "==", storeId));
-            const snap = await getDocs(q);
-
-            if (!snap.empty) {
-                data = snap.docs[0].data();
-                data.uid = snap.docs[0].id; // 🔥 FIX: Atrapa el ID oculto del vendedor
-            }
-            else {
-                const docRef = await getDoc(doc(db, "users", storeId));
-                if (docRef.exists()) {
-                    data = docRef.data();
-                    data.uid = docRef.id; // 🔥 FIX: Atrapa el ID oculto del vendedor
-                }
-            }
+            const data = await window.resolveUserByAliasOrUid(storeId);
 
             if (!data) {
                 document.getElementById('publicStoreName').innerText = "Tienda no encontrada";
@@ -5421,14 +5663,15 @@ window.copyFromInventory = (id) => {
     const itemRules = rulesDB[item.platform] || "Uso personal, no modificar los datos de acceso.";
 
     // Reemplazar las variables dinámicas
-    const finalMsg = baseMsg
-        .replace(/{plataforma}/gi, item.platform || '-')
-        .replace(/{correo}/gi, item.email || '-')
-        .replace(/{pass}/gi, item.pass || '-')
-        .replace(/{pin}/gi, item.pin || 'N/A')
-        .replace(/{profile}/gi, item.profile || 'N/A')
-        .replace(/{fecha}/gi, dateStr)
-        .replace(/{reglas}/gi, itemRules);
+    const finalMsg = window.applyWaVariables(baseMsg, {
+        plataforma: item.platform || '-',
+        correo: item.email || '-',
+        pass: item.pass || '-',
+        pin: item.pin || 'N/A',
+        profile: item.profile || 'N/A',
+        fecha: dateStr,
+        reglas: itemRules
+    });
 
     // Copiar al portapapeles
     navigator.clipboard.writeText(finalMsg).then(() => {
@@ -5764,9 +6007,6 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             generatedPortalCode = existingClientWithPhone.portalCode;
         }
 
-        const baseUrl = window.location.origin + window.location.pathname;
-        const portalAlias = currentUserData.storeAlias || currentUser.uid;
-        const portalUrl = `${baseUrl}?portal=${portalAlias}`;
         const finalClientName = (nombreCliente && nombreCliente.trim()) ? nombreCliente.trim() : "Cliente Nuevo";
 
         let primerClienteId = null;
@@ -5823,20 +6063,21 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             }
 
             plataformasEntregadasStr = cuentasEntregar.map(c => c.platform).join(', ');
-            const precioDividido = precioTotal / cuentasIds.length;
+            const multiAccCombo = {};
+            let primeraMatrizId = null;
 
             for (let cuenta of cuentasEntregar) {
                 let matrizAsignada = null;
                 const qMatriz = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid), where("email", "==", cuenta.email));
                 const snapMatriz = await getDocs(qMatriz);
                 if (!snapMatriz.empty) matrizAsignada = snapMatriz.docs[0].id;
+                if (!primeraMatrizId && matrizAsignada) primeraMatrizId = matrizAsignada;
 
                 const saleTypeVal = cuenta.type === 'Completa' ? 'Cuenta Completa' : 'Perfil';
                 const profileVal = cuenta.profile || "1";
                 const pinVal = cuenta.pin || "N/A";
 
-                const multiAcc = {};
-                multiAcc[cuenta.platform] = {
+                multiAccCombo[cuenta.platform] = {
                     ...window.getDefaultAccData(),
                     email: cuenta.email || '',
                     password: cuenta.pass || '',
@@ -5849,35 +6090,8 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                     inventoryId: cuenta.id
                 };
 
-                const nuevoClienteObj = {
-                    userId: currentUser.uid,
-                    name: finalClientName,
-                    phone: numeroBonito,
-                    platform: cuenta.platform,
-                    accountSaleType: saleTypeVal,
-                    accountEmail: cuenta.email,
-                    accountPassword: cuenta.pass,
-                    accountPin: pinVal,
-                    accountProfile: profileVal,
-                    accountUnits: 1,
-                    accountMonths: mesesContratados,
-                    cost: 0,
-                    price: precioDividido,
-                    date: dateFirebase,
-                    linkedMasterId: matrizAsignada,
-                    multiAccounts: multiAcc,
-                    portalCode: generatedPortalCode,
-                    archived: false,
-                    color: macPalette[Math.floor(Math.random() * macPalette.length)]
-                };
-
-                const docRef = await addDoc(collection(db, "clients"), nuevoClienteObj);
-                if (!primerClienteId) primerClienteId = docRef.id;
-                clients.unshift({ id: docRef.id, ...nuevoClienteObj });
-
                 cuenta.rules = rulesDB[cuenta.platform] || "Uso personal, no modificar los datos de acceso.";
 
-                // TAREA 3.3: Filtrar tanto por id como por coincidencia exacta de email + platform + profile normalizados
                 const cuentaEmailNorm = (cuenta.email || '').trim().toLowerCase();
                 const cuentaPlatNorm = (cuenta.platform || '').trim().toLowerCase();
                 const cuentaProfNorm = window.normalizeProfileNumber(cuenta.profile);
@@ -5898,6 +6112,35 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                     return true;
                 });
             }
+
+            // Creamos UN SOLO cliente con todas las plataformas del combo
+            const cuentaPrincipal = cuentasEntregar[0];
+            const nuevoClienteObj = {
+                userId: currentUser.uid,
+                name: finalClientName,
+                phone: numeroBonito,
+                platform: plataformasEntregadasStr,
+                accountSaleType: cuentaPrincipal.type === 'Completa' ? 'Cuenta Completa' : 'Perfil',
+                accountEmail: cuentaPrincipal.email,
+                accountPassword: cuentaPrincipal.pass,
+                accountPin: cuentaPrincipal.pin || "N/A",
+                accountProfile: cuentaPrincipal.profile || "1",
+                accountUnits: 1,
+                accountMonths: mesesContratados,
+                cost: 0,
+                price: precioTotal,
+                date: dateFirebase,
+                linkedMasterId: primeraMatrizId,
+                multiAccounts: multiAccCombo,
+                portalCode: generatedPortalCode,
+                archived: false,
+                color: macPalette[Math.floor(Math.random() * macPalette.length)]
+            };
+
+            const docRef = await addDoc(collection(db, "clients"), nuevoClienteObj);
+            primerClienteId = docRef.id;
+            clients.unshift({ id: docRef.id, ...nuevoClienteObj });
+
             await updateDoc(doc(db, "users", currentUser.uid), { inventory: stock });
             currentUserData.inventory = stock;
             window.renderInventory();
@@ -5919,22 +6162,34 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 templateMsg = `🎉 *¡Gracias por tu compra!*\n\nAquí tienes los datos de tus cuentas:\n{bloqueCuentas}\n📅 *Vence el:* {fecha}\n\n¡Que disfrutes el contenido! 🍿`;
             }
 
-            textoCredenciales = templateMsg
-                .replace(/{nombre}/g, finalClientName)
-                .replace(/{plataforma}/g, plataformasEntregadasStr)
-                .replace(/{bloqueCuentas}/g, bloqueCuentas)
-                .replace(/{fecha}/g, dateWhatsApp || '');
+            textoCredenciales = window.applyWaVariables(templateMsg, {
+                nombre: finalClientName,
+                plataforma: plataformasEntregadasStr,
+                bloqueCuentas: bloqueCuentas,
+                fecha: dateWhatsApp || '',
+                precio: precioTotal ? Number(precioTotal).toFixed(2) : '',
+                moneda: currentUserData.currency || globalCurrency || 'S/',
+                correo: cuentasEntregar[0]?.email || '-',
+                pass: cuentasEntregar[0]?.pass || '-',
+                profile: cuentasEntregar[0]?.profile || '1',
+                pin: cuentasEntregar[0]?.pin || 'N/A',
+                reglas: cuentasEntregar[0]?.rules || '',
+                numero: numeroBonito,
+                codigo: generatedPortalCode
+            });
         }
 
         // Construir bloque del Portal Web
         const basePortalMsg = currentUserData.waPortalMessage || defaultPortal;
-        const textoPortal = basePortalMsg
-            .replace(/{nombre}/g, finalClientName)
-            .replace(/{plataforma}/g, plataformasEntregadasStr)
-            .replace(/{fecha}/g, dateWhatsApp || '')
-            .replace(/{link}/g, portalUrl)
-            .replace(/{numero}/g, numeroBonito)
-            .replace(/{codigo}/g, generatedPortalCode);
+        const textoPortal = window.applyWaVariables(basePortalMsg, {
+            nombre: finalClientName,
+            plataforma: plataformasEntregadasStr,
+            fecha: dateWhatsApp || '',
+            precio: precioTotal ? Number(precioTotal).toFixed(2) : '',
+            moneda: currentUserData.currency || globalCurrency || 'S/',
+            numero: numeroBonito,
+            codigo: generatedPortalCode
+        });
 
         if (deliveryMode === 'portal') {
             textoFinal = textoPortal;
@@ -6127,30 +6382,26 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
             const precioTotalValidado = parseFloat(document.getElementById(`precio_venta_${pedidoId}`).value) || precioVenta;
             const newSalesCount = (currentUserData.storeSalesCount || 0) + 1; // NUEVO
             const newRevenue = (currentUserData.storeRevenue || 0) + precioTotalValidado;
-            await updateDoc(doc(db, "users", currentUser.uid), { 
+            await updateDoc(doc(db, "users", currentUser.uid), {
                 storeSalesCount: newSalesCount, // NUEVO
-                storeRevenue: newRevenue 
+                storeRevenue: newRevenue
             });
             currentUserData.storeSalesCount = newSalesCount; // NUEVO
             currentUserData.storeRevenue = newRevenue;
 
             // 4. Preparamos el Mensaje
             const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
-            let baseMsg = currentUserData.waRenewMessage || "🎉 *¡Renovación Exitosa, {nombre}!*\n\nTu servicio de *{plataforma}* ha sido renovado correctamente.\n📅 Nueva fecha de vencimiento: *{fecha}*\n\n🌐 *Tu Portal:* {link}\n🔑 *Código Web:* {codigo}\n\n¡Gracias por seguir confiando en nosotros! 🚀";
+            let baseMsg = currentUserData.waRenewMessage || defaultWaRenovacion;
 
-            const baseUrl = window.location.origin + window.location.pathname;
-            const portalAlias = currentUserData.storeAlias || currentUser.uid;
-            const portalUrl = `${baseUrl}?portal=${portalAlias}`;
-
-            let finalMsg = baseMsg
-                .replace(/{nombre}/g, c.name)
-                .replace(/{plataforma}/g, plataforma)
-                .replace(/{fecha}/g, nuevaFechaBonita)
-                .replace(/{precio}/g, precioTotalValidado.toFixed(2))
-                .replace(/{moneda}/g, currentUserData.currency || "S/")
-                .replace(/{link}/g, portalUrl)
-                .replace(/{numero}/g, c.phone)
-                .replace(/{codigo}/g, c.portalCode || 'N/A');
+            let finalMsg = window.applyWaVariables(baseMsg, {
+                nombre: c.name,
+                plataforma: plataforma,
+                fecha: nuevaFechaBonita,
+                precio: precioTotalValidado.toFixed(2),
+                moneda: currentUserData.currency || globalCurrency || "S/",
+                numero: c.phone,
+                codigo: c.portalCode || 'N/A'
+            });
 
             // 5. Enviar mensaje por bot o WA
             if (plan === 'pro' || plan === 'elite') {
@@ -6647,13 +6898,13 @@ window.renderMasterAccounts = async () => {
                     listaOcupadosHTML = `
                         <div style="display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; padding-right: 4px;">
                             ${clientesDeEstaCuenta.map(c => {
-                                let destEmail = c.accountEmail || acc.email || '-';
-                                if (c.multiAccounts) {
-                                    const linkedAcc = Object.values(c.multiAccounts).find(a => a.masterAccountId === accId);
-                                    if (linkedAcc && linkedAcc.email) destEmail = linkedAcc.email;
-                                    else if (c.multiAccounts[acc.platform]?.email) destEmail = c.multiAccounts[acc.platform].email;
-                                }
-                                return `
+                        let destEmail = c.accountEmail || acc.email || '-';
+                        if (c.multiAccounts) {
+                            const linkedAcc = Object.values(c.multiAccounts).find(a => a.masterAccountId === accId);
+                            if (linkedAcc && linkedAcc.email) destEmail = linkedAcc.email;
+                            else if (c.multiAccounts[acc.platform]?.email) destEmail = c.multiAccounts[acc.platform].email;
+                        }
+                        return `
                                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--mac-surface-elevated); border: 1px solid var(--mac-border); border-left: 3px solid var(--mac-blue); border-radius: 8px; flex-wrap: wrap;">
                                         <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">
                                             <span style="font-weight: 700; font-size: 13px; color: var(--mac-text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">👤 ${c.name}</span>
@@ -6665,7 +6916,7 @@ window.renderMasterAccounts = async () => {
                                         </div>
                                     </div>
                                 `;
-                            }).join('')}
+                    }).join('')}
                         </div>
                     `;
                 }
@@ -7358,7 +7609,7 @@ let portalStoreData = null;
 
 window.checkClientPortal = async () => {
     const urlParams = new URLSearchParams(window.location.search);
-    const portalId = urlParams.get('portal') || urlParams.get('store');
+    const portalId = urlParams.get('portal');
     const clientId = urlParams.get('client');
 
     if (!portalId) return false;
@@ -7372,19 +7623,7 @@ window.checkClientPortal = async () => {
     if (portalView) portalView.style.display = 'block';
 
     try {
-        const q = query(collection(db, "users"), where("storeAlias", "==", portalId));
-        const snap = await getDocs(q);
-
-        if (!snap.empty) {
-            portalStoreData = snap.docs[0].data();
-            portalStoreData.uid = snap.docs[0].id;
-        } else {
-            const docRef = await getDoc(doc(db, "users", portalId));
-            if (docRef.exists()) {
-                portalStoreData = docRef.data();
-                portalStoreData.uid = portalId;
-            }
-        }
+        portalStoreData = await window.resolveUserByAliasOrUid(portalId);
 
         if (!portalStoreData) {
             document.getElementById('portalStoreName').innerText = "Portal no encontrado";
@@ -7512,11 +7751,7 @@ window.copyToClipboard = (text, label) => {
 };
 
 window.openPortalManagerModal = () => {
-    const baseUrl = window.location.origin + window.location.pathname;
-    const portalAlias = currentUserData.storeAlias || currentUser.uid;
-    const globalUrl = `${baseUrl}?portal=${portalAlias}`;
-
-    document.getElementById('globalPortalUrlInput').value = globalUrl;
+    document.getElementById('globalPortalUrlInput').value = window.getPortalUrl();
     document.getElementById('portalManagerModal').style.display = 'flex';
 };
 
@@ -7530,9 +7765,6 @@ window.sendClientPortalWa = (phone, clientId) => {
     const c = clients.find(x => x.id === clientId);
     if (!c) return window.showNotification("Cliente no encontrado.");
 
-    const baseUrl = window.location.origin + window.location.pathname;
-    const portalAlias = currentUserData.storeAlias || currentUser.uid;
-    const clientUrl = `${baseUrl}?portal=${portalAlias}`;
     const cleanPhone = phone.replace(/[^\d+]/g, '');
 
     let dateStr = c.date || '';
@@ -7543,13 +7775,13 @@ window.sendClientPortalWa = (phone, clientId) => {
     }
 
     const basePortalMsg = currentUserData.waPortalMessage || defaultPortal;
-    const msg = basePortalMsg
-        .replace(/{nombre}/g, c.name || 'Cliente')
-        .replace(/{plataforma}/g, c.platform || 'Streaming')
-        .replace(/{fecha}/g, dateStr)
-        .replace(/{link}/g, clientUrl)
-        .replace(/{numero}/g, c.phone || phone)
-        .replace(/{codigo}/g, c.portalCode || 'N/A');
+    const msg = window.applyWaVariables(basePortalMsg, {
+        nombre: c.name || 'Cliente',
+        plataforma: c.platform || 'Streaming',
+        fecha: dateStr,
+        numero: c.phone || phone,
+        codigo: c.portalCode || 'N/A'
+    });
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
 };
@@ -10712,7 +10944,7 @@ window.startEdit = async (id) => {
     document.getElementById('clientPrice').value = c.price !== undefined && c.price !== null ? c.price : '';
 
     if (c.multiAccounts && Object.keys(c.multiAccounts).length > 0) {
-        multiAccData = c.multiAccounts;
+        multiAccData = JSON.parse(JSON.stringify(c.multiAccounts));
     } else {
         const platforms = (c.platform || '').split(', ').filter(Boolean);
         multiAccData = {};
@@ -11729,12 +11961,10 @@ window.checkExternalQueryPortal = async () => {
     if (portal) portal.style.display = 'flex';
 
     try {
-        const q = query(collection(db, "users"), where("storeAlias", "==", alias));
-        const querySnapshot = await getDocs(q);
-        if (!querySnapshot.empty) {
-            const sellerDoc = querySnapshot.docs[0];
-            window.externalSellerData = sellerDoc.data();
-            window.externalSellerId = sellerDoc.id;
+        const sellerData = await window.resolveUserByAliasOrUid(alias);
+        if (sellerData) {
+            window.externalSellerData = sellerData;
+            window.externalSellerId = sellerData.uid;
 
             if (window.externalSellerData.logoUrl) {
                 const logoEl = document.getElementById('externalPortalLogo');

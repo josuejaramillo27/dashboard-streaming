@@ -264,7 +264,7 @@ h2 {
     margin: 0;
 }
 
-h2 + p,
+h2+p,
 .section-subtitle {
     font-size: 13.5px;
     color: var(--mac-text-secondary);
@@ -556,23 +556,33 @@ th {
 }
 
 /* Alineaciones de columnas en Tablas */
-#mainTable th:nth-child(1), #mainTable td:nth-child(1),
-#mainTable th:nth-child(2), #mainTable td:nth-child(2),
-#mainTable th:nth-child(3), #mainTable td:nth-child(3),
-#mainTable th:nth-child(4), #mainTable td:nth-child(4),
-#adminTable th:nth-child(1), #adminTable td:nth-child(1),
-#adminTable th:nth-child(2), #adminTable td:nth-child(2),
-#adminTable th:nth-child(3), #adminTable td:nth-child(3) {
+#mainTable th:nth-child(1),
+#mainTable td:nth-child(1),
+#mainTable th:nth-child(2),
+#mainTable td:nth-child(2),
+#mainTable th:nth-child(3),
+#mainTable td:nth-child(3),
+#mainTable th:nth-child(4),
+#mainTable td:nth-child(4),
+#adminTable th:nth-child(1),
+#adminTable td:nth-child(1),
+#adminTable th:nth-child(2),
+#adminTable td:nth-child(2),
+#adminTable th:nth-child(3),
+#adminTable td:nth-child(3) {
     text-align: left;
 }
 
-#mainTable th:nth-child(5), #mainTable td:nth-child(5) {
+#mainTable th:nth-child(5),
+#mainTable td:nth-child(5) {
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
 
-#mainTable th:nth-child(6), #mainTable td:nth-child(6),
-#mainTable th:nth-child(7), #mainTable td:nth-child(7) {
+#mainTable th:nth-child(6),
+#mainTable td:nth-child(6),
+#mainTable th:nth-child(7),
+#mainTable td:nth-child(7) {
     text-align: center;
 }
 
@@ -591,10 +601,17 @@ th {
 #adminTableBody td,
 #chartHeaderTotal,
 #chartHeaderTotalFin,
-#statProfit, #bdIncome, #bdCost, #bdProfit,
-#bdIncomeFin, #bdCostFin, #bdProfitFin,
-#displayFinancialGoal, #goalProgressText,
-#retentionRateText, #growthRateText {
+#statProfit,
+#bdIncome,
+#bdCost,
+#bdProfit,
+#bdIncomeFin,
+#bdCostFin,
+#bdProfitFin,
+#displayFinancialGoal,
+#goalProgressText,
+#retentionRateText,
+#growthRateText {
     font-variant-numeric: tabular-nums;
 }
 
@@ -3656,7 +3673,7 @@ body:not(.dark-mode) .spotify-chip-btn:not(.active) {
 }
 
 /* 🔥 1. ADIÓS MARCOS, HOLA 3D: Cajas de plataformas flotantes y centradas */
-.portal-platforms-grid > div {
+.portal-platforms-grid>div {
     flex: 1 1 320px !important;
     max-width: 380px !important;
     width: 100% !important;
@@ -3816,8 +3833,8 @@ body {
     overflow-x: hidden;
 }
 
-#clientForm > div,
-.form-grid > div {
+#clientForm>div,
+.form-grid>div {
     min-width: 0;
 }
 
@@ -3840,7 +3857,7 @@ body {
         padding: 20px 24px !important;
     }
 
-    #inventoryModal .modal-card > div:nth-child(2) > div {
+    #inventoryModal .modal-card>div:nth-child(2)>div {
         min-width: 260px !important;
     }
 }
@@ -3852,7 +3869,7 @@ body {
         gap: 12px !important;
     }
 
-    #inventoryModal .modal-card > div:nth-child(2) > div {
+    #inventoryModal .modal-card>div:nth-child(2)>div {
         min-width: 100% !important;
         max-width: 100% !important;
     }
@@ -3881,7 +3898,8 @@ body {
 .arcade-companion-container {
     position: fixed;
     bottom: 25px;
-    display: none !important; /* Oculto estrictamente en login, panel admin y dashboard */
+    display: none !important;
+    /* Oculto estrictamente en login, panel admin y dashboard */
     align-items: flex-end;
     gap: 12px;
     z-index: 999999;
@@ -3890,7 +3908,8 @@ body {
     border: none !important;
     outline: none !important;
     box-shadow: none !important;
-    pointer-events: none; /* Para no interferir con clics del sistema */
+    pointer-events: none;
+    /* Para no interferir con clics del sistema */
 }
 
 /* Solo activo y visible en vistas públicas autorizadas (Tienda Virtual y Portal de Clientes) */
@@ -3930,7 +3949,8 @@ body {
     image-rendering: pixelated;
     image-rendering: crisp-edges;
     filter: drop-shadow(0px 4px 6px rgba(0, 0, 0, 0.45));
-    pointer-events: auto; /* Permite clic en Guile */
+    pointer-events: auto;
+    /* Permite clic en Guile */
     cursor: pointer;
     transition: transform 0.2s ease;
 }
@@ -4001,8 +4021,16 @@ body {
 }
 
 @keyframes arcadeBlink {
-    0%, 49% { opacity: 1; }
-    50%, 100% { opacity: 0; }
+
+    0%,
+    49% {
+        opacity: 1;
+    }
+
+    50%,
+    100% {
+        opacity: 0;
+    }
 }
 
 @media (max-width: 768px) {
@@ -4012,19 +4040,90 @@ body {
         bottom: 20px;
         gap: 8px;
     }
+
     .arcade-companion-container.assistant-right {
         right: 12px;
         left: auto;
-        bottom: 75px; /* Evita superponerse con la barra inferior en móvil */
+        bottom: 75px;
+        /* Evita superponerse con la barra inferior en móvil */
         gap: 8px;
     }
+
     .arcade-avatar {
         width: 65px;
         height: 75px;
     }
+
     .arcade-bubble {
         font-size: 11px;
         max-width: 170px;
         padding: 8px 12px;
+    }
+}
+
+/* ==========================================================================
+   CAMBIOS PARA PC: PORTAL DE CLIENTES Y LOGIN
+   ========================================================================== */
+@media (min-width: 769px) {
+
+    /* 1. DISTRIBUCIÓN DINÁMICA DE TARJETAS (1, 2 o 3 plataformas) */
+    .portal-platforms-grid {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        justify-content: center !important;
+        align-items: stretch !important;
+        gap: 24px !important;
+        max-width: 900px !important;
+        margin: 0 auto !important;
+    }
+
+    .portal-platforms-grid>div {
+        flex: 1 1 0 !important;
+        max-width: 320px !important;
+    }
+
+    /* 2. LOGO Y NOMBRE EN UNA SOLA FILA + TEXTO ABAJITO (Portal e Inicio de Sesión) */
+    #clientPortalView div[style*="text-align: center; margin-bottom: 20px;"],
+    .login-container div[style*="text-align: center; margin-bottom: 20px;"] {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+    }
+
+    /* Forzamos que el logo y el título se pongan horizontalmente en una sola línea */
+    #clientPortalView h2#portalStoreName,
+    .login-container h1 {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 12px !important;
+        order: 1 !important;
+    }
+
+    /* El logo al costado del nombre */
+    #clientPortalView img#portalStoreLogo,
+    .login-container img[alt="A.G.C. Logo"] {
+        display: inline-block !important;
+        height: 42px !important;
+        width: 42px !important;
+        margin: 0 !important;
+        border-radius: 10px !important;
+    }
+
+    /* El texto descriptivo abajito */
+    #clientPortalView p,
+    .login-container h3#authSubtitle {
+        order: 2 !important;
+        margin-top: 6px !important;
+    }
+
+    /* 3. BOTÓN DE WHATSAPP FLOTANTE EN LA ESQUINA INFERIOR DERECHA (PC) */
+    #portalSupportWaBtn,
+    .store-floating-support {
+        position: fixed !important;
+        bottom: 30px !important;
+        right: 30px !important;
+        left: auto !important;
+        z-index: 99999 !important;
     }
 }
