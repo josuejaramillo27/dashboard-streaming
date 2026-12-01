@@ -831,10 +831,12 @@ window.goMobileHome = () => {
     window.scrollTo(0, 0);
 };
 
-window.navigateMobileSection = (sectionId) => {
-    window.closeMobileMenu();
+window.navigateMobileSection = (sectionId, menuElement) => {
+    if (window.innerWidth <= 768) {
+        window.closeMobileMenu();
+    }
     if (sectionId === 'homeSection') {
-        window.goMobileHome();
+        window.switchDashboardSection('homeSection', menuElement);
         return;
     }
 
@@ -857,7 +859,7 @@ window.navigateMobileSection = (sectionId) => {
         window.openProfileModal();
     }
 
-    window.switchDashboardSection(sectionId);
+    window.switchDashboardSection(sectionId, menuElement);
 };
 
 window.updateMobileClientFormButton = (expanded) => {
@@ -899,56 +901,15 @@ window.toggleClientFormMobile = (forceOpen) => {
     else window.closeClientFormMobile();
 };
 
-window.closeModals = (resetTab = true) => {
-    // Ocultar modales emergentes reales sin apagar las secciones del dashboard cuando resetTab es false
-    document.querySelectorAll('.modal-overlay:not(.dashboard-section)').forEach(m => m.style.display = 'none');
-    if (resetTab === true) {
-        document.querySelectorAll('.modal-overlay').forEach(m => m.style.display = 'none');
-        window.syncMobileNavActive('homeSection');
-    }
-    document.body.style.overflow = 'auto';
-};
-/* --- CONTROLADOR DE SECCIONES DASHBOARD (PC Y MÓVIL) --- */
-window.switchDashboardSection = (sectionId, menuElement) => {
-    document.body.style.overflow = 'auto';
-
-    // 1. Apagamos TODAS las secciones y cerramos modales flotantes
-    document.querySelectorAll('.modal-overlay:not(.dashboard-section)').forEach(m => m.style.display = 'none');
-    document.querySelectorAll('.dashboard-section').forEach(sec => {
-        sec.classList.remove('active-section');
-        sec.style.setProperty('display', 'none', 'important');
+/* --- CONTROLADOR UNIFICADO DE MODALES Y SECCIONES (PC Y MÓVIL) --- */
+window.closeModals = (resetTab = false) => {
+    // Siempre cerrar únicamente los modales flotantes emergentes
+    document.querySelectorAll('.modal-overlay:not(.dashboard-section)').forEach(m => {
+        m.style.display = 'none';
     });
+    document.body.style.overflow = 'auto';
 
-    // 2. Encendemos SOLO la seleccionada
-    const targetSection = document.getElementById(sectionId);
-    if (targetSection) {
-        targetSection.classList.add('active-section');
-        targetSection.style.setProperty('display', 'block', 'important');
-    }
-
-    // 3. Sincronizamos sidebar y bottom-nav
-    window.syncMobileNavActive(sectionId);
-    if (menuElement) {
-        document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
-        menuElement.classList.add('active');
-    }
-
-    // 4. SI ESTAMOS EN CELULAR: Ocultamos el menú automáticamente
-    if (window.innerWidth <= 768) {
-        window.closeMobileMenu();
-    }
-
-    // 5. FIX DEL SCROLL: Forzamos a la pantalla a volver arriba
-    const mainContainer = document.querySelector('.dashboard-main');
-    if (mainContainer) mainContainer.scrollTop = 0;
-    window.scrollTo(0, 0);
-};
-// Blindaje del botón "Cerrar" para que regrese correctamente al Home en PC y CELULAR
-const originalCloseModals = window.closeModals;
-window.closeModals = (resetTab = true) => {
-    originalCloseModals(resetTab);
-
-    // Le quitamos la validación de PC para que en celular también restaure el inicio
+    // Solo regresar al inicio cuando se solicita explícitamente resetTab === true
     if (resetTab === true) {
         document.querySelectorAll('.dashboard-section').forEach(sec => {
             sec.classList.remove('active-section');
@@ -961,10 +922,61 @@ window.closeModals = (resetTab = true) => {
         }
 
         window.syncMobileNavActive('homeSection');
+        if (window.location.hash && window.location.hash !== '#') {
+            history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
         const mainContainer = document.querySelector('.dashboard-main');
         if (mainContainer) mainContainer.scrollTop = 0;
         window.scrollTo(0, 0);
     }
+};
+
+window.switchDashboardSection = (sectionId, menuElement) => {
+    if (!sectionId) return;
+    document.body.style.overflow = 'auto';
+
+    // 1. Cerrar modales flotantes sin reiniciar sección
+    document.querySelectorAll('.modal-overlay:not(.dashboard-section)').forEach(m => {
+        m.style.display = 'none';
+    });
+
+    // 2. Ocultar todas las secciones y activar solo la seleccionada
+    document.querySelectorAll('.dashboard-section').forEach(sec => {
+        sec.classList.remove('active-section');
+        sec.style.setProperty('display', 'none', 'important');
+    });
+
+    const targetSection = document.getElementById(sectionId);
+    if (targetSection) {
+        targetSection.classList.add('active-section');
+        targetSection.style.setProperty('display', 'block', 'important');
+    }
+
+    // 3. Sincronizar historial sin disparar regresos accidentales
+    if (sectionId !== 'homeSection') {
+        if (window.location.hash !== '#' + sectionId) {
+            history.pushState({ section: sectionId }, '', '#' + sectionId);
+        }
+    } else if (window.location.hash) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+
+    // 4. Sincronizar sidebar y bottom-nav
+    window.syncMobileNavActive(sectionId);
+    if (menuElement) {
+        document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+        menuElement.classList.add('active');
+    }
+
+    // 5. En celular: cerrar el menú lateral automáticamente
+    if (window.innerWidth <= 768) {
+        window.closeMobileMenu();
+    }
+
+    // 6. Resetear scroll al top
+    const mainContainer = document.querySelector('.dashboard-main');
+    if (mainContainer) mainContainer.scrollTop = 0;
+    window.scrollTo(0, 0);
 };
 
 /* --- CONFIGURACIÓN DE WHATSAPP Y PAGOS (CENTRO DE PLANTILLAS AUTO-WA) --- */
@@ -5835,9 +5847,7 @@ window.switchMainTab = (tab) => {
 ========================================== */
 // --- ABRIR INVENTARIO SIN SCROLL FANTASMA ---
 window.openInventoryModal = () => {
-    window.closeModals(false); // 🧹 LIMPIEZA SILENCIOSA ANTES DE ABRIR
-    document.getElementById('inventoryModal').style.display = 'flex';
-    document.body.style.overflow = 'auto';
+    window.closeModals(false); // Cerrar solo modales flotantes sin reiniciar sección
     window.resetSecretInputMask('invPass');
     window.renderInventory();
 };
@@ -6092,8 +6102,6 @@ window.deleteInventoryAccount = async (id) => {
 // 1. Abrir modal y cargar los pedidos desde Firebase
 window.openPedidosModal = async () => {
     window.closeModals(false);
-    document.getElementById('pedidosModal').style.display = 'flex';
-    document.body.style.overflow = 'auto';
     const list = document.getElementById('pedidosList');
     list.innerHTML = '<p style="text-align:center;">Cargando ventas pendientes...</p>';
 
@@ -9939,20 +9947,7 @@ window.startVisualDemo = (plan) => {
    🚀 NAVEGACIÓN NATIVA (BOTÓN ATRÁS EN MÓVILES)
 ========================================================= */
 
-// 1. Modificamos el cambio de secciones para inyectar historial
-const nativeSwitchDashboardSection = window.switchDashboardSection;
-window.switchDashboardSection = (sectionId, menuElement) => {
-    if (sectionId !== 'homeSection') {
-        if (window.location.hash !== '#' + sectionId) {
-            history.pushState({ section: sectionId }, '', '#' + sectionId);
-        }
-    } else {
-        history.replaceState(null, '', window.location.pathname + window.location.search);
-    }
-    nativeSwitchDashboardSection(sectionId, menuElement);
-};
-
-// 2. Modificamos la apertura del menú móvil para inyectar historial
+// 1. Modificamos la apertura del menú móvil para inyectar historial
 const nativeToggleMobileMenu = window.toggleMobileMenu;
 window.toggleMobileMenu = () => {
     const sidebar = document.getElementById('mainSidebar');
@@ -9963,17 +9958,7 @@ window.toggleMobileMenu = () => {
     nativeToggleMobileMenu();
 };
 
-// 3. Modificamos closeModals para limpiar la URL visualmente
-const nativeCloseModalsNative = window.closeModals;
-window.closeModals = (resetTab = true) => {
-    nativeCloseModalsNative(resetTab);
-    if (resetTab) {
-        // Limpiamos el #hash de la URL cuando volvemos al inicio
-        history.replaceState(null, '', window.location.pathname + window.location.search);
-    }
-};
-
-// 4. EL CEREBRO: Escuchar el botón físico/gesto "Atrás" del celular
+// 2. EL CEREBRO: Escuchar el botón físico/gesto "Atrás" del celular
 window.addEventListener('popstate', () => {
     // Capa A: Si el menú lateral está abierto en celular, lo cerramos
     const sidebar = document.getElementById('mainSidebar');
@@ -9983,8 +9968,8 @@ window.addEventListener('popstate', () => {
     }
 
     // Capa B: Si hay modales emergentes (Opciones de WhatsApp, Checkout, etc.), cerrarlos
-    const openModals = Array.from(document.querySelectorAll('.modal-overlay')).filter(m =>
-        m.style.display === 'flex' && !m.classList.contains('active-section')
+    const openModals = Array.from(document.querySelectorAll('.modal-overlay:not(.dashboard-section)')).filter(m =>
+        m.style.display === 'flex'
     );
     if (openModals.length > 0) {
         window.closeModals(false);
@@ -9995,7 +9980,6 @@ window.addEventListener('popstate', () => {
     const homeSection = document.getElementById('homeSection');
     if (homeSection && !homeSection.classList.contains('active-section')) {
         window.closeModals(true);
-        return;
     }
 });
 
