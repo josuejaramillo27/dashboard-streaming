@@ -169,17 +169,38 @@ function parseMontoPeruano(rawNumero) {
  */
 export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor = 'S/') {
     const peruano = esMonedaPeruana(monedaVendedor);
+    const numPattern = '(\\d+(?:[.,]\\d{3})*(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?![\\d:])';
+    const prefijoPeru = '(?:(?:(?:S|s|5|\\$)\\s*\\/\\s*\\.?|PEN)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*)|(?:S|s|5|\\$)\\s*(?:l|I|1|\\||!)?\\s*\\.?(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+))';
     const regexMonto = peruano
-        ? /(?:^|[^\w])(?:(?:S|s|5|\$)\s*\/\s*\.?|PEN)(?:[ \t]*\r?\n[ \t]*|[ \t]*)(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi
-        : /(?:^|[^\w])(?:(?:S|s|5|\$)\s*\/\s*\.?|PEN|USD|USDT|COP|MXN|ARS|CLP|EUR|Bs\.?|RD\$|US\$|\$|€|₡|B\/\.)(?:[ \t]*\r?\n[ \t]*|[ \t]*)(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi;
+        ? new RegExp(`(?:^|[^\\w])${prefijoPeru}${numPattern}`, 'gi')
+        : new RegExp(`(?:^|[^\\w])(?:${prefijoPeru}|(?:USD|USDT|COP|MXN|ARS|CLP|EUR|Bs\\.?|RD\\$|US\\$|\\$|€|₡|B\\/\\.)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*))${numPattern}`, 'gi');
 
     const candidatos = [];
     let match;
 
     while ((match = regexMonto.exec(textoLimpio)) !== null) {
         const valor = parseMontoPeruano(match[1]);
-        if (Number.isFinite(valor) && valor > 0) {
+        if (Number.isFinite(valor) && valor > 0 && valor < 1000000) {
             candidatos.push(valor);
+        }
+    }
+
+    // Fallback contextual para Yape/Plin si la regex con prefijo no encontró candidatos
+    if (candidatos.length === 0) {
+        const lineas = String(textoLimpio || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        for (let i = 0; i < lineas.length; i++) {
+            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?)/i.test(lineas[i])) {
+                for (let j = i + 1; j <= Math.min(i + 3, lineas.length - 1); j++) {
+                    const mCtx = lineas[j].match(/^(?:[^\d\n\r]{1,3}|[A-Za-z0-9\/|!]{1,3}\s+)?(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*$/);
+                    if (mCtx) {
+                        const valCtx = parseMontoPeruano(mCtx[1]);
+                        if (Number.isFinite(valCtx) && valCtx > 0 && valCtx < 100000) {
+                            candidatos.push(valCtx);
+                        }
+                    }
+                }
+                break;
+            }
         }
     }
 
@@ -565,6 +586,7 @@ function destinoCoincideConBanco(destinoDetectado, bankStr) {
  */
 export function extraerYValidarTextoOCR(textoCrudo, datosPedido = {}, datosVendedor = {}, ahoraMs = Date.now(), options = {}) {
     const textoLimpio = limpiarTextoAntiTrampas(textoCrudo);
+    console.log('[OCR] Texto limpio detectado:', textoLimpio);
     const montoEsperado = datosPedido?.montoEsperado ?? datosPedido?.montoATransferir ?? datosPedido?.precioTotal ?? datosPedido?.precio ?? null;
     const monedaVendedor = datosVendedor?.currency || datosPedido?.moneda || 'S/';
     const esPeru = esMonedaPeruana(monedaVendedor);
