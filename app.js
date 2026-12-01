@@ -4773,12 +4773,17 @@ window.runCheckoutReceiptOcr = async (file) => {
 
     const runPromise = (async () => {
         try {
-            const metodoIdx = document.getElementById('pmSelectDropdown')?.value ?? null;
+            const metodoIdx = document.getElementById('pmSelectDropdown')?.value ?? '';
+            const metodoSeleccionado = (metodoIdx !== '' && dataTienda?.paymentMethods?.[metodoIdx])
+                ? dataTienda.paymentMethods[metodoIdx]
+                : null;
+
             const resultado = await analizarComprobantePago(
                 file,
                 {
                     montoEsperado: currentCheckoutItem?.price,
-                    metodoSeleccionadoIdx: metodoIdx
+                    metodoSeleccionadoIdx: metodoIdx,
+                    metodoSeleccionado
                 },
                 dataTienda,
                 {
@@ -4807,30 +4812,43 @@ window.runCheckoutReceiptOcr = async (file) => {
                     ocrBox.style.border = '1px solid rgba(52, 199, 89, 0.45)';
                     ocrBox.style.color = 'var(--mac-text-main)';
                     ocrBox.innerHTML = `
-                        <div style="font-weight: 800; color: var(--mac-green, #34C759); margin-bottom: 3px;">✅ Comprobante verificado correctamente</div>
+                        <div style="font-weight: 800; color: var(--mac-green, #34C759); margin-bottom: 3px;">✅ Comprobante verificado</div>
                         <div style="font-size: 11.5px; color: var(--mac-text-secondary);">Monto: <b>${montoStr}</b> · Destino: <b>${destinoStr}</b> · N° Op.: <b>${opStr}</b></div>
                     `;
                 }
                 if (btnSubmit) btnSubmit.disabled = false;
             } else if (resultado.semaforo === 'ROJO') {
                 if (ocrBox) {
+                    const itemsRojo = (Array.isArray(resultado.erroresDetallados) && resultado.erroresDetallados.length > 0)
+                        ? resultado.erroresDetallados
+                        : [resultado.mensajeUsuario || 'Comprobante rechazado.'];
+                    const listRojoHtml = itemsRojo
+                        .map(err => `<li style="display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; line-height: 1.4;"><span style="flex-shrink: 0;">❌</span><span>${window.escapeOcrHtml(err)}</span></li>`)
+                        .join('');
                     ocrBox.style.background = 'rgba(255, 59, 48, 0.12)';
                     ocrBox.style.border = '1px solid rgba(255, 59, 48, 0.45)';
                     ocrBox.style.color = 'var(--mac-text-main)';
                     ocrBox.innerHTML = `
-                        <div style="font-weight: 800; color: var(--mac-red, #FF3B30); margin-bottom: 3px;">🚫 Comprobante no válido</div>
-                        <div style="font-size: 11.5px;">${window.escapeOcrHtml(resultado.mensajeUsuario)}</div>
+                        <div style="font-weight: 800; color: var(--mac-red, #FF3B30); margin-bottom: 4px;">🚫 Comprobante no válido</div>
+                        <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px;">${listRojoHtml}</ul>
                     `;
                 }
                 if (btnSubmit) btnSubmit.disabled = true;
             } else {
                 if (ocrBox) {
+                    const itemsAmarillo = (Array.isArray(resultado.erroresDetallados) && resultado.erroresDetallados.length > 0)
+                        ? resultado.erroresDetallados
+                        : [resultado.mensajeUsuario || 'No se pudieron validar todos los datos.'];
+                    const listAmarilloHtml = itemsAmarillo
+                        .map(err => `<li style="display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; line-height: 1.4;"><span style="flex-shrink: 0;">⚠️</span><span>${window.escapeOcrHtml(err)}</span></li>`)
+                        .join('');
                     ocrBox.style.background = 'rgba(255, 149, 0, 0.12)';
                     ocrBox.style.border = '1px solid rgba(255, 149, 0, 0.45)';
                     ocrBox.style.color = 'var(--mac-text-main)';
                     ocrBox.innerHTML = `
-                        <div style="font-weight: 800; color: var(--mac-orange, #FF9500); margin-bottom: 3px;">⚠️ Revisión manual del vendedor</div>
-                        <div style="font-size: 11.5px;">${window.escapeOcrHtml(resultado.mensajeUsuario)}</div>
+                        <div style="font-weight: 800; color: var(--mac-orange, #FF9500); margin-bottom: 4px;">⚠️ Revisión manual requerida</div>
+                        <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px;">${listAmarilloHtml}</ul>
+                        <div style="margin-top: 6px; font-size: 11px; color: var(--mac-text-secondary); font-style: italic;">Puedes corregir tu captura o enviarla así para revisión manual del vendedor.</div>
                     `;
                 }
                 if (btnSubmit) btnSubmit.disabled = false;
@@ -5148,9 +5166,14 @@ window.openCheckoutModal = (itemId) => {
 // 🔥 NUEVA FUNCIÓN: Muestra los datos según lo que elija en la lista
 window.showPaymentDetails = (idx) => {
     const container = document.getElementById('pmDetailsContainer');
+    const receiptInput = document.getElementById('checkoutReceipt');
+
     if (!container) return;
     if (idx === "") {
         container.style.display = 'none'; // Si no elige nada, oculta los datos
+        if (receiptInput?.files?.length > 0 && !window.currentCheckoutOcrRunning) {
+            window.runCheckoutReceiptOcr(receiptInput.files[0]);
+        }
         return;
     }
 
@@ -5176,7 +5199,6 @@ window.showPaymentDetails = (idx) => {
     container.style.display = 'block';
 
     // Si el cliente ya había subido su captura, re-evaluamos prioridad con el método seleccionado
-    const receiptInput = document.getElementById('checkoutReceipt');
     if (receiptInput?.files?.length > 0 && !window.currentCheckoutOcrRunning) {
         window.runCheckoutReceiptOcr(receiptInput.files[0]);
     }
