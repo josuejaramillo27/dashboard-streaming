@@ -3,6 +3,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, se
 import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-storage.js";
 import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-messaging.js";
+import { analizarComprobantePago } from "./ocr-comprobantes.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyAUKSeBHdB9An-01RdHx_vYg8yq3UY-bzw",
@@ -4646,6 +4647,256 @@ window.removeFromCart = (index) => {
     window.renderCartItems();
 };
 
+/* --- CHECKOUT UNIFICADO: PASARELAS CONDICIONALES Y MOTOR OCR ANTI-FRAUDE --- */
+window.currentCheckoutOcrResult = null;
+window.currentCheckoutOcrRunning = false;
+window.currentCheckoutOcrPromise = null;
+
+window.escapeOcrHtml = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+window.resetCheckoutOcrState = () => {
+    window.currentCheckoutOcrResult = null;
+    window.currentCheckoutOcrRunning = false;
+    window.currentCheckoutOcrPromise = null;
+    const ocrBox = document.getElementById('checkoutOcrStatus');
+    if (ocrBox) {
+        ocrBox.style.display = 'none';
+        ocrBox.innerHTML = '';
+    }
+};
+
+window.getGatewayAvailability = (data) => {
+    const plan = (data?.plan_actual || 'demo').toLowerCase();
+    const isPro = (plan === 'pro' || plan === 'elite');
+    const mpEnabled = isPro && Boolean(data?.mpAccessToken && String(data.mpAccessToken).trim() !== '');
+    const binanceEnabled = isPro && Boolean(
+        data?.binancePayId && String(data.binancePayId).trim() !== '' &&
+        data?.binanceApiKey && String(data.binanceApiKey).trim() !== '' &&
+        data?.binanceSecretKey && String(data.binanceSecretKey).trim() !== ''
+    );
+    return { isPro, mpEnabled, binanceEnabled };
+};
+
+window.renderCheckoutPaymentMethods = (data, containerId = 'checkoutPaymentMethods') => {
+    const pmContainer = document.getElementById(containerId);
+    if (!pmContainer) return;
+
+    const btnSubmit = document.getElementById('btnSubmitCheckout');
+    const { mpEnabled, binanceEnabled } = window.getGatewayAvailability(data);
+    const hasAutoMethods = mpEnabled || binanceEnabled;
+
+    const rawMethods = Array.isArray(data?.paymentMethods) ? data.paymentMethods : [];
+    const manualOptions = [];
+    rawMethods.forEach((m, idx) => {
+        if (m && (m.bank || m.number)) {
+            manualOptions.push({ idx, bank: m.bank || 'Método manual' });
+        }
+    });
+    const hasManualMethods = manualOptions.length > 0;
+
+    if (!hasAutoMethods && !hasManualMethods) {
+        pmContainer.innerHTML = `<div style="background: rgba(255, 59, 48, 0.1); border: 1px solid rgba(255, 59, 48, 0.35); color: var(--mac-red, #ff3b30); padding: 12px; border-radius: 10px; font-size: 12.5px; text-align: center; font-weight: 600;">⚠️ El vendedor aún no ha configurado métodos de pago disponibles.</div>`;
+        if (btnSubmit) btnSubmit.disabled = true;
+        return;
+    }
+
+    let autoHtml = '';
+    if (hasAutoMethods) {
+        autoHtml = `
+            <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: ${hasManualMethods ? '14px' : '8px'};">
+                ${mpEnabled ? `<button type="button" class="btn-primary" style="background: #009EE3; border: none; padding: 14px; font-weight: 800; font-size: 14px;" onclick="window.iniciarPagoAutomatico('mercadopago')">Pagar con Mercado Pago</button>` : ''}
+                ${binanceEnabled ? `<button type="button" class="btn-primary" style="background: #FCD535; color: #1E2329; border: none; padding: 14px; font-weight: 800; font-size: 14px;" onclick="window.iniciarPagoAutomatico('binance')">Pagar con Binance</button>` : ''}
+            </div>
+        `;
+        if (hasManualMethods) {
+            autoHtml += `<p style="text-align: center; color: var(--mac-text-secondary); font-size: 12px; margin-bottom: 15px; font-weight: bold;">--- O PAGO MANUAL ---</p>`;
+        }
+    }
+
+    let manualHtml = '';
+    if (hasManualMethods) {
+        manualHtml = `<select id="pmSelectDropdown" style="width: 100%; padding: 12px; border-radius: 8px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 14px; font-weight: bold; outline: none; margin-bottom: 10px;" onchange="window.showPaymentDetails(this.value)">`;
+        manualHtml += `<option value="">-- Elige un pago manual (Yape, Transf) --</option>`;
+        manualOptions.forEach(opt => {
+            manualHtml += `<option value="${opt.idx}">🏦 ${window.escapeOcrHtml(opt.bank)}</option>`;
+        });
+        manualHtml += `</select><div id="pmDetailsContainer" style="display:none; background: var(--mac-bg); padding: 15px; border-radius: 10px; border: 1px dashed var(--mac-border);"></div>`;
+    } else {
+        manualHtml = `<p style="font-size: 12px; color: var(--mac-text-secondary); text-align: center; margin-top: 4px;">El vendedor solo tiene pasarelas automáticas habilitadas en este momento.</p>`;
+    }
+
+    pmContainer.innerHTML = autoHtml + manualHtml;
+    if (btnSubmit) btnSubmit.disabled = false;
+    bindCheckoutReceiptOcrListener();
+};
+
+window.runCheckoutReceiptOcr = async (file) => {
+    const ocrBox = document.getElementById('checkoutOcrStatus');
+    const btnSubmit = document.getElementById('btnSubmitCheckout');
+    const dataTienda = window.publicStoreDataCache || portalStoreData;
+
+    window.currentCheckoutOcrResult = null;
+
+    if (!file) {
+        window.resetCheckoutOcrState();
+        if (btnSubmit) {
+            const { mpEnabled, binanceEnabled } = window.getGatewayAvailability(dataTienda);
+            const hasManual = Array.isArray(dataTienda?.paymentMethods) && dataTienda.paymentMethods.some(m => m && (m.bank || m.number));
+            btnSubmit.disabled = !(mpEnabled || binanceEnabled || hasManual);
+        }
+        return;
+    }
+
+    const manualMethods = Array.isArray(dataTienda?.paymentMethods)
+        ? dataTienda.paymentMethods.filter(m => m && (m.bank || m.number))
+        : [];
+    if (manualMethods.length === 0) {
+        window.resetCheckoutOcrState();
+        return;
+    }
+
+    if (ocrBox) {
+        ocrBox.style.display = 'block';
+        ocrBox.style.background = 'rgba(0, 122, 255, 0.08)';
+        ocrBox.style.border = '1px solid rgba(0, 122, 255, 0.35)';
+        ocrBox.style.color = 'var(--mac-blue, #007AFF)';
+        ocrBox.innerHTML = `<div id="checkoutOcrProgressText" style="font-weight: 700;">⏳ Analizando comprobante... 0%</div>`;
+    }
+
+    if (btnSubmit) btnSubmit.disabled = true;
+    window.currentCheckoutOcrRunning = true;
+
+    const runPromise = (async () => {
+        try {
+            const metodoIdx = document.getElementById('pmSelectDropdown')?.value ?? null;
+            const resultado = await analizarComprobantePago(
+                file,
+                {
+                    montoEsperado: currentCheckoutItem?.price,
+                    metodoSeleccionadoIdx: metodoIdx
+                },
+                dataTienda,
+                {
+                    db,
+                    onProgress: (pct) => {
+                        const pctEl = document.getElementById('checkoutOcrProgressText');
+                        if (pctEl) pctEl.textContent = `⏳ Analizando comprobante... ${pct}%`;
+                    }
+                }
+            );
+
+            // Verificar que el archivo no haya cambiado durante el análisis
+            const currentFile = document.getElementById('checkoutReceipt')?.files?.[0] || null;
+            if (currentFile && currentFile !== file) return;
+
+            window.currentCheckoutOcrResult = resultado;
+
+            if (resultado.semaforo === 'VERDE') {
+                if (ocrBox) {
+                    const montoStr = (resultado.montoLeido !== null && resultado.montoLeido !== undefined)
+                        ? `${window.escapeOcrHtml(dataTienda?.currency || 'S/')}${Number(resultado.montoLeido).toFixed(2)}`
+                        : '-';
+                    const destinoStr = window.escapeOcrHtml(resultado.destino || '-');
+                    const opStr = window.escapeOcrHtml(resultado.nroOperacion || '-');
+                    ocrBox.style.background = 'rgba(52, 199, 89, 0.12)';
+                    ocrBox.style.border = '1px solid rgba(52, 199, 89, 0.45)';
+                    ocrBox.style.color = 'var(--mac-text-main)';
+                    ocrBox.innerHTML = `
+                        <div style="font-weight: 800; color: var(--mac-green, #34C759); margin-bottom: 3px;">✅ Comprobante verificado correctamente</div>
+                        <div style="font-size: 11.5px; color: var(--mac-text-secondary);">Monto: <b>${montoStr}</b> · Destino: <b>${destinoStr}</b> · N° Op.: <b>${opStr}</b></div>
+                    `;
+                }
+                if (btnSubmit) btnSubmit.disabled = false;
+            } else if (resultado.semaforo === 'ROJO') {
+                if (ocrBox) {
+                    ocrBox.style.background = 'rgba(255, 59, 48, 0.12)';
+                    ocrBox.style.border = '1px solid rgba(255, 59, 48, 0.45)';
+                    ocrBox.style.color = 'var(--mac-text-main)';
+                    ocrBox.innerHTML = `
+                        <div style="font-weight: 800; color: var(--mac-red, #FF3B30); margin-bottom: 3px;">🚫 Comprobante no válido</div>
+                        <div style="font-size: 11.5px;">${window.escapeOcrHtml(resultado.mensajeUsuario)}</div>
+                    `;
+                }
+                if (btnSubmit) btnSubmit.disabled = true;
+            } else {
+                if (ocrBox) {
+                    ocrBox.style.background = 'rgba(255, 149, 0, 0.12)';
+                    ocrBox.style.border = '1px solid rgba(255, 149, 0, 0.45)';
+                    ocrBox.style.color = 'var(--mac-text-main)';
+                    ocrBox.innerHTML = `
+                        <div style="font-weight: 800; color: var(--mac-orange, #FF9500); margin-bottom: 3px;">⚠️ Revisión manual del vendedor</div>
+                        <div style="font-size: 11.5px;">${window.escapeOcrHtml(resultado.mensajeUsuario)}</div>
+                    `;
+                }
+                if (btnSubmit) btnSubmit.disabled = false;
+            }
+        } catch (ocrErr) {
+            console.warn("OCR fallback a revisión manual:", ocrErr);
+            window.currentCheckoutOcrResult = {
+                semaforo: 'AMARILLO',
+                ocrEstado: 'revision_manual',
+                mensajeUsuario: 'No pudimos completar la lectura automática. Tu comprobante pasará a revisión manual del vendedor.',
+                ocrData: {
+                    ocrEstado: 'revision_manual',
+                    semaforo: 'AMARILLO',
+                    nroOperacion: '',
+                    montoLeido: null,
+                    montoEsperado: currentCheckoutItem?.price ?? null,
+                    destino: '',
+                    celularCoincide: false,
+                    nombreCoincide: false,
+                    fechaHoraTexto: '',
+                    fechaHoraValida: false,
+                    motivoAlerta: 'Fallo técnico OCR (revisión manual)',
+                    faltantes: ['lectura automática'],
+                    analizadoEn: Date.now()
+                }
+            };
+            if (ocrBox) {
+                ocrBox.style.background = 'rgba(255, 149, 0, 0.12)';
+                ocrBox.style.border = '1px solid rgba(255, 149, 0, 0.45)';
+                ocrBox.style.color = 'var(--mac-text-main)';
+                ocrBox.innerHTML = `
+                    <div style="font-weight: 800; color: var(--mac-orange, #FF9500); margin-bottom: 3px;">⚠️ Revisión manual del vendedor</div>
+                    <div style="font-size: 11.5px;">No se pudo analizar automáticamente la imagen. Puedes enviarla para revisión manual del vendedor.</div>
+                `;
+            }
+            if (btnSubmit) btnSubmit.disabled = false;
+        } finally {
+            window.currentCheckoutOcrRunning = false;
+            if (window.currentCheckoutOcrPromise === runPromise) {
+                window.currentCheckoutOcrPromise = null;
+            }
+        }
+    })();
+
+    window.currentCheckoutOcrPromise = runPromise;
+    return runPromise;
+};
+
+function bindCheckoutReceiptOcrListener() {
+    const receiptInput = document.getElementById('checkoutReceipt');
+    if (!receiptInput || receiptInput.dataset.ocrBound === '1') return;
+    receiptInput.dataset.ocrBound = '1';
+    receiptInput.addEventListener('change', (e) => {
+        const file = e.target?.files?.[0] || null;
+        window.runCheckoutReceiptOcr(file);
+    });
+}
+
+if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindCheckoutReceiptOcrListener);
+    } else {
+        bindCheckoutReceiptOcrListener();
+    }
+}
+
 window.openCheckoutFromCart = () => {
     if (window.storeCart.length === 0) return window.showNotification("Tu carrito está vacío.");
 
@@ -4688,32 +4939,8 @@ window.openCheckoutFromCart = () => {
         document.getElementById('checkoutClientEmail').value = '';
     }
 
-    const pmContainer = document.getElementById('checkoutPaymentMethods');
-    pmContainer.innerHTML = '';
-    const methods = data.paymentMethods || [];
-
-    // --- NUEVO: BOTONES DE PAGO AUTOMÁTICOS ---
-    let botonesAutomaticos = `
-        <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px;">
-            <button class="btn-primary" style="background: #009EE3; border: none; padding: 14px; font-weight: 800; font-size: 14px;" onclick="window.iniciarPagoAutomatico('mercadopago')">
-                Pagar con Mercado Pago
-            </button>
-            <button class="btn-primary" style="background: #FCD535; color: #1E2329; border: none; padding: 14px; font-weight: 800; font-size: 14px;" onclick="window.iniciarPagoAutomatico('binance')">
-                Pagar con Binance
-            </button>
-        </div>
-        <p style="text-align: center; color: var(--mac-text-secondary); font-size: 12px; margin-bottom: 15px; font-weight: bold;">--- O PAGO MANUAL ---</p>
-    `;
-
-    if (methods.length === 0) {
-        pmContainer.innerHTML = botonesAutomaticos + '<p style="font-size: 12px; color: var(--mac-red); text-align: center;">El vendedor aún no ha configurado métodos de pago manuales.</p>';
-    } else {
-        let selectHtml = `<select id="pmSelectDropdown" style="width: 100%; padding: 12px; border-radius: 8px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 14px; font-weight: bold; outline: none; margin-bottom: 10px;" onchange="window.showPaymentDetails(this.value)">`;
-        selectHtml += `<option value="">-- Elige un pago manual (Yape, Transf) --</option>`;
-        methods.forEach((m, idx) => { selectHtml += `<option value="${idx}">🏦 ${m.bank}</option>`; });
-        selectHtml += `</select><div id="pmDetailsContainer" style="display:none; background: var(--mac-bg); padding: 15px; border-radius: 10px; border: 1px dashed var(--mac-border);"></div>`;
-        pmContainer.innerHTML = botonesAutomaticos + selectHtml;
-    }
+    window.resetCheckoutOcrState();
+    window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
     document.getElementById('checkoutPhone').value = '';
     document.getElementById('checkoutClientName').value = '';
@@ -4910,20 +5137,8 @@ window.openCheckoutModal = (itemId) => {
         document.getElementById('checkoutClientEmail').value = '';
     }
 
-    const pmContainer = document.getElementById('checkoutPaymentMethods');
-    pmContainer.innerHTML = '';
-
-    const methods = data.paymentMethods || [];
-    if (methods.length === 0) {
-        pmContainer.innerHTML = '<p style="font-size: 12px; color: var(--mac-red); text-align: center;">El vendedor aún no ha configurado métodos de pago.</p>';
-    } else {
-        let selectHtml = `<select id="pmSelectDropdown" style="width: 100%; padding: 12px; border-radius: 8px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 14px; font-weight: bold; outline: none; margin-bottom: 10px;" onchange="window.showPaymentDetails(this.value)">`;
-        selectHtml += `<option value="">-- Elige un método de pago --</option>`;
-        methods.forEach((m, idx) => { selectHtml += `<option value="${idx}">🏦 ${m.bank}</option>`; });
-        selectHtml += `</select>`;
-        selectHtml += `<div id="pmDetailsContainer" style="display:none; background: var(--mac-bg); padding: 15px; border-radius: 10px; border: 1px dashed var(--mac-border);"></div>`;
-        pmContainer.innerHTML = selectHtml;
-    }
+    window.resetCheckoutOcrState();
+    window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
     document.getElementById('checkoutPhone').value = '';
     document.getElementById('checkoutReceipt').value = '';
@@ -4933,6 +5148,7 @@ window.openCheckoutModal = (itemId) => {
 // 🔥 NUEVA FUNCIÓN: Muestra los datos según lo que elija en la lista
 window.showPaymentDetails = (idx) => {
     const container = document.getElementById('pmDetailsContainer');
+    if (!container) return;
     if (idx === "") {
         container.style.display = 'none'; // Si no elige nada, oculta los datos
         return;
@@ -4940,7 +5156,8 @@ window.showPaymentDetails = (idx) => {
 
     // 🔥 FIX: Leer datos tanto de la Tiendita como del Portal
     const data = window.publicStoreDataCache || portalStoreData;
-    const m = data.paymentMethods[idx];
+    const m = data?.paymentMethods?.[idx];
+    if (!m) return;
 
     let qrBtn = '';
     if (m.qrUrl) {
@@ -4957,6 +5174,12 @@ window.showPaymentDetails = (idx) => {
         ${qrBtn}
     `;
     container.style.display = 'block';
+
+    // Si el cliente ya había subido su captura, re-evaluamos prioridad con el método seleccionado
+    const receiptInput = document.getElementById('checkoutReceipt');
+    if (receiptInput?.files?.length > 0 && !window.currentCheckoutOcrRunning) {
+        window.runCheckoutReceiptOcr(receiptInput.files[0]);
+    }
 };
 
 // 🔥 NUEVA FUNCIÓN: Descarga el QR forzosamente a la galería del cliente
@@ -4997,32 +5220,8 @@ window.openRenewFromPortal = (clientId, platform, price) => {
     const emailContainer = document.getElementById('checkoutEmailContainer');
     if (emailContainer) emailContainer.style.display = 'none';
 
-    const pmContainer = document.getElementById('checkoutPaymentMethods');
-    pmContainer.innerHTML = '';
-    const methods = data.paymentMethods || [];
-
-    // BOTONES AUTOMÁTICOS
-    let botonesAutomaticos = `
-        <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px;">
-            <button class="btn-primary" style="background: #009EE3; border: none; padding: 14px; font-weight: 800; font-size: 14px;" onclick="window.iniciarPagoAutomatico('mercadopago')">
-                Pagar con Mercado Pago
-            </button>
-            <button class="btn-primary" style="background: #FCD535; color: #1E2329; border: none; padding: 14px; font-weight: 800; font-size: 14px;" onclick="window.iniciarPagoAutomatico('binance')">
-                Pagar con Binance
-            </button>
-        </div>
-        <p style="text-align: center; color: var(--mac-text-secondary); font-size: 12px; margin-bottom: 15px; font-weight: bold;">--- O PAGO MANUAL ---</p>
-    `;
-
-    if (methods.length === 0) {
-        pmContainer.innerHTML = botonesAutomaticos + '<p style="font-size: 12px; color: var(--mac-red); text-align: center;">El administrador no ha configurado métodos de pago manuales.</p>';
-    } else {
-        let selectHtml = `<select id="pmSelectDropdown" style="width: 100%; padding: 12px; border-radius: 8px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 14px; font-weight: bold; outline: none; margin-bottom: 10px;" onchange="window.showPaymentDetails(this.value)">`;
-        selectHtml += `<option value="">-- Elige un pago manual (Yape, Transf) --</option>`;
-        methods.forEach((m, idx) => { selectHtml += `<option value="${idx}">🏦 ${m.bank}</option>`; });
-        selectHtml += `</select><div id="pmDetailsContainer" style="display:none; background: var(--mac-bg); padding: 15px; border-radius: 10px; border: 1px dashed var(--mac-border);"></div>`;
-        pmContainer.innerHTML = botonesAutomaticos + selectHtml;
-    }
+    window.resetCheckoutOcrState();
+    window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
     document.getElementById('checkoutPhone').value = '';
     document.getElementById('checkoutClientName').value = '';
@@ -5041,6 +5240,18 @@ window.iniciarPagoAutomatico = async (metodo) => {
     if (currentCheckoutItem.requiresInvite) {
         clienteCorreo = document.getElementById('checkoutClientEmail').value.trim();
         if (!clienteCorreo) return window.showNotification("⚠️ Debes ingresar tu correo para recibir la invitación.");
+    }
+
+    const dataTiendaCheck = window.publicStoreDataCache || portalStoreData;
+    const { mpEnabled, binanceEnabled } = window.getGatewayAvailability(dataTiendaCheck);
+    if (metodo === 'mercadopago' && !mpEnabled) {
+        return window.showNotification("⚠️ Este vendedor no tiene habilitado Mercado Pago en este momento.");
+    }
+    if (metodo === 'binance' && !binanceEnabled) {
+        return window.showNotification("⚠️ Este vendedor no tiene habilitado Binance Pay en este momento.");
+    }
+    if (metodo !== 'mercadopago' && metodo !== 'binance') {
+        return window.showNotification("⚠️ Pasarela de pago no reconocida.");
     }
 
     // Modal de Carga
@@ -5262,6 +5473,22 @@ window.submitCheckout = async () => {
 
     const btn = document.getElementById('btnSubmitCheckout');
     const origText = btn.innerHTML;
+
+    if (window.currentCheckoutOcrRunning && window.currentCheckoutOcrPromise) {
+        btn.innerHTML = "Validando comprobante... <i class='bx bx-loader-alt bx-spin'></i>";
+        btn.disabled = true;
+        window.showNotification("⏳ Espera un momento mientras termina la verificación del comprobante.");
+        try {
+            await window.currentCheckoutOcrPromise;
+        } catch (errOcrWait) { }
+    }
+
+    if (window.currentCheckoutOcrResult?.semaforo === 'ROJO') {
+        btn.innerHTML = origText;
+        btn.disabled = true;
+        return window.showNotification(window.currentCheckoutOcrResult.mensajeUsuario || "🚫 Este comprobante fue rechazado. Sube una captura válida.");
+    }
+
     btn.innerHTML = "Procesando... <i class='bx bx-loader-alt bx-spin'></i>";
     btn.disabled = true;
 
@@ -5323,9 +5550,12 @@ window.submitCheckout = async () => {
             requiereInvitacion: currentCheckoutItem.requiresInvite || false,
             clienteCorreo: clienteCorreo,
             entregaAutomatica: currentCheckoutItem.autoDeliver || false,
+            ocrData: window.currentCheckoutOcrResult?.ocrData || null,
             estado: 'pendiente',
             fecha: new Date().toISOString()
         });
+
+        window.resetCheckoutOcrState();
 
         // Reemplaza el fetch de notificación por esto:
         fetch('https://bot.panelagc.com/api/notificar-venta', {
@@ -5784,6 +6014,24 @@ window.openPedidosModal = async () => {
                 }
             }
 
+            let ocrBadgeHtml = '';
+            if (pedido.ocrData && pedido.ocrData.semaforo) {
+                const sem = pedido.ocrData.semaforo;
+                if (sem === 'VERDE') {
+                    const opTxt = pedido.ocrData.nroOperacion ? `Op: ${window.escapeOcrHtml(pedido.ocrData.nroOperacion)}` : 'Op: -';
+                    const montoTxt = (pedido.ocrData.montoLeido !== null && pedido.ocrData.montoLeido !== undefined)
+                        ? `${globalCurrency}${Number(pedido.ocrData.montoLeido).toFixed(2)}`
+                        : '-';
+                    ocrBadgeHtml = `<div style="margin-top: 6px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: rgba(52, 199, 89, 0.14); border: 1px solid rgba(52, 199, 89, 0.4); color: var(--mac-green, #34C759); font-size: 11.5px; font-weight: 700;">✅ OCR Verificado <span style="font-weight: 600;">· ${opTxt} · Monto: ${montoTxt}</span></div>`;
+                } else if (sem === 'AMARILLO') {
+                    const motivoTxt = window.escapeOcrHtml(pedido.ocrData.motivoAlerta || 'Verificar captura manualmente');
+                    ocrBadgeHtml = `<div style="margin-top: 6px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: rgba(255, 149, 0, 0.14); border: 1px solid rgba(255, 149, 0, 0.4); color: var(--mac-orange, #FF9500); font-size: 11.5px; font-weight: 700;">⚠️ Revisión Manual OCR <span style="font-weight: 500; color: var(--mac-text-main);">(${motivoTxt})</span></div>`;
+                } else if (sem === 'ROJO') {
+                    const motivoTxt = pedido.ocrData.motivoAlerta ? ` (${window.escapeOcrHtml(pedido.ocrData.motivoAlerta)})` : '';
+                    ocrBadgeHtml = `<div style="margin-top: 6px; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: rgba(255, 59, 48, 0.14); border: 1px solid rgba(255, 59, 48, 0.4); color: var(--mac-red, #FF3B30); font-size: 11.5px; font-weight: 700;">🚫 Alerta OCR<span style="font-weight: 500;">${motivoTxt}</span></div>`;
+                }
+            }
+
             const div = document.createElement('div');
             div.className = "pedido-card-grid";
             div.style.cssText = "background:var(--mac-surface); padding:20px; border-radius:14px; border:1px solid var(--mac-border); box-shadow:0 2px 8px rgba(0,0,0,0.04); display:grid; grid-template-columns: 200px 1fr; gap:20px; align-items:start;";
@@ -5800,7 +6048,8 @@ window.openPedidosModal = async () => {
                         <div>
                             <strong style="color:var(--mac-blue); font-size:17px; font-weight:700;"><i class='bx bx-cart-add'></i> ${pedido.plataforma}</strong>
                             <div style="color:var(--mac-text-main); font-size:13.5px; font-weight:600; margin-top:2px;">👤 ${nombreCli} &nbsp;|&nbsp; 📞 ${pedido.clienteNumero}</div>
-                            <div style="font-size:12.5px; color:var(--mac-text-secondary); margin-top:4px;">Tipo: <b>${pedido.tipo.toUpperCase()}</b> &nbsp;|&nbsp; Cobrado: <b style="color:var(--mac-green); font-size:14px; font-variant-numeric:tabular-nums;">${globalCurrency}${pedido.precio.toFixed(2)}</b></div>
+                            <div style="font-size:12.5px; color:var(--mac-text-secondary); margin-top:4px;">Tipo: <b>${pedido.tipo.toUpperCase()}</b> &nbsp;|&nbsp; Cobrado: <b style="color:var(--mac-green); font-size:14px; font-variant-numeric:tabular-nums;">${globalCurrency}${Number(pedido.precio || 0).toFixed(2)}</b></div>
+                            ${ocrBadgeHtml}
                         </div>
                         <button class="action-btn btn-del" onclick="window.rechazarPedido('${pId}')" title="Rechazar y borrar"><i class='bx bx-trash'></i></button>
                     </div>

@@ -1,0 +1,860 @@
+// ocr-comprobantes.js - Motor OCR en navegador con Tesseract.js v5 adaptado a Panel A.G.C.
+import { getApps, getApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
+import { getFirestore, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+
+const TESSERACT_CDN_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+
+const MESES_ES = {
+    ene: 0, enero: 0,
+    feb: 1, febrero: 1,
+    mar: 2, marzo: 2,
+    abr: 3, abril: 3,
+    may: 4, mayo: 4,
+    jun: 5, junio: 5,
+    jul: 6, julio: 6,
+    ago: 7, agosto: 7,
+    sep: 8, sept: 8, septiembre: 8, set: 8, setiembre: 8,
+    oct: 9, octubre: 9,
+    nov: 10, noviembre: 10,
+    dic: 11, diciembre: 11
+};
+
+const pad2 = n => String(n).padStart(2, '0');
+
+export function normalizarTextoSinTildes(str) {
+    return String(str ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
+
+export function fechaHoyLimaISO(ms = Date.now()) {
+    const d = new Date(ms);
+    try {
+        const partes = new Intl.DateTimeFormat('es-PE', {
+            timeZone: 'America/Lima',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).formatToParts(d);
+        let y = '', m = '', day = '';
+        partes.forEach(p => {
+            if (p.type === 'year') y = p.value;
+            if (p.type === 'month') m = p.value;
+            if (p.type === 'day') day = p.value;
+        });
+        if (y && m && day) return `${y}-${m}-${day}`;
+    } catch (e) { }
+    const utcLima = new Date(ms - 5 * 60 * 60 * 1000);
+    return `${utcLima.getUTCFullYear()}-${pad2(utcLima.getUTCMonth() + 1)}-${pad2(utcLima.getUTCDate())}`;
+}
+
+function esMonedaPeruana(currencyRaw) {
+    const c = String(currencyRaw || 'S/').trim();
+    if (!c) return true;
+    return /^(s\s*\/\s*\.?|pen)$/i.test(c);
+}
+
+/**
+ * Normaliza los métodos de pago manuales configurados en datosVendedor.paymentMethods
+ * ([{ bank, number, holder, qrUrl }]), priorizando metodoSeleccionadoIdx si el cliente eligió uno.
+ */
+export function normalizarMetodosPagoVendedor(datosVendedor = {}, metodoSeleccionadoIdx = null) {
+    const rawMethods = Array.isArray(datosVendedor?.paymentMethods) ? datosVendedor.paymentMethods : [];
+    const billeteras = [];
+    const destinatarios = [];
+
+    const registrarBilletera = (bankRaw) => {
+        const clean = String(bankRaw || '').trim();
+        if (!clean) return;
+        const norm = normalizarTextoSinTildes(clean);
+        let matched = false;
+        if (norm.includes('yape')) { billeteras.push('Yape'); matched = true; }
+        if (norm.includes('plin')) { billeteras.push('Plin'); matched = true; }
+        if (norm.includes('lemon')) { billeteras.push('Lemon'); matched = true; }
+        if (norm.includes('bcp')) { billeteras.push('BCP'); matched = true; }
+        if (norm.includes('bbva')) { billeteras.push('BBVA'); matched = true; }
+        if (norm.includes('interbank')) { billeteras.push('Interbank'); matched = true; }
+        if (norm.includes('scotiabank')) { billeteras.push('Scotiabank'); matched = true; }
+        if (!matched) {
+            billeteras.push(clean);
+        }
+    };
+
+    const metodosValidos = rawMethods
+        .map((m, idx) => ({
+            idx,
+            bank: String(m?.bank || '').trim(),
+            number: String(m?.number || '').trim(),
+            holder: String(m?.holder || '').trim(),
+            qrUrl: String(m?.qrUrl || '').trim()
+        }))
+        .filter(m => m.bank || m.number || m.holder);
+
+    const idxSel = (metodoSeleccionadoIdx !== null && metodoSeleccionadoIdx !== undefined && metodoSeleccionadoIdx !== '')
+        ? Number(metodoSeleccionadoIdx)
+        : null;
+
+    const ordenados = [...metodosValidos];
+    if (idxSel !== null && Number.isFinite(idxSel)) {
+        ordenados.sort((a, b) => (a.idx === idxSel ? -1 : b.idx === idxSel ? 1 : 0));
+    }
+
+    ordenados.forEach(m => {
+        registrarBilletera(m.bank);
+        const telDigitos = m.number.replace(/\D/g, '');
+        if (telDigitos.length >= 3 || m.holder) {
+            destinatarios.push({
+                idx: m.idx,
+                bank: m.bank,
+                number: telDigitos,
+                rawNumber: m.number,
+                holder: m.holder,
+                esSeleccionado: idxSel !== null && m.idx === idxSel
+            });
+        }
+    });
+
+    return {
+        billeteras: [...new Set(billeteras)],
+        destinatarios,
+        metodos: ordenados,
+        metodoSeleccionado: ordenados.find(m => idxSel !== null && m.idx === idxSel) || null
+    };
+}
+
+/**
+ * 1. Limpieza anti-trampas:
+ * - Corta y descarta todo el texto que aparezca a partir de "Más en Yape".
+ * - Ignora cualquier línea que contenga la palabra "Comisión".
+ */
+export function limpiarTextoAntiTrampas(textoCrudo) {
+    let texto = String(textoCrudo || '');
+    const matchMasYape = texto.match(/m[aá]s\s+en\s+yape/i);
+    if (matchMasYape && typeof matchMasYape.index === 'number') {
+        texto = texto.slice(0, matchMasYape.index);
+    }
+
+    const lineasFiltradas = texto
+        .split(/\r?\n/)
+        .filter(linea => !/comisi[oó0]n/i.test(linea));
+
+    return lineasFiltradas.join('\n').trim();
+}
+
+function parseMontoPeruano(rawNumero) {
+    let s = String(rawNumero || '').trim();
+    if (!s) return NaN;
+    if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) {
+        s = s.replace(/,/g, '');
+    } else if (/^\d{1,3}(\.\d{3})+(,\d{1,2})$/.test(s)) {
+        s = s.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d+,\d{1,2}$/.test(s)) {
+        s = s.replace(',', '.');
+    } else {
+        s = s.replace(/,/g, '');
+    }
+    return parseFloat(s);
+}
+
+/**
+ * 2. Extracción de Monto:
+ * - Detecta montos precedidos por S/, S/. o PEN (y símbolos internacionales si la tienda no usa S/).
+ * - Compara numéricamente (Math.abs(montoLeido - montoEsperado) < 0.01).
+ */
+export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor = 'S/') {
+    const peruano = esMonedaPeruana(monedaVendedor);
+    const regexMonto = peruano
+        ? /(?:^|[^\w])(?:S\s*\/\s*\.?|PEN)\s*(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi
+        : /(?:^|[^\w])(?:S\s*\/\s*\.?|PEN|USD|USDT|COP|MXN|ARS|CLP|EUR|Bs\.?|RD\$|US\$|\$|€|₡|B\/\.)\s*(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/gi;
+
+    const candidatos = [];
+    let match;
+
+    while ((match = regexMonto.exec(textoLimpio)) !== null) {
+        const valor = parseMontoPeruano(match[1]);
+        if (Number.isFinite(valor) && valor > 0) {
+            candidatos.push(valor);
+        }
+    }
+
+    const esperadoNum = montoEsperado !== null && montoEsperado !== undefined && montoEsperado !== ''
+        ? Number(montoEsperado)
+        : null;
+
+    let montoLeido = candidatos.length > 0 ? candidatos[0] : null;
+    let montoCoincide = false;
+
+    if (esperadoNum !== null && Number.isFinite(esperadoNum)) {
+        const coincidencia = candidatos.find(m => Math.abs(m - esperadoNum) < 0.01);
+        if (coincidencia !== undefined) {
+            montoLeido = coincidencia;
+            montoCoincide = true;
+        } else if (montoLeido !== null) {
+            montoCoincide = Math.abs(montoLeido - esperadoNum) < 0.01;
+        }
+    }
+
+    return {
+        montoLeido,
+        candidatos,
+        montoCoincide
+    };
+}
+
+/**
+ * 3. Extracción de Destino (Yape, Plin, Lemon u otros bancos explícitos en destino):
+ * - Busca junto a Destino, Entidad de destino, o en línea independiente en mayúsculas (YAPE / PLIN en BCP).
+ */
+export function extraerDestino(textoLimpio) {
+    const texto = String(textoLimpio || '');
+    const normalizarDestino = v => {
+        if (!v) return null;
+        const low = v.toLowerCase();
+        if (low.includes('plin')) return 'Plin';
+        if (low.includes('yape')) return 'Yape';
+        if (low.includes('lemon')) return 'Lemon';
+        if (low.includes('bcp')) return 'BCP';
+        if (low.includes('bbva')) return 'BBVA';
+        if (low.includes('interbank')) return 'Interbank';
+        if (low.includes('scotiabank')) return 'Scotiabank';
+        return null;
+    };
+
+    // Prioridad 1: Etiqueta explícita "Destino" o "Entidad de destino" (misma línea o siguiente línea)
+    const matchDirecto = texto.match(/(?:entidad\s+de\s+|billetera\s+de\s+|cuenta\s+de\s+)?destino\s*[:\-]?\s*(?:[^\n]*?\b(yape|plin|lemon|bcp|bbva|interbank|scotiabank)\b|\r?\n\s*(yape|plin|lemon|bcp|bbva|interbank|scotiabank)\b)/i);
+    if (matchDirecto) {
+        return normalizarDestino(matchDirecto[1] || matchDirecto[2]);
+    }
+
+    // Prioridad 2: Buscar dentro de las siguientes 3 líneas después de "Destino"
+    const lineas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    for (let i = 0; i < lineas.length; i++) {
+        if (/(?:entidad\s+de\s+|billetera\s+de\s+)?destino\b/i.test(lineas[i]) && !/origen/i.test(lineas[i])) {
+            for (let j = i; j < Math.min(i + 4, lineas.length); j++) {
+                const m = lineas[j].match(/\b(yape|plin|lemon|bcp|bbva|interbank|scotiabank)\b/i);
+                if (m) return normalizarDestino(m[1]);
+            }
+        }
+    }
+
+    // Prioridad 3: Línea independiente en mayúsculas (YAPE / PLIN en BCP) o línea independiente exacta
+    for (let i = 0; i < lineas.length; i++) {
+        const l = lineas[i];
+        if (/^(YAPE|PLIN|LEMON)$/.test(l)) {
+            const anterior = i > 0 ? lineas[i - 1] : '';
+            if (!/origen|enviado\s+desde|cuenta\s+de\s+origen/i.test(anterior)) {
+                return normalizarDestino(l);
+            }
+        }
+    }
+    for (let i = 0; i < lineas.length; i++) {
+        const l = lineas[i];
+        if (/^(yape|plin|lemon)$/i.test(l)) {
+            const anterior = i > 0 ? lineas[i - 1] : '';
+            if (!/origen|enviado\s+desde|cuenta\s+de\s+origen/i.test(anterior)) {
+                return normalizarDestino(l);
+            }
+        }
+    }
+
+    // Prioridad 4: Constancia nativa sin campo explícito de entidad destino (ej. "¡Yapeaste!" de Yape a Yape)
+    const tieneYape = /yapeaste|yapeo\s+exitoso|\byape\b/i.test(texto);
+    const tienePlin = /\bplineaste\b|\bplin\b/i.test(texto);
+    if (tieneYape && !tienePlin) return 'Yape';
+    if (tienePlin && !tieneYape) return 'Plin';
+
+    return null;
+}
+
+/**
+ * 4. Extracción de Código de Operación:
+ * - Cadena alfanumérica de 6 a 32 caracteres junto o debajo de "operación"
+ * - Soporta 7-8 dígitos de Yape/BCP, 12 alfanuméricos de BBVA (43D0DC69D39E), 28 dígitos de Lemon.
+ */
+export function extraerCodigoOperacion(textoLimpio) {
+    const texto = String(textoLimpio || '');
+    const regexLabel = /(?:n[°ºo.]*\s*(?:de\s*)?|nro\.?\s*(?:de\s*)?|c[oó0]digo\s*(?:de\s*)?)?operaci[oó06e]n/gi;
+    let match;
+
+    while ((match = regexLabel.exec(texto)) !== null) {
+        const despues = texto.slice(match.index + match[0].length, match.index + match[0].length + 180);
+        const lineasPost = despues.split(/\r?\n/);
+
+        // 1) Misma línea después de la palabra "operación"
+        const mismaLinea = lineasPost[0] || '';
+        const matchMismaLinea = mismaLinea.match(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6,32}\b/i);
+        if (matchMismaLinea) {
+            return matchMismaLinea[0].toUpperCase();
+        }
+
+        // 2) Líneas inmediatamente debajo (soporta hasta 28 dígitos, incluso si un código largo hace wrap en 2 líneas de dígitos)
+        const siguientesNoVacias = lineasPost.slice(1).map(l => l.trim()).filter(Boolean).slice(0, 3);
+        if (siguientesNoVacias.length >= 2 && /^\d{10,27}$/.test(siguientesNoVacias[0]) && /^\d{1,18}$/.test(siguientesNoVacias[1])) {
+            const combinado = siguientesNoVacias[0] + siguientesNoVacias[1];
+            if (combinado.length >= 6 && combinado.length <= 32) {
+                return combinado.toUpperCase();
+            }
+        }
+
+        for (const linea of siguientesNoVacias) {
+            const mLinea = linea.match(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6,32}\b/i);
+            if (mLinea) {
+                return mLinea[0].toUpperCase();
+            }
+        }
+    }
+
+    return null;
+}
+
+/**
+ * 5. Extracción de Fecha y Hora Peruana (4 formatos principales + variantes OCR)
+ */
+export function extraerFechaHoraPeruana(textoLimpio) {
+    const textoNorm = normalizarTextoSinTildes(textoLimpio);
+
+    const regexMes = /(?:(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo),?\s+)?(\d{1,2})\s*(?:de\s+)?(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|set(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\.?\s*(?:del?\s+)?(20\d{2})\s*(?:[|,.\-\n\r]|a\s+las)+\s*(\d{1,2})\s*:\s*(\d{2})(?:\s*:\s*\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?|hs?\.?)?/i;
+
+    const match = textoNorm.match(regexMes);
+    let dia, mesIdx, anio, hora, minuto, sufijo, rawMatch;
+
+    if (match) {
+        dia = parseInt(match[1], 10);
+        const mesToken = match[2].replace(/\./g, '').toLowerCase();
+        mesIdx = MESES_ES[mesToken] ?? MESES_ES[mesToken.slice(0, 3)];
+        anio = parseInt(match[3], 10);
+        hora = parseInt(match[4], 10);
+        minuto = parseInt(match[5], 10);
+        sufijo = match[6] ? match[6].replace(/\s+/g, '').toLowerCase() : '';
+        rawMatch = match[0];
+    } else {
+        // Fallback numérico: DD/MM/YYYY - HH:MM (am/pm/h/hs)
+        const regexNum = /(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\s*(?:[|,.\-\n\r]|a\s+las)+\s*(\d{1,2})\s*:\s*(\d{2})(?:\s*:\s*\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?|hs?\.?)?/i;
+        const mNum = textoNorm.match(regexNum);
+        if (!mNum) return null;
+        dia = parseInt(mNum[1], 10);
+        mesIdx = parseInt(mNum[2], 10) - 1;
+        anio = parseInt(mNum[3], 10);
+        hora = parseInt(mNum[4], 10);
+        minuto = parseInt(mNum[5], 10);
+        sufijo = mNum[6] ? mNum[6].replace(/\s+/g, '').toLowerCase() : '';
+        rawMatch = mNum[0];
+    }
+
+    if (!Number.isFinite(dia) || !Number.isFinite(mesIdx) || mesIdx < 0 || mesIdx > 11 || !Number.isFinite(anio)) {
+        return null;
+    }
+
+    if (sufijo.startsWith('p')) {
+        if (hora < 12) hora += 12;
+    } else if (sufijo.startsWith('a')) {
+        if (hora === 12) hora = 0;
+    }
+
+    if (hora < 0 || hora > 23 || minuto < 0 || minuto > 59 || dia < 1 || dia > 31) {
+        return null;
+    }
+
+    const fechaStr = `${anio}-${pad2(mesIdx + 1)}-${pad2(dia)}`;
+    const horaStr = `${pad2(hora)}:${pad2(minuto)}`;
+    const timestampLima = new Date(`${fechaStr}T${horaStr}:00-05:00`).getTime();
+    if (!Number.isFinite(timestampLima)) return null;
+
+    return {
+        fechaStr,
+        horaStr,
+        timestamp: timestampLima,
+        rawMatch
+    };
+}
+
+/**
+ * Validación de fecha y hora del comprobante (hoy en America/Lima, máx 60 min antigüedad, no futuro > 5 min)
+ */
+export function validarFechaHoraPago(fechaHoraParsed, ahoraMs = Date.now()) {
+    if (!fechaHoraParsed) {
+        return {
+            fechaHoraValida: false,
+            motivo: 'la fecha y hora del comprobante',
+            esDeHoy: false,
+            antiguedadMin: null
+        };
+    }
+
+    const hoyLima = fechaHoyLimaISO(ahoraMs);
+    const esDeHoy = fechaHoraParsed.fechaStr === hoyLima;
+    if (!esDeHoy) {
+        return {
+            fechaHoraValida: false,
+            motivo: `la fecha del comprobante (${fechaHoraParsed.fechaStr}) no corresponde a hoy (${hoyLima})`,
+            esDeHoy: false,
+            antiguedadMin: Math.round((ahoraMs - fechaHoraParsed.timestamp) / 60000)
+        };
+    }
+
+    const diffMin = (ahoraMs - fechaHoraParsed.timestamp) / 60000;
+    if (diffMin > 60) {
+        return {
+            fechaHoraValida: false,
+            motivo: 'la hora del comprobante excede los 60 minutos de antigüedad',
+            esDeHoy: true,
+            antiguedadMin: Math.round(diffMin)
+        };
+    }
+
+    if (diffMin < -5) {
+        return {
+            fechaHoraValida: false,
+            motivo: 'la hora del comprobante figura en el futuro respecto al reloj actual',
+            esDeHoy: true,
+            antiguedadMin: Math.round(diffMin)
+        };
+    }
+
+    return {
+        fechaHoraValida: true,
+        motivo: '',
+        esDeHoy: true,
+        antiguedadMin: Math.round(diffMin)
+    };
+}
+
+/**
+ * 6. Doble Candado de Destinatario (Celular y Titular) contra todos los métodos activos de datosVendedor.paymentMethods
+ */
+export function verificarDestinatario(textoLimpio, datosVendedor = {}, opts = {}) {
+    const infoMetodos = normalizarMetodosPagoVendedor(datosVendedor, opts.metodoSeleccionadoIdx ?? null);
+    const listaDestinatarios = [...infoMetodos.destinatarios];
+
+    // Respaldo legacy si no hubiera paymentMethods con number/holder
+    if (listaDestinatarios.length === 0) {
+        const telLegacy = String(datosVendedor?.telefonoPago || datosVendedor?.phone || '').replace(/\D/g, '');
+        const titLegacy = String(datosVendedor?.titularPago || datosVendedor?.name || '').trim();
+        if (telLegacy.length >= 3 || titLegacy) {
+            listaDestinatarios.push({ number: telLegacy, holder: titLegacy });
+        }
+    }
+
+    let textoParaCelular = String(textoLimpio || '');
+    if (opts.nroOperacion) {
+        textoParaCelular = textoParaCelular.replace(new RegExp(opts.nroOperacion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ');
+    }
+    if (opts.fechaRawMatch) {
+        const escDate = opts.fechaRawMatch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        textoParaCelular = textoParaCelular.replace(new RegExp(escDate, 'gi'), ' ');
+    }
+    const lineasCelular = textoParaCelular.split(/\r?\n/).map(l => l.replace(/[\s.*•·°\-_+]+/g, ''));
+
+    const ocrNormClean = normalizarTextoSinTildes(textoLimpio)
+        .replace(/[*•·._\-]+/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const escapeReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    let celularCoincide = false;
+    let nombreCoincide = false;
+
+    for (const dest of listaDestinatarios) {
+        const telefonoPago = String(dest.number || '').replace(/\D/g, '');
+        const titularPago = String(dest.holder || '').trim();
+
+        // A) Candado Celular / Cuenta: últimos 3 dígitos
+        if (!celularCoincide && telefonoPago.length >= 3) {
+            const ultimos3 = telefonoPago.slice(-3);
+            if (lineasCelular.some(compacto => compacto.includes(ultimos3))) {
+                celularCoincide = true;
+            }
+        }
+
+        // B) Candado Titular: primer nombre completo + >= 3 primeras letras del apellido
+        if (!nombreCoincide && titularPago) {
+            const titularNorm = normalizarTextoSinTildes(titularPago).replace(/[^a-z0-9\s]/g, ' ');
+            const palabrasTitular = titularNorm.split(/\s+/).filter(Boolean);
+
+            if (palabrasTitular.length >= 1) {
+                const primerNombre = palabrasTitular[0];
+                const tieneNombre = new RegExp(`(?:^|\\s)${escapeReg(primerNombre)}(?:$|\\s)`).test(ocrNormClean);
+
+                if (tieneNombre) {
+                    if (palabrasTitular.length === 1) {
+                        nombreCoincide = true;
+                    } else {
+                        const conectores = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'san']);
+                        const candidatosApellido = palabrasTitular.slice(1).filter(w => !conectores.has(w));
+                        const listaChequeo = candidatosApellido.length > 0 ? candidatosApellido : palabrasTitular.slice(1);
+
+                        nombreCoincide = listaChequeo.some(apellido => {
+                            const prefijo = apellido.slice(0, Math.min(3, apellido.length));
+                            return new RegExp(`(?:^|\\s)${escapeReg(prefijo)}[a-z0-9]*`).test(ocrNormClean);
+                        });
+                    }
+                }
+            }
+        }
+
+        if (celularCoincide && nombreCoincide) break;
+    }
+
+    return {
+        celularCoincide,
+        nombreCoincide,
+        destinatarioCoincide: celularCoincide || nombreCoincide,
+        telefonoConfigurado: listaDestinatarios.some(d => (d.number || '').replace(/\D/g, '').length >= 3),
+        titularConfigurado: listaDestinatarios.some(d => String(d.holder || '').trim().length > 0)
+    };
+}
+
+/**
+ * Evalúa las reglas puras del semáforo sobre el texto OCR (sin Firestore ni Tesseract)
+ */
+export function extraerYValidarTextoOCR(textoCrudo, datosPedido = {}, datosVendedor = {}, ahoraMs = Date.now(), options = {}) {
+    const textoLimpio = limpiarTextoAntiTrampas(textoCrudo);
+    const montoEsperado = datosPedido?.montoEsperado ?? datosPedido?.montoATransferir ?? datosPedido?.precioTotal ?? datosPedido?.precio ?? null;
+    const monedaVendedor = datosVendedor?.currency || datosPedido?.moneda || 'S/';
+    const esPeru = esMonedaPeruana(monedaVendedor);
+    const metodoSeleccionadoIdx = options?.metodoSeleccionadoIdx ?? datosPedido?.metodoSeleccionadoIdx ?? null;
+
+    const { montoLeido, montoCoincide } = extraerMonto(textoLimpio, montoEsperado, monedaVendedor);
+    const destino = extraerDestino(textoLimpio);
+    const nroOperacion = extraerCodigoOperacion(textoLimpio);
+    const fechaHoraParsed = extraerFechaHoraPeruana(textoLimpio);
+    const valFecha = validarFechaHoraPago(fechaHoraParsed, ahoraMs);
+    const valDest = verificarDestinatario(textoLimpio, datosVendedor, {
+        nroOperacion,
+        fechaRawMatch: fechaHoraParsed?.rawMatch,
+        metodoSeleccionadoIdx
+    });
+
+    const infoMetodos = normalizarMetodosPagoVendedor(datosVendedor, metodoSeleccionadoIdx);
+    const metodosPermitidos = infoMetodos.billeteras;
+    const metodosLower = metodosPermitidos.map(m => m.toLowerCase());
+    const destinoPermitido = !destino || metodosLower.length === 0 || metodosLower.includes(destino.toLowerCase());
+
+    // Regla Rojo #2 (solo para tiendas en moneda peruana S/): destino detectado no está en paymentMethods
+    if (esPeru && destino && metodosLower.length > 0 && !destinoPermitido) {
+        const motivoDestino = `Destino ${destino} no aceptado`;
+        return {
+            semaforo: 'ROJO',
+            ocrEstado: 'bloqueado',
+            codigoBloqueo: 'DESTINO_NO_ACEPTADO',
+            mensajeUsuario: `Esta tienda solo recibe pagos a ${metodosPermitidos.join('/')}. Tu captura indica destino: ${destino}.`,
+            textoLimpio,
+            montoLeido,
+            montoEsperado: montoEsperado !== null ? Number(montoEsperado) : null,
+            montoCoincide,
+            destino,
+            destinoPermitido: false,
+            nroOperacion,
+            ...valDest,
+            fechaHoraTexto: fechaHoraParsed ? `${fechaHoraParsed.fechaStr} ${fechaHoraParsed.horaStr}` : '',
+            fechaHoraValida: valFecha.fechaHoraValida,
+            faltantes: ['destino incompatible'],
+            motivoAlerta: motivoDestino
+        };
+    }
+
+    const faltantes = [];
+    if (!esPeru) {
+        if (montoLeido === null) {
+            faltantes.push('el monto');
+        } else if (montoEsperado !== null && !montoCoincide) {
+            faltantes.push(`el monto esperado (leído ${monedaVendedor}${montoLeido}, esperado ${monedaVendedor}${Number(montoEsperado)})`);
+        }
+        if ((valDest.telefonoConfigurado || valDest.titularConfigurado) && !valDest.destinatarioCoincide) {
+            faltantes.push('el nombre o cuenta del titular');
+        }
+        if (!nroOperacion) {
+            faltantes.push('el código de operación');
+        }
+        if (!valFecha.fechaHoraValida) {
+            faltantes.push(valFecha.motivo || 'la fecha u hora');
+        }
+        if (faltantes.length === 0) {
+            faltantes.push(`pago en moneda ${monedaVendedor} (revisión manual recomendada)`);
+        }
+    } else {
+        if (montoLeido === null) {
+            faltantes.push('el monto');
+        } else if (montoEsperado !== null && !montoCoincide) {
+            faltantes.push(`el monto esperado (leído S/ ${montoLeido}, esperado S/ ${Number(montoEsperado)})`);
+        }
+
+        if (!destino && metodosLower.length > 0) {
+            faltantes.push('la billetera destino (Yape o Plin)');
+        }
+
+        if ((valDest.telefonoConfigurado || valDest.titularConfigurado) && !valDest.destinatarioCoincide) {
+            faltantes.push('el nombre o celular del titular');
+        }
+
+        if (!valFecha.fechaHoraValida) {
+            faltantes.push(valFecha.motivo || 'la fecha u hora');
+        }
+
+        if (!nroOperacion) {
+            faltantes.push('el código de operación');
+        }
+    }
+
+    const esVerde = esPeru && montoCoincide && Boolean(destino) && destinoPermitido && valDest.destinatarioCoincide && valFecha.fechaHoraValida && Boolean(nroOperacion);
+    const motivoAlerta = faltantes.length > 0 ? faltantes.join(', ') : '';
+
+    return {
+        semaforo: esVerde ? 'VERDE' : 'AMARILLO',
+        ocrEstado: esVerde ? 'verificado' : 'revision_manual',
+        codigoBloqueo: null,
+        mensajeUsuario: esVerde
+            ? '✅ Comprobante verificado correctamente'
+            : `⚠️ No pudimos validar ${motivoAlerta} en tu captura. Puedes enviarla así para revisión manual del vendedor.`,
+        textoLimpio,
+        montoLeido,
+        montoEsperado: montoEsperado !== null ? Number(montoEsperado) : null,
+        montoCoincide,
+        destino,
+        destinoPermitido: esPeru ? destinoPermitido : true,
+        nroOperacion,
+        ...valDest,
+        fechaHoraTexto: fechaHoraParsed ? `${fechaHoraParsed.fechaStr} ${fechaHoraParsed.horaStr}` : '',
+        fechaHoraValida: valFecha.fechaHoraValida,
+        faltantes,
+        motivoAlerta
+    };
+}
+
+/**
+ * Verifica de forma pura si un código de operación ya existe en un Array o Set local.
+ */
+export function verificarOperacionEnLista(codigoDetectado, operacionesUsadas) {
+    const codigoNorm = String(codigoDetectado || '').trim().toUpperCase();
+    if (!codigoNorm || !operacionesUsadas) return false;
+    const iterable = operacionesUsadas instanceof Set
+        ? operacionesUsadas
+        : (Array.isArray(operacionesUsadas) ? operacionesUsadas : []);
+    for (const item of iterable) {
+        if (String(item || '').trim().toUpperCase() === codigoNorm) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Consulta en Firestore ('pedidos') si el código de operación ya existe en otro pedido no rechazado.
+ */
+export async function verificarOperacionDuplicada(db, codigoDetectado, pedidoIdActual = null) {
+    if (!db || !codigoDetectado) return { esDuplicado: false, pedidoConflictoId: null };
+    try {
+        const q = query(collection(db, 'pedidos'), where('ocrData.nroOperacion', '==', String(codigoDetectado).toUpperCase()));
+        const snap = await getDocs(q);
+        for (const docSnap of snap.docs) {
+            if (pedidoIdActual && String(docSnap.id) === String(pedidoIdActual)) continue;
+            const d = docSnap.data();
+            const est = normalizarTextoSinTildes(d?.estado);
+            if (est !== 'rechazado' && est !== 'rechazada' && est !== 'rejected') {
+                return { esDuplicado: true, pedidoConflictoId: docSnap.id };
+            }
+        }
+    } catch (e) {
+        console.warn('[OCR] Error verificando código duplicado en Firestore:', e);
+    }
+    return { esDuplicado: false, pedidoConflictoId: null };
+}
+
+async function asegurarTesseract() {
+    if (typeof window !== 'undefined' && window.Tesseract) return window.Tesseract;
+    if (typeof document === 'undefined') throw new Error('Tesseract requiere un entorno de navegador.');
+    await new Promise((resolve, reject) => {
+        const existente = document.querySelector(`script[src*="tesseract.js"]`);
+        if (existente) {
+            existente.addEventListener('load', resolve, { once: true });
+            existente.addEventListener('error', reject, { once: true });
+            setTimeout(() => (window.Tesseract ? resolve() : reject(new Error('Timeout Tesseract'))), 10000);
+            return;
+        }
+        const s = document.createElement('script');
+        s.src = TESSERACT_CDN_URL;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('No se pudo cargar Tesseract.js'));
+        document.head.appendChild(s);
+    });
+    return window.Tesseract;
+}
+
+/**
+ * Prepara la imagen para OCR (escala mínima si es pequeña, inversión automática si es Dark Mode puro)
+ * y genera una miniatura ligera DataURL en JPEG como respaldo.
+ */
+async function prepararImagenYPreview(archivoImagen) {
+    if (typeof document === 'undefined' || !archivoImagen) {
+        return { ocrInput: archivoImagen, previewDataUrl: '' };
+    }
+    return new Promise((resolve) => {
+        const img = new Image();
+        const isBlob = archivoImagen instanceof Blob;
+        const srcUrl = isBlob ? URL.createObjectURL(archivoImagen) : String(archivoImagen);
+
+        img.onload = () => {
+            try {
+                const w = img.naturalWidth || img.width || 800;
+                const h = img.naturalHeight || img.height || 1200;
+
+                const maxPrevW = 760;
+                const scalePrev = w > maxPrevW ? maxPrevW / w : 1;
+                const cPrev = document.createElement('canvas');
+                cPrev.width = Math.round(w * scalePrev);
+                cPrev.height = Math.round(h * scalePrev);
+                const ctxPrev = cPrev.getContext('2d');
+                ctxPrev.drawImage(img, 0, 0, cPrev.width, cPrev.height);
+                const previewDataUrl = cPrev.toDataURL('image/jpeg', 0.65);
+
+                const minOcrW = 1000;
+                const scaleOcr = w < minOcrW ? minOcrW / w : 1;
+                const cOcr = document.createElement('canvas');
+                cOcr.width = Math.round(w * scaleOcr);
+                cOcr.height = Math.round(h * scaleOcr);
+                const ctxOcr = cOcr.getContext('2d');
+                ctxOcr.drawImage(img, 0, 0, cOcr.width, cOcr.height);
+
+                const imgData = ctxOcr.getImageData(0, 0, cOcr.width, cOcr.height);
+                const px = imgData.data;
+                let sumaLum = 0;
+                const pasoMuestra = 16;
+                let muestras = 0;
+                for (let i = 0; i < px.length; i += 4 * pasoMuestra) {
+                    sumaLum += (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
+                    muestras++;
+                }
+                const lumPromedio = muestras > 0 ? sumaLum / muestras : 150;
+
+                if (lumPromedio < 65) {
+                    for (let i = 0; i < px.length; i += 4) {
+                        px[i] = 255 - px[i];
+                        px[i + 1] = 255 - px[i + 1];
+                        px[i + 2] = 255 - px[i + 2];
+                    }
+                    ctxOcr.putImageData(imgData, 0, 0);
+                }
+
+                if (isBlob) URL.revokeObjectURL(srcUrl);
+                resolve({ ocrInput: cOcr, previewDataUrl });
+            } catch (e) {
+                if (isBlob) URL.revokeObjectURL(srcUrl);
+                resolve({ ocrInput: archivoImagen, previewDataUrl: '' });
+            }
+        };
+
+        img.onerror = () => {
+            if (isBlob) URL.revokeObjectURL(srcUrl);
+            resolve({ ocrInput: archivoImagen, previewDataUrl: '' });
+        };
+
+        img.src = srcUrl;
+    });
+}
+
+function buildOcrDataPayload(evaluacion, ahoraMs) {
+    return {
+        ocrEstado: evaluacion.ocrEstado,
+        semaforo: evaluacion.semaforo,
+        nroOperacion: evaluacion.nroOperacion || '',
+        montoLeido: evaluacion.montoLeido,
+        montoEsperado: evaluacion.montoEsperado,
+        destino: evaluacion.destino || '',
+        celularCoincide: evaluacion.celularCoincide,
+        nombreCoincide: evaluacion.nombreCoincide,
+        fechaHoraTexto: evaluacion.fechaHoraTexto || '',
+        fechaHoraValida: evaluacion.fechaHoraValida,
+        motivoAlerta: evaluacion.motivoAlerta || '',
+        faltantes: evaluacion.faltantes || [],
+        analizadoEn: ahoraMs
+    };
+}
+
+/**
+ * Función modular principal:
+ * Analiza un comprobante de pago usando Tesseract.js ('spa'), valida reglas de Panel A.G.C.,
+ * consulta duplicados en Firestore ('pedidos') y retorna el estado semáforo (VERDE / AMARILLO / ROJO).
+ */
+export async function analizarComprobantePago(archivoImagen, datosPedido = {}, datosVendedor = {}, options = {}) {
+    const onProgress = options?.onProgress || datosPedido?.onProgress;
+    const pedidoIdActual = options?.pedidoIdActual || datosPedido?.id || null;
+    const ahoraMs = options?.ahoraMs || Date.now();
+    let db = options?.db || null;
+    if (!db) {
+        try {
+            if (getApps().length) db = getFirestore(getApp());
+        } catch (e) { }
+    }
+
+    const Tesseract = await asegurarTesseract();
+    const { ocrInput, previewDataUrl } = await prepararImagenYPreview(archivoImagen);
+
+    if (onProgress) onProgress(5);
+    let textoCrudo = '';
+    const worker = await Tesseract.createWorker('spa', 1, {
+        logger: m => {
+            if (onProgress && m.status === 'recognizing text') {
+                onProgress(Math.max(10, Math.min(95, Math.round((m.progress || 0) * 100))));
+            }
+        }
+    });
+
+    try {
+        const resOcr = await worker.recognize(ocrInput);
+        textoCrudo = resOcr?.data?.text || '';
+    } finally {
+        await worker.terminate();
+    }
+
+    if (onProgress) onProgress(98);
+
+    const evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
+
+    // Regla Rojo #1A: Verificar anti-duplicado local si se envía lista de operaciones usadas
+    if (evaluacion.nroOperacion && evaluacion.semaforo !== 'ROJO' && verificarOperacionEnLista(evaluacion.nroOperacion, options?.operacionesUsadas)) {
+        if (onProgress) onProgress(100);
+        const resBloqueo = {
+            ...evaluacion,
+            semaforo: 'ROJO',
+            ocrEstado: 'bloqueado',
+            codigoBloqueo: 'OPERACION_DUPLICADA',
+            esDuplicado: true,
+            motivoAlerta: 'Número de operación duplicado',
+            mensajeUsuario: 'Este comprobante ya fue utilizado en otro pedido.',
+            previewDataUrl
+        };
+        return { ...resBloqueo, ocrData: buildOcrDataPayload(resBloqueo, ahoraMs) };
+    }
+
+    // Regla Rojo #1B: Verificar anti-duplicado en Firestore ('pedidos')
+    if (evaluacion.nroOperacion && evaluacion.semaforo !== 'ROJO' && db && !options?.soloValidacionLocal) {
+        const dup = await verificarOperacionDuplicada(db, evaluacion.nroOperacion, pedidoIdActual);
+        if (dup.esDuplicado) {
+            if (onProgress) onProgress(100);
+            const resBloqueo = {
+                ...evaluacion,
+                semaforo: 'ROJO',
+                ocrEstado: 'bloqueado',
+                codigoBloqueo: 'OPERACION_DUPLICADA',
+                esDuplicado: true,
+                pedidoConflictoId: dup.pedidoConflictoId,
+                motivoAlerta: 'Comprobante duplicado en otro pedido',
+                mensajeUsuario: 'Este comprobante ya fue utilizado en otro pedido.',
+                previewDataUrl
+            };
+            return { ...resBloqueo, ocrData: buildOcrDataPayload(resBloqueo, ahoraMs) };
+        }
+    }
+
+    if (onProgress) onProgress(100);
+
+    return {
+        ...evaluacion,
+        esDuplicado: false,
+        previewDataUrl,
+        ocrData: buildOcrDataPayload(evaluacion, ahoraMs)
+    };
+}
