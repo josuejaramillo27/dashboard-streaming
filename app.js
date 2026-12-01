@@ -795,8 +795,7 @@ window.syncMobileNavActive = (sectionId) => {
         pedidosModal: 'navPedidos',
         inventoryModal: 'navInventario',
         storeModal: 'navTiendita',
-        financeSection: 'navFinanzas',
-        profileSection: 'navPerfil'
+        financeSection: 'navFinanzas'
     };
 
     document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
@@ -7183,7 +7182,7 @@ window.renderMasterAccounts = async () => {
     if (!alertsContainer) {
         alertsContainer = document.createElement('div');
         alertsContainer.id = 'masterAccountsAlerts';
-        alertsContainer.style.cssText = "display: none; flex-direction: column; gap: 8px; margin-bottom: 15px; width:100%;";
+        alertsContainer.style.cssText = "display: none; flex-direction: column; gap: 8px; margin-bottom: 15px; width: 100%; max-width: 100%; box-sizing: border-box;";
         container.parentNode.insertBefore(alertsContainer, container);
     }
     alertsContainer.style.display = 'none';
@@ -7269,7 +7268,7 @@ window.renderMasterAccounts = async () => {
             }
 
             const card = document.createElement('div');
-            card.style.cssText = "background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 12px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);";
+            card.style.cssText = "background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 12px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); box-sizing: border-box; width: 100%; max-width: 100%;";
 
             const pPlat = acc.platform.replace(/'/g, "\\'");
             const pMail = acc.email.replace(/'/g, "\\'");
@@ -7280,13 +7279,13 @@ window.renderMasterAccounts = async () => {
 
             let headerHTML = `
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid var(--mac-border); padding-bottom: 12px; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
-                    <div>
-                        <div style="display: inline-flex; align-items: center; gap: 6px; margin-bottom: 5px;">
+                    <div style="flex: 1 1 200px; min-width: 0; max-width: 100%;">
+                        <div style="display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 5px;">
                             <span style="background: var(--mac-blue); color: white; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 20px; display: inline-block;">${acc.platform}</span>
                             ${acc.isInvite ? `<span style="background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; display: inline-block;">📩 Por Invitación / Cupos</span>` : ''}
                         </div>
-                        <h4 style="margin: 0; color: var(--mac-text-main); font-size: 16px;">📧 ${acc.email} <span style="font-weight:normal; color:var(--mac-text-secondary); font-size:13px;">(Clave: ${acc.pass})</span></h4>
-                        ${infoVencimientoHTML}
+                        <h4 style="margin: 0; color: var(--mac-text-main); font-size: 16px; overflow-wrap: anywhere; word-break: break-word;">📧 ${acc.email} <span style="font-weight:normal; color:var(--mac-text-secondary); font-size:13px;">(Clave: ${acc.pass})</span></h4>
+                        <div style="overflow-wrap: anywhere; word-break: break-word;">${infoVencimientoHTML}</div>
                     </div>
                     <div style="text-align: right; min-width: 120px;">
                         <span style="color: ${cuposDisponibles > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; font-weight: bold; font-size: 14px;">Disponibles: ${cuposDisponibles}/${acc.maxProfiles}</span><br>
@@ -7435,8 +7434,8 @@ window.renderMasterAccounts = async () => {
             alertasVencimiento.forEach(alerta => {
                 const box = document.createElement('div');
                 const esHoy = alerta.includes('HOY');
-                box.style.cssText = `padding: 12px 15px; border-radius: 8px; font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 8px; border: 1px solid ${esHoy ? 'var(--mac-red)' : 'var(--mac-orange)'}; background: ${esHoy ? 'rgba(255,59,48,0.12)' : 'rgba(255,149,0,0.12)'}; color: ${esHoy ? 'var(--mac-red)' : 'var(--mac-orange)'};`;
-                box.innerHTML = alerta;
+                box.style.cssText = `box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; padding: 12px 14px; border-radius: 10px; font-size: 13px; font-weight: 500; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; word-break: break-word; border: 1px solid ${esHoy ? 'var(--mac-red)' : 'var(--mac-orange)'}; background: ${esHoy ? 'rgba(255,59,48,0.12)' : 'rgba(255,149,0,0.12)'}; color: ${esHoy ? 'var(--mac-red)' : 'var(--mac-orange)'};`;
+                box.innerHTML = `<span style="display: block; width: 100%; min-width: 0; overflow-wrap: anywhere; word-break: break-word;">${alerta}</span>`;
                 alertsContainer.appendChild(box);
             });
 
@@ -7444,7 +7443,7 @@ window.renderMasterAccounts = async () => {
                 Swal.fire({
                     icon: 'warning',
                     title: 'Cuentas Matrices',
-                    html: `<div style="text-align:left; font-size:14px; display:flex; flex-direction:column; gap:8px; margin-top:10px;">${alertasVencimiento.map(a => `<p style="margin:0;">${a}</p>`).join('')}</div>`,
+                    html: `<div style="text-align:left; font-size:14px; display:flex; flex-direction:column; gap:8px; margin-top:10px; max-width:100%; overflow-wrap:anywhere; word-break:break-word;">${alertasVencimiento.map(a => `<p style="margin:0; overflow-wrap:anywhere; word-break:break-word;">${a}</p>`).join('')}</div>`,
                     confirmButtonText: 'Entendido',
                     confirmButtonColor: '#007AFF',
                     background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
