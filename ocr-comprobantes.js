@@ -780,25 +780,27 @@ export function verificarOperacionEnLista(codigoDetectado, operacionesUsadas) {
 }
 
 /**
- * Consulta en Firestore ('pedidos') si el código de operación ya existe en otro pedido no rechazado.
+ * Consulta en el backend del bot si el código de operación ya existe en otro pedido no rechazado.
  */
 export async function verificarOperacionDuplicada(db, codigoDetectado, pedidoIdActual = null) {
-    if (!db || !codigoDetectado) return { esDuplicado: false, pedidoConflictoId: null };
+    const nroOp = String(codigoDetectado || '').trim().toUpperCase();
+    if (!nroOp) return { esDuplicado: false };
     try {
-        const q = query(collection(db, 'pedidos'), where('ocrData.nroOperacion', '==', String(codigoDetectado).toUpperCase()));
-        const snap = await getDocs(q);
-        for (const docSnap of snap.docs) {
-            if (pedidoIdActual && String(docSnap.id) === String(pedidoIdActual)) continue;
-            const d = docSnap.data();
-            const est = normalizarTextoSinTildes(d?.estado);
-            if (est !== 'rechazado' && est !== 'rechazada' && est !== 'rejected') {
-                return { esDuplicado: true, pedidoConflictoId: docSnap.id };
-            }
-        }
+        const resp = await fetch('https://bot.panelagc.com/api/verificar-operacion-duplicada', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                nroOperacion: nroOp,
+                pedidoIdActual: pedidoIdActual || null
+            })
+        });
+        if (!resp.ok) return { esDuplicado: false };
+        const data = await resp.json();
+        return { esDuplicado: Boolean(data?.esDuplicado) };
     } catch (e) {
-        console.warn('[OCR] Error verificando código duplicado en Firestore:', e);
+        console.warn('[OCR] Error consultando operación duplicada en backend:', e);
+        return { esDuplicado: false };
     }
-    return { esDuplicado: false, pedidoConflictoId: null };
 }
 
 async function asegurarTesseract() {
@@ -894,8 +896,8 @@ async function prepararImagenYPreview(archivoImagen) {
 }
 
 /**
- * Recorta la franja superior-central del comprobante (20%-48% altura, 5%-95% ancho)
- * y la convierte a escala de grises de alto contraste (binarización suave) para rescatar montos grandes.
+ * Recorta la franja del monto (25%-43% altura, 5%-75% ancho), reduce a máx. 420px de ancho
+ * y aplica umbral binario estricto (<160 negro, >=160 blanco) para resaltar montos gigantes de Yape.
  */
 export function recortarZonaMonto(ocrCanvas) {
     if (typeof document === 'undefined' || !ocrCanvas || typeof ocrCanvas.getContext !== 'function') {
@@ -907,25 +909,25 @@ export function recortarZonaMonto(ocrCanvas) {
     if (!w || !h) return ocrCanvas;
 
     const sx = Math.round(w * 0.05);
-    const sy = Math.round(h * 0.20);
-    const sw = Math.max(1, Math.round(w * 0.90));
-    const sh = Math.max(1, Math.round(h * 0.28));
+    const sy = Math.round(h * 0.25);
+    const sw = Math.max(1, Math.round(w * 0.70));
+    const sh = Math.max(1, Math.round(h * 0.18));
+
+    const maxW = 420;
+    const dstW = sw > maxW ? maxW : sw;
+    const dstH = Math.max(1, Math.round(sh * (dstW / sw)));
 
     const cRoi = document.createElement('canvas');
-    cRoi.width = sw;
-    cRoi.height = sh;
+    cRoi.width = dstW;
+    cRoi.height = dstH;
     const ctxRoi = cRoi.getContext('2d');
-    ctxRoi.drawImage(ocrCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    ctxRoi.drawImage(ocrCanvas, sx, sy, sw, sh, 0, 0, dstW, dstH);
 
-    const imgData = ctxRoi.getImageData(0, 0, sw, sh);
+    const imgData = ctxRoi.getImageData(0, 0, dstW, dstH);
     const px = imgData.data;
-    const contrast = 2.2;
     for (let i = 0; i < px.length; i += 4) {
         const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-        let v = (lum - 128) * contrast + 128;
-        if (v < 70) v = 0;
-        else if (v > 195) v = 255;
-        else v = Math.max(0, Math.min(255, Math.round(v)));
+        const v = lum < 160 ? 0 : 255;
         px[i] = v;
         px[i + 1] = v;
         px[i + 2] = v;
@@ -995,12 +997,21 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
         // Segundo pase OCR en ROI de monto SOLO si el primer escaneo no pudo leer el monto
         if (evaluacion.montoLeido === null) {
             const canvasZonaMonto = recortarZonaMonto(ocrInput);
-            await worker.setParameters({ tessedit_pageseg_mode: '6' });
+            await worker.setParameters({
+                tessedit_pageseg_mode: '11',
+                tessedit_char_whitelist: '0123456789.,S/ '
+            });
             const resRoi = await worker.recognize(canvasZonaMonto);
-            const textoRoi = resRoi?.data?.text || '';
-            if (textoRoi.trim()) {
-                textoCrudo = `${textoRoi}\n${textoCrudo}`;
-                evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
+            const textoZonaMonto = resRoi?.data?.text || '';
+            console.log('[OCR] Texto zona monto:', textoZonaMonto);
+            const matchNumRoi = textoZonaMonto.match(/(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+            if (matchNumRoi) {
+                const numeroDetectado = matchNumRoi[1];
+                const valRoi = parseMontoPeruano(numeroDetectado);
+                if (Number.isFinite(valRoi) && valRoi > 0 && valRoi < 1000000) {
+                    textoCrudo = `S/ ${numeroDetectado}\n${textoCrudo}`;
+                    evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
+                }
             }
         }
     } finally {
@@ -1027,8 +1038,8 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
         return { ...resBloqueo, ocrData: buildOcrDataPayload(resBloqueo, ahoraMs) };
     }
 
-    // Regla Rojo #1B: Verificar anti-duplicado en Firestore ('pedidos')
-    if (evaluacion.nroOperacion && evaluacion.semaforo !== 'ROJO' && db && !options?.soloValidacionLocal) {
+    // Regla Rojo #1B: Verificar anti-duplicado vía backend (/api/verificar-operacion-duplicada)
+    if (evaluacion.nroOperacion && evaluacion.semaforo !== 'ROJO' && !options?.soloValidacionLocal) {
         const dup = await verificarOperacionDuplicada(db, evaluacion.nroOperacion, pedidoIdActual);
         if (dup.esDuplicado) {
             if (onProgress) onProgress(100);
@@ -1039,7 +1050,6 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
                 ocrEstado: 'bloqueado',
                 codigoBloqueo: 'OPERACION_DUPLICADA',
                 esDuplicado: true,
-                pedidoConflictoId: dup.pedidoConflictoId,
                 erroresDetallados: erroresDup,
                 motivoAlerta: erroresDup.join(' • '),
                 mensajeUsuario: 'Este comprobante ya fue utilizado en otro pedido.',
