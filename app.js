@@ -3962,6 +3962,11 @@ window.vincularBot = async () => {
             botStatus.innerText = "✅ " + data.message;
             botStatus.style.color = "var(--mac-green)";
         }
+        else {
+            botQrImage.style.display = 'none';
+            botStatus.innerText = "❌ " + (data.message || "No se pudo generar el QR. Intenta nuevamente.");
+            botStatus.style.color = "var(--mac-red)";
+        }
     } catch (e) {
         botQrImage.style.display = 'none';
         botStatus.innerText = "❌ Error: El servidor central de A.G.C. está apagado.";
@@ -7591,22 +7596,27 @@ window.generarQrAdmin = async () => {
         // 🔥 CORRECCIÓN: Ahora usa tu UID real para que el cron job de cobranza te reconozca
         const response = await fetch(`https://bot.panelagc.com/api/conectar/${currentUser.uid}`);
 
-        if (!response.ok) {
+        const data = await response.json().catch(() => null);
+
+        if (!response.ok && data?.status !== 'error') {
             throw new Error(`Error HTTP: ${response.status}`);
         }
 
-        const data = await response.json();
-
-        if (data.status === 'qr') {
+        if (data?.status === 'qr') {
             qrImgEl.src = data.qr;
             qrImgEl.style.display = 'block';
             statusEl.innerText = "📱 Escanea este código con el WhatsApp administrador.";
             statusEl.style.color = "var(--mac-text-main)";
-        } else if (data.status === 'conectado') {
+        } else if (data?.status === 'conectado') {
             qrImgEl.style.display = 'none';
             statusEl.innerText = "✅ " + data.message;
             statusEl.style.color = "var(--mac-green)";
+        } else if (data?.status === 'error') {
+            qrImgEl.style.display = 'none';
+            statusEl.innerText = `❌ ${data.message || 'No se pudo generar el QR. Intenta nuevamente.'}`;
+            statusEl.style.color = "var(--mac-red)";
         } else {
+            qrImgEl.style.display = 'none';
             statusEl.innerText = "⚠️ Respuesta inesperada del servidor.";
             statusEl.style.color = "var(--mac-orange)";
         }
