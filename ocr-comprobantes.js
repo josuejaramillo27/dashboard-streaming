@@ -1004,14 +1004,52 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
             const resRoi = await worker.recognize(canvasZonaMonto);
             const textoZonaMonto = resRoi?.data?.text || '';
             console.log('[OCR] Texto zona monto:', textoZonaMonto);
-            const matchNumRoi = textoZonaMonto.match(/(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
-            if (matchNumRoi) {
-                const numeroDetectado = matchNumRoi[1];
-                const valRoi = parseMontoPeruano(numeroDetectado);
-                if (Number.isFinite(valRoi) && valRoi > 0 && valRoi < 1000000) {
-                    textoCrudo = `S/ ${numeroDetectado}\n${textoCrudo}`;
-                    evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
+
+            const montoEsperadoRoi = datosPedido?.montoEsperado ?? datosPedido?.montoATransferir ?? datosPedido?.precioTotal ?? datosPedido?.precio ?? null;
+            const monedaVendedorRoi = datosVendedor?.currency || datosPedido?.moneda || 'S/';
+            const resMontoRoi = extraerMonto(textoZonaMonto, montoEsperadoRoi, monedaVendedorRoi);
+
+            let montoRescatado = null;
+            if (resMontoRoi.montoLeido !== null && Number.isFinite(resMontoRoi.montoLeido)) {
+                montoRescatado = resMontoRoi.montoLeido;
+            } else {
+                // Fallback: buscar números en línea propia, ignorando ruido de 1 dígito si hay montos mayores o con decimales
+                const lineasRoi = normalizarOcrCerosMonto(textoZonaMonto)
+                    .split(/\r?\n/)
+                    .map(l => l.trim())
+                    .filter(Boolean);
+                const candidatosLinea = [];
+                for (const linea of lineasRoi) {
+                    const mLinea = linea.match(/^(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)$/);
+                    if (!mLinea) continue;
+                    const rawNum = mLinea[1];
+                    const val = parseMontoPeruano(rawNum);
+                    if (Number.isFinite(val) && val > 0 && val < 1000000) {
+                        const tieneDecimales = /[.,]\d{1,2}$/.test(rawNum);
+                        const cantDigitos = rawNum.replace(/\D/g, '').length;
+                        candidatosLinea.push({ val, tieneDecimales, cantDigitos });
+                    }
                 }
+                if (candidatosLinea.length > 0) {
+                    const esperadoNum = (montoEsperadoRoi !== null && montoEsperadoRoi !== undefined && montoEsperadoRoi !== '')
+                        ? Number(montoEsperadoRoi)
+                        : null;
+                    const exacto = (esperadoNum !== null && Number.isFinite(esperadoNum))
+                        ? candidatosLinea.find(c => Math.abs(c.val - esperadoNum) < 0.01)
+                        : null;
+                    if (exacto) {
+                        montoRescatado = exacto.val;
+                    } else {
+                        const sinRuido1Digito = candidatosLinea.filter(c => c.cantDigitos >= 2 || c.tieneDecimales);
+                        const pool = sinRuido1Digito.length > 0 ? sinRuido1Digito : candidatosLinea;
+                        montoRescatado = pool[0].val;
+                    }
+                }
+            }
+
+            if (montoRescatado !== null) {
+                textoCrudo = `S/ ${montoRescatado}\n${textoCrudo}`;
+                evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
             }
         }
     } finally {
