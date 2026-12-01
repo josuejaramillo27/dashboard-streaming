@@ -298,6 +298,17 @@ function showView(viewId) {
         }
     }
 }
+
+if (!window._agcBottomNavResizeBound) {
+    window._agcBottomNavResizeBound = true;
+    window.addEventListener('resize', () => {
+        const bottomNav = document.querySelector('.bottom-nav');
+        const appView = document.getElementById('appView');
+        if (!bottomNav || !appView) return;
+        const appVisible = document.body.classList.contains('logged-in') && appView.style.display !== 'none';
+        bottomNav.style.display = (appVisible && window.innerWidth <= 768) ? 'flex' : 'none';
+    });
+}
 window.showLogin = () => { document.getElementById('loginForm').style.display = 'flex'; document.getElementById('registerForm').style.display = 'none'; document.getElementById('resetForm').style.display = 'none'; document.getElementById('authSubtitle').innerText = 'Iniciar Sesión'; }
 window.showRegister = () => { document.getElementById('loginForm').style.display = 'none'; document.getElementById('registerForm').style.display = 'flex'; document.getElementById('resetForm').style.display = 'none'; document.getElementById('authSubtitle').innerText = 'Crear Cuenta'; }
 window.showReset = () => { document.getElementById('loginForm').style.display = 'none'; document.getElementById('registerForm').style.display = 'none'; document.getElementById('resetForm').style.display = 'flex'; document.getElementById('authSubtitle').innerText = 'Recuperar Contraseña'; }
@@ -315,9 +326,23 @@ window.goToRegisterFromPlanes = () => {
     window.showRegister();
 };
 window.togglePassword = (inputId, btn) => {
-    const input = document.getElementById(inputId);
+    const input = typeof inputId === 'string' ? document.getElementById(inputId) : inputId;
+    if (!input || !btn) return;
+    if (input.classList.contains('masked-secret-input')) {
+        const isVisible = input.classList.toggle('secret-visible');
+        btn.innerHTML = isVisible ? "<i class='bx bx-hide'></i>" : "<i class='bx bx-show'></i>";
+        return;
+    }
     if (input.type === "password") { input.type = "text"; btn.innerText = "🙈"; }
     else { input.type = "password"; btn.innerText = "👁️"; }
+};
+
+window.resetSecretInputMask = (inputId) => {
+    const input = typeof inputId === 'string' ? document.getElementById(inputId) : inputId;
+    if (!input || !input.classList.contains('masked-secret-input')) return;
+    input.classList.remove('secret-visible');
+    const toggleBtn = input.parentElement?.querySelector('.pwd-toggle');
+    if (toggleBtn) toggleBtn.innerHTML = "<i class='bx bx-show'></i>";
 };
 
 window.isGoogleSignup = false;
@@ -755,67 +780,173 @@ onAuthStateChanged(auth, async (user) => {
     }
 });
 
-window.closeModals = (resetTab = true) => {
-    document.querySelectorAll('.modal-overlay').forEach(m => m.style.display = 'none');
-    document.body.style.overflow = 'auto'; // Devuelve el scroll al fondo
+window.syncMobileNavActive = (sectionId) => {
+    const sidebarMap = {
+        homeSection: '.sidebar-item[onclick*="homeSection"]',
+        storeModal: '.sidebar-item[onclick*="storeModal"]',
+        inventoryModal: '.sidebar-item[onclick*="inventoryModal"]',
+        pedidosModal: '.sidebar-item[onclick*="pedidosModal"]',
+        financeSection: '.sidebar-item[onclick*="financeSection"]',
+        accessManagerSection: '.sidebar-item[onclick*="accessManagerSection"]',
+        profileSection: '.sidebar-item[onclick*="profileSection"]'
+    };
+    const bottomMap = {
+        homeSection: 'navClientes',
+        pedidosModal: 'navPedidos',
+        inventoryModal: 'navInventario',
+        storeModal: 'navTiendita',
+        financeSection: 'navFinanzas',
+        profileSection: 'navPerfil'
+    };
 
-    // Solo devuelve el foco al botón de Clientes si es un cierre total (ej: tocar la X)
-    if (resetTab === true) {
-        document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-        const btnClientes = document.getElementById('navClientes');
-        if (btnClientes) btnClientes.classList.add('active');
+    document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+    const sbTarget = sidebarMap[sectionId] ? document.querySelector(sidebarMap[sectionId]) : null;
+    if (sbTarget) sbTarget.classList.add('active');
+
+    document.querySelectorAll('.bottom-nav .nav-item').forEach(el => el.classList.remove('active'));
+    const bnId = bottomMap[sectionId];
+    if (bnId) {
+        const bnEl = document.getElementById(bnId);
+        if (bnEl) bnEl.classList.add('active');
     }
+};
+
+window.closeMobileMenu = () => {
+    const sidebar = document.getElementById('mainSidebar');
+    const overlay = document.getElementById('mobileSidebarOverlay');
+    if (sidebar) sidebar.classList.remove('mobile-open');
+    if (overlay) {
+        overlay.classList.remove('active');
+        setTimeout(() => {
+            if (!overlay.classList.contains('active')) overlay.style.display = 'none';
+        }, 250);
+    }
+};
+
+window.goMobileHome = () => {
+    window.closeMobileMenu();
+    window.closeModals(true);
+    const mainContainer = document.querySelector('.dashboard-main');
+    if (mainContainer) mainContainer.scrollTop = 0;
+    window.scrollTo(0, 0);
+};
+
+window.navigateMobileSection = (sectionId) => {
+    window.closeMobileMenu();
+    if (sectionId === 'homeSection') {
+        window.goMobileHome();
+        return;
+    }
+
+    if (sectionId === 'storeModal' && typeof window.openStoreModal === 'function') {
+        window.openStoreModal();
+        const plan = currentUserData?.plan_actual || 'demo';
+        if (!window.isUserAdmin() && plan !== 'basico' && plan !== 'pro' && plan !== 'elite') {
+            return;
+        }
+    } else if (sectionId === 'inventoryModal' && typeof window.openInventoryModal === 'function') {
+        window.openInventoryModal();
+    } else if (sectionId === 'pedidosModal' && typeof window.openPedidosModal === 'function') {
+        window.openPedidosModal();
+    } else if (sectionId === 'financeSection' && typeof window.loadFinanceData === 'function') {
+        window.loadFinanceData();
+    } else if (sectionId === 'accessManagerSection') {
+        if (typeof window.loadApiConnections === 'function') window.loadApiConnections();
+        if (typeof window.loadExternalSubUsers === 'function') window.loadExternalSubUsers();
+    } else if (sectionId === 'profileSection' && typeof window.openProfileModal === 'function') {
+        window.openProfileModal();
+    }
+
+    window.switchDashboardSection(sectionId);
+};
+
+window.updateMobileClientFormButton = (expanded) => {
+    const btn = document.getElementById('mobileToggleClientFormBtn');
+    if (!btn) return;
+    btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    btn.classList.toggle('is-open', expanded);
+    btn.innerHTML = expanded
+        ? "<i class='bx bx-chevron-up'></i> Ocultar Formulario"
+        : "<i class='bx bx-user-plus'></i> + Nuevo Cliente";
+};
+
+window.openClientFormMobile = (scroll = true) => {
+    const form = document.getElementById('clientForm');
+    if (!form) return;
+    form.classList.add('mobile-form-expanded');
+    window.updateMobileClientFormButton(true);
+    if (scroll) {
+        setTimeout(() => {
+            form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 40);
+    }
+};
+
+window.closeClientFormMobile = () => {
+    const form = document.getElementById('clientForm');
+    if (!form) return;
+    form.classList.remove('mobile-form-expanded');
+    window.updateMobileClientFormButton(false);
+};
+
+window.toggleClientFormMobile = (forceOpen) => {
+    const form = document.getElementById('clientForm');
+    if (!form) return;
+    const shouldOpen = typeof forceOpen === 'boolean'
+        ? forceOpen
+        : !form.classList.contains('mobile-form-expanded');
+    if (shouldOpen) window.openClientFormMobile(true);
+    else window.closeClientFormMobile();
+};
+
+window.closeModals = (resetTab = true) => {
+    // Ocultar modales emergentes reales sin apagar las secciones del dashboard cuando resetTab es false
+    document.querySelectorAll('.modal-overlay:not(.dashboard-section)').forEach(m => m.style.display = 'none');
+    if (resetTab === true) {
+        document.querySelectorAll('.modal-overlay').forEach(m => m.style.display = 'none');
+        window.syncMobileNavActive('homeSection');
+    }
+    document.body.style.overflow = 'auto';
 };
 /* --- CONTROLADOR DE SECCIONES DASHBOARD (PC Y MÓVIL) --- */
 window.switchDashboardSection = (sectionId, menuElement) => {
     document.body.style.overflow = 'auto';
-    setTimeout(() => {
-        // 1. Apagamos TODAS las secciones
-        document.querySelectorAll('.dashboard-section').forEach(sec => {
-            sec.classList.remove('active-section');
-            sec.style.setProperty('display', 'none', 'important');
-        });
 
-        // 2. Encendemos SOLO la seleccionada
-        const targetSection = document.getElementById(sectionId);
-        if (targetSection) {
-            targetSection.classList.add('active-section');
-            targetSection.style.setProperty('display', 'block', 'important');
-        }
+    // 1. Apagamos TODAS las secciones y cerramos modales flotantes
+    document.querySelectorAll('.modal-overlay:not(.dashboard-section)').forEach(m => m.style.display = 'none');
+    document.querySelectorAll('.dashboard-section').forEach(sec => {
+        sec.classList.remove('active-section');
+        sec.style.setProperty('display', 'none', 'important');
+    });
 
-        // 3. Pintamos de azul el botón
-        if (menuElement) {
-            document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
-            menuElement.classList.add('active');
-        }
+    // 2. Encendemos SOLO la seleccionada
+    const targetSection = document.getElementById(sectionId);
+    if (targetSection) {
+        targetSection.classList.add('active-section');
+        targetSection.style.setProperty('display', 'block', 'important');
+    }
 
-        // 4. SI ESTAMOS EN CELULAR: Ocultamos el menú automáticamente
-        if (window.innerWidth <= 768) {
-            const sidebar = document.getElementById('mainSidebar');
-            const overlay = document.getElementById('mobileSidebarOverlay');
-            if (sidebar) sidebar.classList.remove('mobile-open');
-            if (overlay) {
-                overlay.classList.remove('active');
-                setTimeout(() => overlay.style.display = 'none', 300);
-            }
-        }
+    // 3. Sincronizamos sidebar y bottom-nav
+    window.syncMobileNavActive(sectionId);
+    if (menuElement) {
+        document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
+        menuElement.classList.add('active');
+    }
 
-        // 🔥 5. FIX DEL SCROLL: Forzamos a la pantalla a volver arriba
-        const mainContainer = document.querySelector('.dashboard-main');
-        if (mainContainer) mainContainer.scrollTop = 0;
-        window.scrollTo(0, 0);
+    // 4. SI ESTAMOS EN CELULAR: Ocultamos el menú automáticamente
+    if (window.innerWidth <= 768) {
+        window.closeMobileMenu();
+    }
 
-    }, 60);
+    // 5. FIX DEL SCROLL: Forzamos a la pantalla a volver arriba
+    const mainContainer = document.querySelector('.dashboard-main');
+    if (mainContainer) mainContainer.scrollTop = 0;
+    window.scrollTo(0, 0);
 };
 // Blindaje del botón "Cerrar" para que regrese correctamente al Home en PC y CELULAR
 const originalCloseModals = window.closeModals;
 window.closeModals = (resetTab = true) => {
     originalCloseModals(resetTab);
-
-    // 👈 RESTAURAR ASISTENTE AL CERRAR MODALES (Solo si tiene sesión activa)
-    if (currentUser && document.getElementById('aiFloatingBtn')) {
-        document.getElementById('aiFloatingBtn').style.display = 'flex';
-    }
 
     // Le quitamos la validación de PC para que en celular también restaure el inicio
     if (resetTab === true) {
@@ -829,9 +960,10 @@ window.closeModals = (resetTab = true) => {
             home.style.setProperty('display', 'block', 'important');
         }
 
-        document.querySelectorAll('.sidebar-item').forEach(el => el.classList.remove('active'));
-        const homeBtn = document.querySelector('.sidebar-item[onclick*="homeSection"]');
-        if (homeBtn) homeBtn.classList.add('active');
+        window.syncMobileNavActive('homeSection');
+        const mainContainer = document.querySelector('.dashboard-main');
+        if (mainContainer) mainContainer.scrollTop = 0;
+        window.scrollTo(0, 0);
     }
 };
 
@@ -1259,16 +1391,16 @@ window.renderPaymentMethodsList = () => {
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
                     <div>
                         <label style="font-size: 11px; color: var(--mac-text-secondary);">Tipo (Banco/Billetera):</label>
-                        <input type="text" id="pmBank_${idx}" placeholder="Ej: Yape, Plin..." value="${m.bank || ''}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
+                        <input type="text" id="pmBank_${idx}" placeholder="Ej: Yape, Plin..." value="${m.bank || ''}" autocomplete="off" data-lpignore="true" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
                     </div>
                     <div>
                         <label style="font-size: 11px; color: var(--mac-text-secondary);">Número / Celular:</label>
-                        <input type="text" id="pmNumber_${idx}" placeholder="Ej: 999 888 777" value="${m.number || ''}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
+                        <input type="text" id="pmNumber_${idx}" placeholder="Ej: 999 888 777" value="${m.number || ''}" autocomplete="off" data-lpignore="true" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
                     </div>
                 </div>
                 <div style="margin-bottom: 10px;">
                     <label style="font-size: 11px; color: var(--mac-text-secondary);">Nombre del Titular:</label>
-                    <input type="text" id="pmHolder_${idx}" placeholder="Ej: Juan Pérez" value="${m.holder || ''}" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
+                    <input type="text" id="pmHolder_${idx}" placeholder="Ej: Juan Pérez" value="${m.holder || ''}" autocomplete="off" data-lpignore="true" style="width: 100%; padding: 8px; border-radius: 6px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 15px;">
                     <div style="flex: 1;">
@@ -1723,6 +1855,7 @@ window.switchAccTab = (platform, modalType) => {
     if (modalType === 'accountModal') {
         document.getElementById('accEmail').value = data.email || '';
         document.getElementById('accPassword').value = data.password || '';
+        window.resetSecretInputMask('accPassword');
         document.getElementById('accProfile').value = data.profile || '';
         document.getElementById('accPin').value = data.pin || '';
         document.getElementById('accSaleType').value = data.saleType || 'Perfil';
@@ -2561,6 +2694,7 @@ window.saveClientData = async () => {
         document.getElementById('selectText').textContent = 'Plataforma(s)...';
         document.getElementById('selectText').classList.remove('has-selection');
         document.getElementById('actionButtonsContainer').innerHTML = `<button type="button" class="btn-primary" onclick="window.saveClientData()">Agregar Cliente</button>`;
+        window.closeClientFormMobile?.();
         window.renderTable();
 
         if (isNewClient) {
@@ -2852,6 +2986,7 @@ window.startEdit = async (id) => {
     document.getElementById('selectText').textContent = c.platform || 'Plataforma(s)...';
     document.getElementById('selectText').classList.add('has-selection');
     document.getElementById('actionButtonsContainer').innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><button type="button" class="btn-primary" onclick="window.saveClientData()">Guardar</button><button type="button" class="btn-secondary" onclick="window.cancelEdit()">Cancelar</button></div>`;
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm').scrollIntoView({ behavior: 'smooth' });
 };
 
@@ -2865,6 +3000,7 @@ window.cancelEdit = () => {
     document.getElementById('selectText').textContent = 'Plataforma(s)...';
     document.getElementById('selectText').classList.remove('has-selection');
     document.getElementById('actionButtonsContainer').innerHTML = `<button type="button" class="btn-primary" onclick="window.saveClientData()">Agregar Cliente</button>`;
+    window.closeClientFormMobile?.();
 };
 /* --- RENDERIZAR TABLA (NOMBRES DE COLORES) --- */
 window.renderTable = () => {
@@ -5124,16 +5260,11 @@ const checkPublicStore = async () => {
             // Primer renderizado general automático
             window.renderPublicCatalog('Todos');
 
-            // Sensei Arcade Companion para Tienda (Izquierda)
+            // Sensei Arcade Companion retirado en Tienda Pública
             const compStore = document.getElementById('arcadeCompanion');
             if (compStore) {
-                compStore.classList.remove('assistant-right');
-                compStore.classList.add('assistant-left', 'active', 'in-public-view');
+                compStore.classList.remove('active', 'show', 'in-public-view', 'assistant-right', 'assistant-left');
             }
-            setTimeout(() => {
-                window.triggerArcadeCompanion('store');
-                setInterval(() => window.triggerArcadeCompanion('store'), 45000);
-            }, 5000);
 
         } catch (e) {
             console.error("Error cargando la tienda pública:", e);
@@ -5706,7 +5837,8 @@ window.switchMainTab = (tab) => {
 window.openInventoryModal = () => {
     window.closeModals(false); // 🧹 LIMPIEZA SILENCIOSA ANTES DE ABRIR
     document.getElementById('inventoryModal').style.display = 'flex';
-    document.body.style.overflow = 'hidden';
+    document.body.style.overflow = 'auto';
+    window.resetSecretInputMask('invPass');
     window.renderInventory();
 };
 let editingInvId = null; // Variable global para saber si estamos editando
@@ -5777,6 +5909,7 @@ window.editInventoryAccount = (id) => {
     document.getElementById('invMonths').value = item.months || 1;
     document.getElementById('invEmail').value = item.email || '';
     document.getElementById('invPass').value = item.pass || '';
+    window.resetSecretInputMask('invPass');
     document.getElementById('invProfile').value = item.profile || '';
     document.getElementById('invPin').value = item.pin || '';
 
@@ -5799,6 +5932,7 @@ window.cancelInventoryEdit = () => {
     document.getElementById('invMonths').value = 1;
     document.getElementById('invEmail').value = '';
     document.getElementById('invPass').value = '';
+    window.resetSecretInputMask('invPass');
     document.getElementById('invProfile').value = '';
     document.getElementById('invPin').value = '';
 
@@ -5898,6 +6032,7 @@ window.deliverFromInventory = (id) => {
     }
 
     // 5. Scroll al formulario
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm').scrollIntoView({ behavior: 'smooth' });
     window.showNotification("✅ Datos cargados. Completa la info del cliente.");
 };
@@ -5958,7 +6093,7 @@ window.deleteInventoryAccount = async (id) => {
 window.openPedidosModal = async () => {
     window.closeModals(false);
     document.getElementById('pedidosModal').style.display = 'flex';
-    document.body.style.overflow = 'hidden';
+    document.body.style.overflow = 'auto';
     const list = document.getElementById('pedidosList');
     list.innerHTML = '<p style="text-align:center;">Cargando ventas pendientes...</p>';
 
@@ -6724,6 +6859,7 @@ window.openNewMasterAccountModal = () => {
     editingMasterId = null;
     document.getElementById('matEmail').value = '';
     document.getElementById('matPass').value = '';
+    window.resetSecretInputMask('matPass');
     document.getElementById('matProfiles').value = '5';
     document.getElementById('matCost').value = '0';
     document.getElementById('matProvider').value = 'Propia';
@@ -6744,6 +6880,7 @@ window.editMasterAccount = (id, platform, email, pass, maxProfiles, cost, provid
     document.getElementById('matPlatform').value = platform;
     document.getElementById('matEmail').value = email;
     document.getElementById('matPass').value = pass;
+    window.resetSecretInputMask('matPass');
     document.getElementById('matProfiles').value = maxProfiles;
     document.getElementById('matCost').value = cost;
     document.getElementById('matProvider').value = provider;
@@ -7391,6 +7528,7 @@ window.vincularClienteAMatriz = async (masterId, platform, email, pass, profileN
     }
 
     window.switchMainTab('clientes');
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm').scrollIntoView({ behavior: 'smooth' });
     window.showNotification("Completa el teléfono y el precio de venta para guardar.");
 };
@@ -7567,7 +7705,8 @@ window.editarClienteDesdeMatriz = (clientId) => {
     // 2. Ejecutamos tu función original de edición
     window.startEdit(clientId);
 
-    // 3. Hacemos scroll suave hacia el formulario
+    // 3. Expandimos en móvil y hacemos scroll suave hacia el formulario
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm').scrollIntoView({ behavior: 'smooth' });
 
     window.showNotification("✏️ Modo edición activado.");
@@ -7956,16 +8095,11 @@ window.checkClientPortal = async () => {
             }
         }
 
-        // Sensei Arcade Companion para Portal (Izquierda)
+        // Sensei Arcade Companion retirado en Portal de Clientes
         const compPortal = document.getElementById('arcadeCompanion');
         if (compPortal) {
-            compPortal.classList.remove('assistant-right');
-            compPortal.classList.add('assistant-left', 'active', 'in-public-view');
+            compPortal.classList.remove('active', 'show', 'in-public-view', 'assistant-right', 'assistant-left');
         }
-        setTimeout(() => {
-            window.triggerArcadeCompanion('portal');
-            setInterval(() => window.triggerArcadeCompanion('portal'), 45000);
-        }, 5000);
 
         return true;
     } catch (e) {
@@ -8268,7 +8402,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => {
         document.querySelectorAll('.sidebar-item').forEach(item => {
             item.addEventListener('click', () => {
-                if (window.innerWidth <= 768) window.toggleMobileMenu();
+                if (window.innerWidth <= 768) window.closeMobileMenu();
             });
         });
     }, 1000);
@@ -9808,9 +9942,12 @@ window.startVisualDemo = (plan) => {
 // 1. Modificamos el cambio de secciones para inyectar historial
 const nativeSwitchDashboardSection = window.switchDashboardSection;
 window.switchDashboardSection = (sectionId, menuElement) => {
-    // Evitamos empujar historial si ya estamos yendo al Home
     if (sectionId !== 'homeSection') {
-        history.pushState({ section: sectionId }, '', '#' + sectionId);
+        if (window.location.hash !== '#' + sectionId) {
+            history.pushState({ section: sectionId }, '', '#' + sectionId);
+        }
+    } else {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
     }
     nativeSwitchDashboardSection(sectionId, menuElement);
 };
@@ -9837,11 +9974,11 @@ window.closeModals = (resetTab = true) => {
 };
 
 // 4. EL CEREBRO: Escuchar el botón físico/gesto "Atrás" del celular
-window.addEventListener('popstate', (event) => {
+window.addEventListener('popstate', () => {
     // Capa A: Si el menú lateral está abierto en celular, lo cerramos
     const sidebar = document.getElementById('mainSidebar');
     if (sidebar && sidebar.classList.contains('mobile-open')) {
-        nativeToggleMobileMenu(); // Cierra el menú visualmente
+        window.closeMobileMenu();
         return;
     }
 
@@ -11113,7 +11250,7 @@ window.updateProviderDropdown = () => {
 
         container.innerHTML += `
             <div style="position:relative; width: 100%;">
-                <input type="text" class="dyn-prov-input" data-platform="${plat}" list="provList_${safePlatId}" placeholder="Prov. de ${plat}..." value="${prevValue}" oninput="window.onDynamicProviderSelected(this)" style="width: 100%; padding: 13px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); font-size: 14px; box-sizing: border-box; outline: none; height: 46px;">
+                <input type="text" class="dyn-prov-input" data-platform="${plat}" list="provList_${safePlatId}" placeholder="Prov. de ${plat}..." value="${prevValue}" autocomplete="off" data-lpignore="true" oninput="window.onDynamicProviderSelected(this)" style="width: 100%; padding: 13px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); font-size: 14px; box-sizing: border-box; outline: none; height: 46px;">
                 <datalist id="provList_${safePlatId}">
                     ${optionsHtml}
                 </datalist>
@@ -11292,6 +11429,7 @@ window.startEdit = async (id) => {
         }
     }, 50);
 
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm')?.scrollIntoView({ behavior: 'smooth' });
 };
 
@@ -11766,6 +11904,7 @@ window.toggleArchiveClient = async (id, isArchived) => {
 
 window.unarchiveAndEdit = (id) => {
     window.startEdit(id);
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm').scrollIntoView({ behavior: 'smooth' });
     window.showNotification("Modifica los datos y presiona Guardar para reactivarlo.");
 };
@@ -11938,6 +12077,7 @@ window.toggleArchiveClient = async (id, isArchived) => {
 
 window.unarchiveAndEdit = (id) => {
     window.startEdit(id);
+    window.openClientFormMobile?.(true);
     document.getElementById('clientForm').scrollIntoView({ behavior: 'smooth' });
     window.showNotification("Modifica los datos y presiona Guardar para reactivarlo.");
 };
@@ -12007,7 +12147,7 @@ window.renderApiConnections = () => {
         card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center;">
                 <h4 style="margin:0; color:var(--mac-text-main); font-size: 16px;"><i class='bx bx-link'></i> Conexión #${index + 1}</h4>
-                <button onclick="window.deleteApiConnection(${index})" style="background:transparent; border:none; color:var(--mac-red); font-size: 20px; cursor: pointer;" title="Eliminar Conexión"><i class='bx bx-trash'></i></button>
+                <button type="button" onclick="window.deleteApiConnection(${index})" style="background:transparent; border:none; color:var(--mac-red); font-size: 20px; cursor: pointer;" title="Eliminar Conexión"><i class='bx bx-trash'></i></button>
             </div>
             
             <div style="display: flex; flex-direction: column; gap: 5px;">
@@ -12015,17 +12155,20 @@ window.renderApiConnections = () => {
                 <select class="form-input platform-select" style="width:100%;" onchange="window.updateTempConn(${index}, 'platform', this.value)">
                     ${platformOptions}
                 </select>
-                <input type="text" class="form-input platform-other" placeholder="Escribe la plataforma" style="display: none; margin-top: 5px; width: 100%;" oninput="window.updateTempConn(${index}, 'platform', this.value)">
+                <input type="text" class="form-input platform-other" placeholder="Escribe la plataforma" autocomplete="off" data-lpignore="true" style="display: none; margin-top: 5px; width: 100%;" oninput="window.updateTempConn(${index}, 'platform', this.value)">
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 5px;">
                 <label style="font-size: 12px; color:var(--mac-text-secondary); font-weight: bold;">Correo de Origen</label>
-                <input type="email" class="form-input" placeholder="ejemplo@correo.com" value="${conn.email || ''}" oninput="window.updateTempConn(${index}, 'email', this.value)" style="width: 100%;">
+                <input type="text" inputmode="email" class="form-input" placeholder="ejemplo@correo.com" value="${conn.email || ''}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="window.updateTempConn(${index}, 'email', this.value)" style="width: 100%;">
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 5px;">
                 <label style="font-size: 12px; color:var(--mac-text-secondary); font-weight: bold;">Token de Aplicación (16 dígitos)</label>
-                <input type="password" class="form-input" placeholder="XXXX XXXX XXXX XXXX" maxlength="19" value="${conn.token || ''}" oninput="window.updateTempConn(${index}, 'token', this.value)" style="width: 100%;">
+                <div class="pwd-wrapper">
+                    <input type="text" class="form-input masked-secret-input" placeholder="XXXX XXXX XXXX XXXX" maxlength="19" value="${conn.token || ''}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="window.updateTempConn(${index}, 'token', this.value)" style="width: 100%;">
+                    <button type="button" class="pwd-toggle" onclick="window.togglePassword(this.previousElementSibling, this)" aria-label="Mostrar u ocultar token"><i class='bx bx-show'></i></button>
+                </div>
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 5px;">
@@ -12171,12 +12314,12 @@ window.renderExternalSubUsers = () => {
             <div style="background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 12px; padding: 15px; position: relative; display: flex; flex-direction: column; gap: 10px;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <h4 style="margin:0; color:var(--mac-text-main); font-size: 16px;"><i class='bx bx-user'></i> Sub-Usuario #${index + 1}</h4>
-                    <button onclick="window.deleteExternalSubUser(${index})" style="background:transparent; border:none; color:var(--mac-red); font-size: 20px; cursor: pointer;"><i class='bx bx-trash'></i></button>
+                    <button type="button" onclick="window.deleteExternalSubUser(${index})" style="background:transparent; border:none; color:var(--mac-red); font-size: 20px; cursor: pointer;"><i class='bx bx-trash'></i></button>
                 </div>
                 
                 <div style="display: flex; flex-direction: column; gap: 5px;">
                     <label style="font-size: 12px; color:var(--mac-text-secondary); font-weight: bold;">Nombre de Usuario Único</label>
-                    <input type="text" class="form-input" placeholder="Ej: user_netflix_01" value="${user.username || ''}" oninput="window.updateTempSubUser(${index}, 'username', this.value)" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box;">
+                    <input type="text" class="form-input" placeholder="Ej: user_netflix_01" value="${user.username || ''}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="window.updateTempSubUser(${index}, 'username', this.value)" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box;">
                 </div>
 
                 <div style="display: flex; flex-direction: column; gap: 5px;">
@@ -12188,7 +12331,7 @@ window.renderExternalSubUsers = () => {
 
                 <div style="display: flex; flex-direction: column; gap: 5px;">
                     <label style="font-size: 12px; color:var(--mac-text-secondary); font-weight: bold;">Correos Autorizados (Separados por coma)</label>
-                    <textarea class="form-input" placeholder="ejemplo1@correo.com, ejemplo2@correo.com" oninput="window.updateTempSubUser(${index}, 'email', this.value)" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box; resize: vertical; min-height: 60px;">${user.email || ''}</textarea>
+                    <textarea class="form-input" placeholder="ejemplo1@correo.com, ejemplo2@correo.com" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="window.updateTempSubUser(${index}, 'email', this.value)" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box; resize: vertical; min-height: 60px;">${user.email || ''}</textarea>
                 </div>
             </div>
         `;
@@ -12426,18 +12569,7 @@ window.initDashboardArcadeCompanion = () => {
 };
 
 window.triggerArcadeCompanion = (mode) => {
-    // Guile solo debe estar activo en Tienda y Portal de Clientes
-    if (mode === 'admin' || mode === 'dashboard') return;
-
-    const companion = document.getElementById('arcadeCompanion');
-    const textEl = document.getElementById('arcadeText');
-    const avatar = document.getElementById('arcadeAvatar');
-    if (!companion || !textEl) return;
-
-    if (avatar && (!avatar.getAttribute('src') || avatar.getAttribute('src').includes('postimg'))) {
-        avatar.src = './guile-stance.gif';
-    }
-
+    // Guile desactivado completamente en Tienda, Portal, Dashboard y Admin
     if (arcadeTypewriterInterval) {
         clearInterval(arcadeTypewriterInterval);
         arcadeTypewriterInterval = null;
@@ -12446,36 +12578,6 @@ window.triggerArcadeCompanion = (mode) => {
         clearTimeout(arcadeHideTimeout);
         arcadeHideTimeout = null;
     }
-
-    let phrases = arcadeStorePhrases;
-    if (mode === 'portal') {
-        phrases = arcadePortalPhrases;
-        companion.classList.remove('assistant-right');
-        companion.classList.add('assistant-left');
-    } else {
-        // modo store (tienda)
-        companion.classList.remove('assistant-right');
-        companion.classList.add('assistant-left');
-    }
-
-    if (!phrases || phrases.length === 0) return;
-
-    const randomPhrase = phrases[Math.floor(Math.random() * phrases.length)];
-    textEl.textContent = '';
-    companion.classList.add('active', 'show');
-
-    let charIndex = 0;
-    arcadeTypewriterInterval = setInterval(() => {
-        if (charIndex < randomPhrase.length) {
-            textEl.textContent += randomPhrase.charAt(charIndex);
-            charIndex++;
-        } else {
-            clearInterval(arcadeTypewriterInterval);
-            arcadeTypewriterInterval = null;
-            arcadeHideTimeout = setTimeout(() => {
-                companion.classList.remove('show');
-                arcadeHideTimeout = null;
-            }, 6000);
-        }
-    }, 40);
+    window.initDashboardArcadeCompanion();
+    return;
 };
