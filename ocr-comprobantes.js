@@ -162,12 +162,32 @@ function parseMontoPeruano(rawNumero) {
     return parseFloat(s);
 }
 
+function normalizarOcrCerosMonto(texto) {
+    let out = String(texto || '');
+    for (let pass = 0; pass < 2; pass++) {
+        out = out
+            .replace(/(\d)[Oo]/g, '$10')
+            .replace(/[Oo](\d)/g, '0$1')
+            .replace(/(\d[.,])[Oo]+/g, (m, p1) => p1 + '0'.repeat(m.length - p1.length));
+    }
+    return out;
+}
+
+function extraerCandidatoLineaMonto(linea) {
+    const mCtx = String(linea || '').match(/^(?:[^\d\n\r]{1,3}|[A-Za-z0-9\/|!]{1,3}\s+)?(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*$/);
+    if (!mCtx) return null;
+    const valCtx = parseMontoPeruano(mCtx[1]);
+    return (Number.isFinite(valCtx) && valCtx > 0 && valCtx < 100000) ? valCtx : null;
+}
+
 /**
  * 2. Extracción de Monto:
- * - Detecta montos precedidos por S/, S/. o PEN (y símbolos internacionales si la tienda no usa S/).
+ * - Normaliza errores de OCR O/0 pegados a dígitos (ej. 2O -> 20, 1O.5O -> 10.50).
+ * - Detecta montos precedidos por S/, S/. o PEN (con fallback contextual para Yape/Plin).
  * - Compara numéricamente (Math.abs(montoLeido - montoEsperado) < 0.01).
  */
 export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor = 'S/') {
+    const textoNormMonto = normalizarOcrCerosMonto(textoLimpio);
     const peruano = esMonedaPeruana(monedaVendedor);
     const numPattern = '(\\d+(?:[.,]\\d{3})*(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?![\\d:])';
     const prefijoPeru = '(?:(?:(?:S|s|5|\\$)\\s*\\/\\s*\\.?|PEN)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*)|(?:S|s|5|\\$)\\s*(?:l|I|1|\\||!)?\\s*\\.?(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+))';
@@ -178,7 +198,7 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
     const candidatos = [];
     let match;
 
-    while ((match = regexMonto.exec(textoLimpio)) !== null) {
+    while ((match = regexMonto.exec(textoNormMonto)) !== null) {
         const valor = parseMontoPeruano(match[1]);
         if (Number.isFinite(valor) && valor > 0 && valor < 1000000) {
             candidatos.push(valor);
@@ -187,19 +207,35 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
 
     // Fallback contextual para Yape/Plin si la regex con prefijo no encontró candidatos
     if (candidatos.length === 0) {
-        const lineas = String(textoLimpio || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const lineas = textoNormMonto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+        // A) Líneas posteriores a encabezados de pago exitoso
         for (let i = 0; i < lineas.length; i++) {
-            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?)/i.test(lineas[i])) {
+            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?|enviaste|pago\s+exitoso)/i.test(lineas[i])) {
                 for (let j = i + 1; j <= Math.min(i + 3, lineas.length - 1); j++) {
-                    const mCtx = lineas[j].match(/^(?:[^\d\n\r]{1,3}|[A-Za-z0-9\/|!]{1,3}\s+)?(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*$/);
-                    if (mCtx) {
-                        const valCtx = parseMontoPeruano(mCtx[1]);
-                        if (Number.isFinite(valCtx) && valCtx > 0 && valCtx < 100000) {
-                            candidatos.push(valCtx);
-                        }
-                    }
+                    const val = extraerCandidatoLineaMonto(lineas[j]);
+                    if (val !== null) candidatos.push(val);
                 }
                 break;
+            }
+        }
+
+        // B) Hasta 2 líneas inmediatamente anteriores a la fecha o al nombre del titular
+        if (candidatos.length === 0) {
+            const regexFechaLinea = /(?:\d{1,2}\s*(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)|(?:\d{1,2}[\/\-]){2}20\d{2})/i;
+            const regexTitularLinea = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ*]{1,20}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ*.]{1,20}){1,3}$/;
+            const palabrasExcluidas = /\b(yape|yapeaste|plin|plineaste|destino|origen|operacion|celular|comision|enviaste|exitoso|pago)\b/i;
+
+            for (let i = 1; i < lineas.length; i++) {
+                const esFecha = regexFechaLinea.test(lineas[i]);
+                const esTitular = regexTitularLinea.test(lineas[i]) && !palabrasExcluidas.test(normalizarTextoSinTildes(lineas[i]));
+                if (esFecha || esTitular) {
+                    for (let j = Math.max(0, i - 2); j < i; j++) {
+                        const val = extraerCandidatoLineaMonto(lineas[j]);
+                        if (val !== null) candidatos.push(val);
+                    }
+                    if (candidatos.length > 0) break;
+                }
             }
         }
     }
@@ -857,6 +893,48 @@ async function prepararImagenYPreview(archivoImagen) {
     });
 }
 
+/**
+ * Recorta la franja superior-central del comprobante (20%-48% altura, 5%-95% ancho)
+ * y la convierte a escala de grises de alto contraste (binarización suave) para rescatar montos grandes.
+ */
+export function recortarZonaMonto(ocrCanvas) {
+    if (typeof document === 'undefined' || !ocrCanvas || typeof ocrCanvas.getContext !== 'function') {
+        return ocrCanvas;
+    }
+
+    const w = ocrCanvas.width || 0;
+    const h = ocrCanvas.height || 0;
+    if (!w || !h) return ocrCanvas;
+
+    const sx = Math.round(w * 0.05);
+    const sy = Math.round(h * 0.20);
+    const sw = Math.max(1, Math.round(w * 0.90));
+    const sh = Math.max(1, Math.round(h * 0.28));
+
+    const cRoi = document.createElement('canvas');
+    cRoi.width = sw;
+    cRoi.height = sh;
+    const ctxRoi = cRoi.getContext('2d');
+    ctxRoi.drawImage(ocrCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    const imgData = ctxRoi.getImageData(0, 0, sw, sh);
+    const px = imgData.data;
+    const contrast = 2.2;
+    for (let i = 0; i < px.length; i += 4) {
+        const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        let v = (lum - 128) * contrast + 128;
+        if (v < 70) v = 0;
+        else if (v > 195) v = 255;
+        else v = Math.max(0, Math.min(255, Math.round(v)));
+        px[i] = v;
+        px[i + 1] = v;
+        px[i + 2] = v;
+    }
+    ctxRoi.putImageData(imgData, 0, 0);
+
+    return cRoi;
+}
+
 function buildOcrDataPayload(evaluacion, ahoraMs) {
     return {
         ocrEstado: evaluacion.ocrEstado,
@@ -898,6 +976,7 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
 
     if (onProgress) onProgress(5);
     let textoCrudo = '';
+    let evaluacion;
     const worker = await Tesseract.createWorker('spa', 1, {
         logger: m => {
             if (onProgress && m.status === 'recognizing text') {
@@ -909,13 +988,26 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
     try {
         const resOcr = await worker.recognize(ocrInput);
         textoCrudo = resOcr?.data?.text || '';
+        if (onProgress) onProgress(92);
+
+        evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
+
+        // Segundo pase OCR en ROI de monto SOLO si el primer escaneo no pudo leer el monto
+        if (evaluacion.montoLeido === null) {
+            const canvasZonaMonto = recortarZonaMonto(ocrInput);
+            await worker.setParameters({ tessedit_pageseg_mode: '6' });
+            const resRoi = await worker.recognize(canvasZonaMonto);
+            const textoRoi = resRoi?.data?.text || '';
+            if (textoRoi.trim()) {
+                textoCrudo = `${textoRoi}\n${textoCrudo}`;
+                evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
+            }
+        }
     } finally {
         await worker.terminate();
     }
 
     if (onProgress) onProgress(98);
-
-    const evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
 
     // Regla Rojo #1A: Verificar anti-duplicado local si se envía lista de operaciones usadas
     if (evaluacion.nroOperacion && evaluacion.semaforo !== 'ROJO' && verificarOperacionEnLista(evaluacion.nroOperacion, options?.operacionesUsadas)) {
