@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -3613,8 +3613,7 @@
 =================================================== -->
     <div id="publicStoreView"
         style="display: none; width: 100%; max-width: 1000px; margin: 0 auto; padding: 0 0 50px 0; position: relative;">
-        <div id="publicStoreCornerStats" style="position: absolute; top: 15px; right: 15px; z-index: 100;"></div>
-        <button class="theme-toggle" onclick="window.toggleTheme()"
+        <button class="theme-toggle public-store-theme-btn" onclick="window.toggleTheme()"
             style="position: absolute; top: 15px; left: 15px; z-index: 100; background: var(--mac-surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--mac-text-main); font-size: 12px; height: 36px; padding: 0 16px; border-radius: 20px; font-weight: 600; border: 1px solid var(--mac-border); box-shadow: var(--glass-shadow); cursor: pointer; transition: all 0.2s ease; display: inline-flex; align-items: center; gap: 6px;">
             <i class='bx bx-moon'></i> Modo oscuro
         </button>
@@ -3635,11 +3634,14 @@
                 style="color: var(--mac-text-secondary); margin-top: 5px; font-weight: 500; text-shadow: 1px 2px 4px rgba(0,0,0,0.8);">
                 Catálogo Oficial de
                 Servicios</p>
-            <a id="publicStoreReferencesBtn" onclick="window.openPublicReferences()"
-                style="cursor:pointer; display: none; margin: 15px auto 0 auto; background: #FFD700; color: #000; padding: 8px 20px; border-radius: 20px; font-size: 13px; font-weight: 900; align-items: center; justify-content: center; gap: 8px; width: max-content; transition: 0.3s; box-shadow: 0 4px 15px rgba(255, 215, 0, 0.3); border: 1px solid rgba(0,0,0,0.1);"
-                onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
-                <i class='bx bxs-star bx-tada' style="font-size: 16px; color: #000;"></i> Ver Referencias de Clientes
-            </a>
+            <div class="store-submeta-row">
+                <div id="publicStoreCornerStats" class="store-corner-stats"></div>
+                <a id="publicStoreReferencesBtn" onclick="window.openPublicReferences()"
+                    style="cursor:pointer; display: none; margin: 15px auto 0 auto; background: #FFD700; color: #000; padding: 8px 20px; border-radius: 20px; font-size: 13px; font-weight: 900; align-items: center; justify-content: center; gap: 8px; width: max-content; transition: 0.3s; box-shadow: 0 4px 15px rgba(255, 215, 0, 0.3); border: 1px solid rgba(0,0,0,0.1);"
+                    onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
+                    <i class='bx bxs-star bx-tada' style="font-size: 16px; color: #000;"></i> Ver Referencias de Clientes
+                </a>
+            </div>
         </div>
 
         <!-- 🔥 FILTROS Y BUSCADOR (ORDEN SPOTIFY PERFECTO) -->
@@ -3659,7 +3661,7 @@
                 </div>
 
                 <!-- DERECHA: Controles (Buscador + Cambio Moneda) -->
-                <div style="display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap;">
+                <div class="store-search-currency-group" style="display: flex; gap: 10px; align-items: center; justify-content: flex-end; flex-wrap: wrap;">
 
                     <div class="spotify-search-container"
                         style="margin: 0; flex: 1; min-width: 150px; max-width: 300px;">
@@ -3669,7 +3671,7 @@
                     </div>
 
                     <!-- 🟢 AQUÍ ESTÁ EL BOTÓN BLINDADO PARA QUE NO SE ESTIRE -->
-                    <button id="storeCurrencyToggleBtn" onclick="window.toggleStoreCurrency()"
+                    <button id="storeCurrencyToggleBtn" class="store-currency-btn" onclick="window.toggleStoreCurrency()"
                         style="width: max-content !important; flex-shrink: 0; background: rgba(253, 213, 53, 0.15); color: #FCD535; font-size: 12px; padding: 10px 18px; border-radius: 20px; font-weight: bold; border: 1px solid rgba(253, 213, 53, 0.3); cursor: pointer; display: none; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 4px 12px rgba(0,0,0,0.1);">
                         <i class='bx bx-transfer-alt'></i> Mostrar en USDT
                     </button>
@@ -4411,7 +4413,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=15"></script>
+    <script type="module" src="app.js?v=16"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
@@ -4517,6 +4519,20 @@
                     </label>
                 </div>
 
+                <div>
+                    <label style="font-size: 12px; font-weight: bold; color: var(--mac-text-secondary);">Etiqueta de
+                        Tienda:</label>
+                    <select id="editProdBadge"
+                        style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--mac-surface); border: 1px solid var(--mac-border); color: var(--mac-text-main); box-sizing: border-box; margin-top: 4px; font-size: 13px; height: 42px; outline: none;">
+                        <option value="">Ninguna</option>
+                        <option value="oferta">🔥 Oferta Especial</option>
+                        <option value="poco_stock">⚠️ Poco Stock</option>
+                        <option value="tiempo_limitado">⏳ Por Tiempo Limitado</option>
+                        <option value="nuevo">✨ Nuevo Ingreso</option>
+                        <option value="a_pedido">📦 A Pedido</option>
+                    </select>
+                </div>
+
                 <div id="editStoreStockConfig"
                     style="display: none; flex-direction: column; gap: 8px; border-top: 1px solid var(--mac-border); padding-top: 10px; margin-top: 5px;">
                     <label id="editStoreStockLabel"
@@ -4546,7 +4562,7 @@
             </div>
 
             <div style="margin-top: 15px; border-top: 1px solid var(--mac-border); padding-top: 15px;">
-                <button class="btn-primary" style="width: 100%; padding: 14px; font-size: 15px; font-weight: bold;"
+                <button type="button" class="btn-primary" style="width: 100%; padding: 14px; font-size: 15px; font-weight: bold;"
                     onclick="window.saveEditedProduct()"><i class='bx bx-save'></i> Guardar Cambios</button>
             </div>
         </div>

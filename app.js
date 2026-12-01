@@ -4561,6 +4561,8 @@ window.editStoreItem = (index) => {
         }
     }
     document.getElementById('editProdDesc').value = item.desc || '';
+    const editBadgeEl = document.getElementById('editProdBadge');
+    if (editBadgeEl) editBadgeEl.value = item.badgeOption || '';
     document.getElementById('editProdImg').value = '';
 
     // Llenar el Builder de Pestañas
@@ -4595,10 +4597,12 @@ window.saveEditedProduct = async () => {
     const autoStock = autoStockEl ? autoStockEl.checked : false;
 
     let stockPlatforms = [];
+    const editBadgeEl = document.getElementById('editProdBadge');
+    const editBadgeVal = editBadgeEl ? editBadgeEl.value : (catalog[index].badgeOption || '');
     if (autoStock) {
         const selects = document.querySelectorAll('.edit-store-stock-select');
         stockPlatforms = Array.from(selects).map(s => s.value).filter(val => val !== '');
-        if (stockPlatforms.length === 0 && document.getElementById('storeBadgeOption')?.value !== 'a_pedido') {
+        if (stockPlatforms.length === 0 && editBadgeVal !== 'a_pedido') {
             return window.showNotification("⚠️ Selecciona una plataforma del inventario para conectar el stock.");
         }
     }
@@ -4630,6 +4634,7 @@ window.saveEditedProduct = async () => {
             catalog[index].stockPlatforms = stockPlatforms;
         }
         catalog[index].desc = desc;
+        catalog[index].badgeOption = editBadgeVal;
         catalog[index].storeTabs = storeTabs;
         catalog[index].price = storeTabs[0].options[0].price; // Base referencial
         catalog[index].pricingOptions = storeTabs[0].options; // Dual save
@@ -4637,8 +4642,12 @@ window.saveEditedProduct = async () => {
 
         await updateDoc(doc(db, "users", currentUser.uid), { storeCatalog: catalog });
         currentUserData.storeCatalog = catalog;
+        window.publicCatalogCache = catalog;
 
         window.renderStoreItems();
+        if (document.getElementById('publicStoreView')?.style.display === 'block') {
+            window.renderPublicCatalog();
+        }
         document.getElementById('editProductModal').style.display = 'none';
         window.showNotification("✅ Producto editado y actualizado");
     } catch (e) {
@@ -5228,11 +5237,11 @@ const checkPublicStore = async () => {
                     refBtn.style.display = 'none'; // Se oculta si no hay referencias
                 }
             }
-            // 🔥 Cuando el catálogo carga con éxito, movemos todo hacia arriba
+            // 🔥 Cuando el catálogo carga con éxito, movemos todo hacia arriba sin forzar paddingTop fijo
             const storeViewEl = document.getElementById('publicStoreView');
             if (storeViewEl) {
                 storeViewEl.style.justifyContent = 'flex-start';
-                storeViewEl.style.paddingTop = '30px';
+                storeViewEl.style.paddingTop = '';
             }
             // --- NUEVO: CONTADOR DE VISITAS ÚNICAS ---
             const viewerUid = localStorage.getItem('agc_owner_uid');
@@ -5252,9 +5261,9 @@ const checkPublicStore = async () => {
                 const vistas = data.storeViews || 0;
                 const compradores = data.storeSalesCount || 0;
                 statsContainer.innerHTML = `
-                    <div style="background: var(--mac-surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--mac-text-main); font-size: 12px; height: 36px; padding: 0 16px; border-radius: 20px; display: flex; align-items: center; gap: 14px; font-weight: 600; border: 1px solid var(--mac-border); box-shadow: var(--glass-shadow); box-sizing: border-box;">
-                        <span style="display:flex; align-items:center; gap:5px;"><i class='bx bx-show' style="color: var(--mac-blue); font-size: 14px;"></i> <span style="font-variant-numeric: tabular-nums;">${vistas}</span> Visitas</span>
-                        <span style="display:flex; align-items:center; gap:5px;"><i class='bx bx-shopping-bag' style="color: var(--mac-green); font-size: 14px;"></i> <span style="font-variant-numeric: tabular-nums;">${compradores}</span> Compradores</span>
+                    <div class="store-stats-pill" style="background: var(--mac-surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--mac-text-main); font-size: 12px; height: 36px; padding: 0 16px; border-radius: 20px; display: inline-flex; align-items: center; gap: 14px; font-weight: 600; border: 1px solid var(--mac-border); box-shadow: var(--glass-shadow); box-sizing: border-box;">
+                        <span style="display:flex; align-items:center; gap:5px; white-space:nowrap;"><i class='bx bx-show' style="color: var(--mac-blue); font-size: 14px;"></i> <span style="font-variant-numeric: tabular-nums;">${vistas}</span> Visitas</span>
+                        <span style="display:flex; align-items:center; gap:5px; white-space:nowrap;"><i class='bx bx-shopping-bag' style="color: var(--mac-green); font-size: 14px;"></i> <span style="font-variant-numeric: tabular-nums;">${compradores}</span> Compradores</span>
                     </div>
                 `;
             }
@@ -9168,6 +9177,7 @@ window.renderPublicCatalog = () => {
     // 2. Generamos el Título Dinámico
     const titleContainer = document.getElementById('dynamicCategoryTitle');
     if (titleContainer) {
+        titleContainer.classList.toggle('has-search-term', Boolean(searchTerm));
         if (searchTerm) {
             titleContainer.innerHTML = `<span style="font-size: 13px; color: var(--mac-text-secondary); font-weight:bold;">Resultados para: "${searchTerm}"</span>`;
         } else {
@@ -9210,6 +9220,7 @@ window.renderPublicCatalog = () => {
         itemsMostrados += itemsEnCategoria.length;
 
         const sectionDiv = document.createElement('div');
+        sectionDiv.className = 'store-category-section';
         sectionDiv.style.cssText = "margin-bottom: 40px; background: rgba(255, 255, 255, 0.02); padding: 20px; border-radius: 24px; border: 1px solid var(--mac-border); box-shadow: 0 10px 30px rgba(0,0,0,0.1);";
 
         sectionDiv.innerHTML = `
@@ -9248,14 +9259,15 @@ window.renderPublicCatalog = () => {
             }
 
             let typeBadgeHtml = item.type === 'Combo' ? `<div class="store-vibrant-badge badge-combo"><i class='bx bx-gift'></i> Combo</div>` : '';
-            if (item.requiresInvite) typeBadgeHtml += `<div class="store-vibrant-badge" style="background:var(--mac-orange); color:white; margin-left: 5px;"><i class='bx bx-envelope'></i> Invitación</div>`;
+            if (item.requiresInvite) typeBadgeHtml += `<div class="store-vibrant-badge" style="background:var(--mac-orange); color:white;"><i class='bx bx-envelope'></i> Invitación</div>`;
             if (item.badgeOption) {
-                if (item.badgeOption === 'oferta') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="margin-left: 5px;"><i class='bx bxs-flame'></i> Oferta Especial</div>`;
-                else if (item.badgeOption === 'poco_stock') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #FF9500 0%, #FF5E00 100%); margin-left: 5px;"><i class='bx bx-error-alt'></i> Poco Stock</div>`;
-                else if (item.badgeOption === 'tiempo_limitado') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #AF52DE 0%, #5856D6 100%); margin-left: 5px;"><i class='bx bxs-time-five'></i> Tiempo Limitado</div>`;
-                else if (item.badgeOption === 'nuevo') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #34C759 0%, #28CD41 100%); margin-left: 5px;"><i class='bx bxs-star'></i> Nuevo Ingreso</div>`;
-                else if (item.badgeOption === 'a_pedido' && !item.requiresInvite) typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #007AFF 0%, #0056b3 100%); margin-left: 5px;"><i class='bx bx-package'></i> A Pedido</div>`;
+                if (item.badgeOption === 'oferta') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta"><i class='bx bxs-flame'></i> Oferta Especial</div>`;
+                else if (item.badgeOption === 'poco_stock') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #FF9500 0%, #FF5E00 100%);"><i class='bx bx-error-alt'></i> Poco Stock</div>`;
+                else if (item.badgeOption === 'tiempo_limitado') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #AF52DE 0%, #5856D6 100%);"><i class='bx bxs-time-five'></i> Tiempo Limitado</div>`;
+                else if (item.badgeOption === 'nuevo') typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #34C759 0%, #28CD41 100%);"><i class='bx bxs-star'></i> Nuevo Ingreso</div>`;
+                else if (item.badgeOption === 'a_pedido' && !item.requiresInvite) typeBadgeHtml += `<div class="store-vibrant-badge badge-oferta" style="background: linear-gradient(135deg, #007AFF 0%, #0056b3 100%);"><i class='bx bx-package'></i> A Pedido</div>`;
             }
+            const badgesWrapperHtml = typeBadgeHtml ? `<div class="store-card-badges-row">${typeBadgeHtml}</div>` : '';
             // --- INICIO NUEVO BADGE DE RESEÑAS ---
             let ratingHtml = '';
             const productReviews = (window.publicReviewsCache || []).filter(r => (r.platform || r.plataforma || r.originalPlatform) === item.platform);
@@ -9313,40 +9325,52 @@ window.renderPublicCatalog = () => {
             let pricingHtml = `
                 ${tabsHtml}
                 ${optionsHtml}
-                <div style="text-align: center; margin-top: 5px; margin-bottom: 22px; font-size: 24px; font-weight: 900; color: var(--mac-green);" id="priceDisplay_${item.id}">
-                    ${window.formatStorePrice(tabsData[0].options[0].price)}
-                </div>
             `;
             // --- FIN GENERADOR DE PESTAÑAS PÚBLICAS ---
 
             let btnHTML = '';
             if (!isStoreOpen) {
-                btnHTML = `<button disabled style="width:100%; padding:14px; border-radius:14px; font-weight:800; font-size:15px; background: var(--mac-gray); color: var(--mac-text-secondary); border:none;"><i class='bx bx-store-alt'></i> Tienda Cerrada</button>`;
+                btnHTML = `<button type="button" disabled class="store-add-to-cart-btn" style="width:100%; padding:14px; border-radius:14px; font-weight:800; font-size:15px; background: var(--mac-gray); color: var(--mac-text-secondary); border:none;"><i class='bx bx-store-alt'></i> Tienda Cerrada</button>`;
             } else if (isAgotado) {
-                btnHTML = `<button disabled style="width:100%; padding:14px; border-radius:14px; font-weight:800; font-size:15px; background: var(--mac-red); color: white; border:none;">Agotado</button>`;
+                btnHTML = `<button type="button" disabled class="store-add-to-cart-btn" style="width:100%; padding:14px; border-radius:14px; font-weight:800; font-size:15px; background: var(--mac-red); color: white; border:none;">Agotado</button>`;
             } else {
-                btnHTML = `<button onclick="window.addToCartWithOptions('${item.id}')" style="width:100%; padding:14px; border-radius:14px; font-weight:800; font-size:15px; background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%); color: white; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; box-shadow: 0 4px 15px rgba(0, 122, 255, 0.3); transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
+                btnHTML = `<button type="button" class="store-add-to-cart-btn" onclick="window.addToCartWithOptions('${item.id}')" style="width:100%; padding:14px; border-radius:14px; font-weight:800; font-size:15px; background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%); color: white; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; box-shadow: 0 4px 15px rgba(0, 122, 255, 0.3); transition: transform 0.2s;" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
                     Añadir al carrito <i class='bx bx-cart-add' style="font-size:20px;"></i>
                 </button>`;
             }
+
+            const detailsChipText = productReviews.length > 0
+                ? `Ver detalles y reseñas (${productReviews.length})`
+                : `Ver detalles y reseñas`;
 
             const card = document.createElement('div');
             card.className = `store-product-card ${isAgotado || !isStoreOpen ? 'is-agotado' : ''}`;
 
             card.innerHTML = `
-                ${typeBadgeHtml}
-                <button class="store-share-btn" onclick="event.stopPropagation(); window.shareProduct('${item.id}')" title="Compartir Oferta"><i class='bx bx-share-alt'></i></button>
+                ${badgesWrapperHtml}
+                <button type="button" class="store-share-btn" onclick="event.stopPropagation(); window.shareProduct('${item.id}')" title="Compartir Oferta"><i class='bx bx-share-alt'></i></button>
                 <div class="store-product-visual" onclick="window.openProductDesc('${titleSafe}', '${descSafe}')">
                     ${imgHTML}
-                    <div class="store-product-visual-overlay"><span class="view-desc-hint"><i class='bx bx-zoom-in'></i> Detalles</span></div>
+                    <div class="store-product-visual-overlay"><span class="view-desc-hint"><i class='bx bx-zoom-in'></i> Detalles y reseñas</span></div>
                 </div>
                 <div class="store-product-glass-footer" style="padding: 15px; display: flex; flex-direction: column;">
-                ${ratingHtml}
-                    <strong class="store-product-title" style="display:block; font-size:18px; line-height:1.3; color: var(--mac-text-main); word-break: break-word; text-align: center; margin-bottom: 10px;">${item.platform}</strong>
-                    ${stockHtml ? `<div style="text-align:center; margin-top:0px; margin-bottom:22px;">${stockHtml}</div>` : ''}
-                    
-                    ${pricingHtml}
-                    ${btnHTML}
+                    <div class="store-card-body">
+                        ${ratingHtml}
+                        <strong class="store-product-title" style="display:block; font-size:18px; line-height:1.3; color: var(--mac-text-main); word-break: break-word; text-align: center; margin-bottom: 6px;">${item.platform}</strong>
+                        <div class="store-details-row">
+                            <button type="button" class="store-details-trigger" onclick="event.stopPropagation(); window.openProductDesc('${titleSafe}', '${descSafe}')">
+                                <i class='bx bx-info-circle'></i> <span>${detailsChipText}</span>
+                            </button>
+                        </div>
+                        ${stockHtml ? `<div class="store-stock-line" style="text-align:center; margin-top:4px; margin-bottom:14px;">${stockHtml}</div>` : ''}
+                        ${pricingHtml}
+                    </div>
+                    <div class="store-card-cta-area">
+                        <div class="store-price-summary" style="text-align: center; margin-top: 4px; margin-bottom: 14px; font-size: 24px; font-weight: 900; color: var(--mac-green);" id="priceDisplay_${item.id}">
+                            ${window.formatStorePrice(tabsData[0].options[0].price)}
+                        </div>
+                        ${btnHTML}
+                    </div>
                 </div>
             `;
             gridDiv.appendChild(card);
