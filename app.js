@@ -5382,12 +5382,13 @@ window.descargarQR = async (url, banco) => {
 };
 window.openRenewFromPortal = (clientId, platform, price) => {
     const data = portalStoreData;
+    const numericPrice = parseFloat(price);
 
     currentCheckoutItem = {
         isRenewal: true,
         clientId: clientId,
         platform: platform,
-        price: parseFloat(price),
+        price: Number.isFinite(numericPrice) ? numericPrice : 0,
         requiresInvite: false,
         autoDeliver: true // Siempre true para renovaciones
     };
@@ -8240,50 +8241,57 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
 
     if (!clientsArray || clientsArray.length === 0) return;
 
-    let fullHtml = '';
     window._portalPlatformRulesMap = {};
 
-    // Dibujamos una tarjeta completa por cada registro encontrado
-    clientsArray.forEach((clientObj, clientIdx) => {
-        const now = new Date();
-        now.setHours(0, 0, 0, 0);
-        const exp = new Date(clientObj.date);
-        exp.setMinutes(exp.getMinutes() + exp.getTimezoneOffset());
-        exp.setHours(0, 0, 0, 0);
-
-        const diffTime = exp.getTime() - now.getTime();
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-        let badgeClass = 'active';
-        let badgeIcon = 'bx-check-circle';
-        let badgeText = `Activo (${diffDays} días restantes)`;
-
-        if (diffDays < 0) {
-            badgeClass = 'expired';
-            badgeIcon = 'bx-x-circle';
-            badgeText = '¡SERVICIO VENCIDO!';
-        } else if (diffDays === 0) {
-            badgeClass = 'warning';
-            badgeIcon = 'bx-time-five';
-            badgeText = '⚠️ Por vencer (Vence hoy)';
-        } else if (diffDays <= 3) {
-            badgeClass = 'warning';
-            badgeIcon = 'bx-time-five';
-            badgeText = `⚠️ Por vencer (${diffDays} días restantes)`;
+    const parsePortalDate = (rawDate) => {
+        if (!rawDate) return null;
+        const str = String(rawDate).trim();
+        const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (isoMatch) {
+            const d = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+            d.setHours(0, 0, 0, 0);
+            return d;
         }
+        const parsed = new Date(str);
+        if (isNaN(parsed.getTime())) return null;
+        parsed.setMinutes(parsed.getMinutes() + parsed.getTimezoneOffset());
+        parsed.setHours(0, 0, 0, 0);
+        return parsed;
+    };
 
-        let platformsList = [];
-        if (clientObj.multiAccounts && Object.keys(clientObj.multiAccounts).length > 0) {
-            platformsList = Object.keys(clientObj.multiAccounts);
-        } else {
-            platformsList = clientObj.platform ? clientObj.platform.split(',').map(p => p.trim()) : ['Servicio'];
+    const resolvePlatformPrice = (clientObj, platName, acc, platCount) => {
+        if (acc && acc.price !== undefined && acc.price !== null && String(acc.price).trim() !== '' && !isNaN(Number(acc.price))) {
+            return Number(acc.price);
         }
+        const clientTotal = parseFloat(clientObj.price);
+        if (platCount <= 1) return Number.isFinite(clientTotal) ? clientTotal : 0;
 
-        const rulesDB = (storeUserData && storeUserData.platformRules) ? storeUserData.platformRules : {};
+        const cleanPlat = platName.replace(/\(.*?\)/g, '').trim().toLowerCase();
+        const catalog = (storeUserData && Array.isArray(storeUserData.storeCatalog)) ? storeUserData.storeCatalog : [];
+        const matchedCat = catalog.find(item => {
+            const itemPlat = String(item.platform || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+            return itemPlat === platName.trim().toLowerCase() || itemPlat === cleanPlat;
+        });
+        if (matchedCat && !isNaN(parseFloat(matchedCat.price))) {
+            return parseFloat(matchedCat.price);
+        }
+        return Number.isFinite(clientTotal) ? Number((clientTotal / platCount).toFixed(2)) : 0;
+    };
 
-        let accountsHtml = '';
-        platformsList.forEach((platName, platIdx) => {
-            let acc = clientObj.multiAccounts && clientObj.multiAccounts[platName]
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const rulesDB = (storeUserData && storeUserData.platformRules) ? storeUserData.platformRules : {};
+    const connections = (storeUserData && Array.isArray(storeUserData.apiConnections)) ? storeUserData.apiConnections : [];
+
+    // Agrupamos todas las plataformas encontradas para este cliente para adaptar la grilla (1, 2, 3 o many)
+    const platformEntries = [];
+    clientsArray.forEach((clientObj) => {
+        const platformsList = (clientObj.multiAccounts && Object.keys(clientObj.multiAccounts).length > 0)
+            ? Object.keys(clientObj.multiAccounts)
+            : (clientObj.platform ? clientObj.platform.split(',').map(p => p.trim()).filter(Boolean) : ['Servicio']);
+
+        platformsList.forEach((platName) => {
+            const acc = (clientObj.multiAccounts && clientObj.multiAccounts[platName])
                 ? clientObj.multiAccounts[platName]
                 : {
                     email: clientObj.accountEmail || '-',
@@ -8292,104 +8300,197 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
                     pin: clientObj.accountPin || '-'
                 };
 
-            const cleanPlatSearch = platName.replace(/\(.*?\)/g, '').trim().toLowerCase();
-            const ruleKey = Object.keys(rulesDB).find(k => {
-                const kNorm = k.trim().toLowerCase();
-                return kNorm === platName.trim().toLowerCase() || kNorm === cleanPlatSearch;
+            const rawExpDate = acc.date || acc.expiryDate || acc.expirationDate || acc.vencimiento || clientObj.date;
+            const expDateObj = parsePortalDate(rawExpDate) || now;
+            const diffDays = Math.ceil((expDateObj.getTime() - now.getTime()) / 86400000);
+            const platPrice = resolvePlatformPrice(clientObj, platName, acc, platformsList.length);
+
+            platformEntries.push({
+                clientObj,
+                platName,
+                acc,
+                expDateObj,
+                diffDays,
+                platPrice
             });
-            const platformRuleText = (ruleKey && rulesDB[ruleKey] && String(rulesDB[ruleKey]).trim())
-                ? String(rulesDB[ruleKey]).trim()
-                : "Uso personal exclusivo en el perfil asignado. No modificar los datos de la cuenta.";
-
-            const ruleMapKey = `rule_${clientIdx}_${platIdx}`;
-            window._portalPlatformRulesMap[ruleMapKey] = { platName, ruleText: platformRuleText };
-            const safeRulePreview = platformRuleText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-            if (diffDays < 0) {
-                accountsHtml += `
-                    <div style="background: var(--mac-surface); padding: 20px; border-radius: 20px; text-align: left; display: flex; flex-direction: column; box-sizing: border-box; flex: 1 1 320px; max-width: 380px; width: 100%; margin: 0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                        <div style="font-size: 15px; font-weight: 900; color: var(--mac-text-main); margin-bottom: 15px; text-align: center; border-bottom: 1px solid var(--mac-border); padding-bottom: 10px;">🎬 ${platName.toUpperCase()}</div>
-                        <div style="background: rgba(239, 68, 68, 0.06); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 14px; padding: 22px 16px; text-align: center; margin: 10px 0;">
-                            <i class='bx bxs-lock-alt' style="font-size: 36px; color: var(--mac-red); margin-bottom: 8px; display: block;"></i>
-                            <strong style="color: var(--mac-text-main); font-size: 14px; display: block; margin-bottom: 6px;">Acceso Temporalmente Bloqueado</strong>
-                            <p style="color: var(--mac-text-secondary); font-size: 12.5px; line-height: 1.5; margin: 0;">Tu suscripción ha vencido. Renueva tu servicio para desbloquear y visualizar nuevamente tus credenciales de acceso.</p>
-                        </div>
-                    </div>
-                `;
-            } else {
-                accountsHtml += `
-                    <div style="background: var(--mac-surface); padding: 20px; border-radius: 20px; text-align: left; display: flex; flex-direction: column; box-sizing: border-box; flex: 1 1 320px; max-width: 380px; width: 100%; margin: 0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                        <div style="font-size: 15px; font-weight: 900; color: var(--mac-text-main); margin-bottom: 15px; text-align: center; border-bottom: 1px solid var(--mac-border); padding-bottom: 10px;">🎬 ${platName.toUpperCase()}</div>
-                        
-                        <div class="credential-card" style="margin-bottom: 10px; padding: 10px 15px;">
-                            <div class="credential-info"><span class="credential-label">Correo</span><span class="credential-value">${acc.email || '-'}</span></div>
-                            <button class="btn-copy-chip" style="white-space: nowrap; padding: 6px 10px;" onclick="window.copyToClipboard('${acc.email || ''}', 'Correo')"><i class='bx bx-copy'></i></button>
-                        </div>
-                        
-                        <div class="credential-card" style="margin-bottom: 15px; padding: 10px 15px;">
-                            <div class="credential-info"><span class="credential-label">Contraseña</span><span class="credential-value">${acc.password || '-'}</span></div>
-                            <button class="btn-copy-chip" style="white-space: nowrap; padding: 6px 10px;" onclick="window.copyToClipboard('${acc.password || ''}', 'Clave')"><i class='bx bx-copy'></i></button>
-                        </div>
-                        
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
-                            <div class="credential-card" style="margin: 0; padding: 10px; text-align: center; justify-content: center;">
-                                <div class="credential-info" style="padding: 0; align-items: center;"><span class="credential-label">Perfil</span><span class="credential-value" style="font-size: 16px; color: var(--mac-orange);">${acc.profile || '-'}</span></div>
-                            </div>
-                            <div class="credential-card" style="margin: 0; padding: 10px; text-align: center; justify-content: center;">
-                                <div class="credential-info" style="padding: 0; align-items: center;"><span class="credential-label">PIN</span><span class="credential-value" style="font-size: 16px; color: var(--mac-orange);">${acc.pin || '-'}</span></div>
-                            </div>
-                        </div>
-
-                        <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; text-align: left;">
-                            <div style="font-size: 10.5px; font-weight: 800; color: var(--mac-orange); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
-                                <i class='bx bx-error-circle'></i> Reglas de Uso (${platName})
-                            </div>
-                            <div style="font-size: 12px; color: var(--mac-text-main); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">
-                                ${safeRulePreview}
-                            </div>
-                        </div>
-
-                        <button type="button" onclick="window.openPlatformRulesPortalModal(window._portalPlatformRulesMap['${ruleMapKey}'].platName, window._portalPlatformRulesMap['${ruleMapKey}'].ruleText)" class="btn-secondary" style="margin-top: 0; margin-bottom: 10px; width: 100%; padding: 9px 12px; border-radius: 10px; font-size: 12px; font-weight: 700; border: 1px solid var(--mac-border); color: var(--mac-text-main); background: var(--mac-bg); cursor: pointer;">
-                            📜 Ver Términos y Condiciones de Uso
-                        </button>
-
-                        ${(() => {
-                        const connections = storeUserData.apiConnections || [];
-                        const connInfo = connections.find(c => c.platform === platName);
-
-                        if (connInfo && connInfo.email && connInfo.token) {
-                            const isFullAccount = connInfo.permission === 'Modificación y Alertas';
-                            const accessLevel = isFullAccount ? 'Cuenta Completa' : 'Perfil';
-
-                            return `
-                                <button onclick="window.requestAccessCode('${connInfo.email}', '${connInfo.token}', '${accessLevel}', '${acc.email || '-'}', '${platName}')" class="btn-primary" style="margin-top: auto; width: 100%; padding: 12px; border-radius: 12px; font-weight: bold; background: var(--mac-blue); border: none;">
-                                    <i class='bx bx-mobile-landscape'></i> Solicitar Código
-                                </button>`;
-                        }
-                        return '';
-                    })()}
-                        <button onclick="window.openReviewModal('${clientObj.id}', '${platName}', '${clientObj.name.replace(/'/g, "\\'")}', '${clientObj.phone || ''}')" class="btn-secondary" style="margin-top: 10px; width: 100%; padding: 12px; border-radius: 12px; font-weight: bold; border: 1px solid var(--mac-orange); color: var(--mac-orange); background: rgba(255, 149, 0, 0.1); transition: 0.2s;"><i class='bx bxs-star'></i> Calificar</button>
-                    </div>
-                `;
-            }
         });
+    });
 
-        fullHtml += `
-            <div class="portal-hero-card" style="margin-bottom: 24px; text-align: center; display: flex; flex-direction: column; align-items: center;">
-                <span class="portal-badge ${badgeClass}" style="margin: 0 auto 10px auto;"><i class='bx ${badgeIcon}'></i> ${badgeText}</span>
-                <h2 style="margin: 0 0 6px 0; font-size: 22px; font-weight: 800; text-align: center; color: var(--mac-text-main);">${clientObj.name}</h2>
-                <p style="font-size: 13px; color: var(--mac-text-secondary); margin: 0 auto 20px auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">
-                    <i class='bx bx-calendar' style="color: var(--mac-blue); font-size: 15px;"></i> Vencimiento: <b>${exp.toLocaleDateString('es-ES')}</b>
-                </p>
-                
-                <div class="portal-platforms-grid">
-                    ${accountsHtml}
-                </div>
+    if (platformEntries.length === 0) return;
 
-                ${diffDays <= 3 ? `<button onclick="window.openRenewFromPortal('${clientObj.id}', '${clientObj.platform}', ${clientObj.price})" class="btn-primary" style="display: flex; align-items: center; justify-content: center; gap: 8px; background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%); color: white; border: none; padding: 14px; border-radius: 14px; font-weight: 800; font-size: 14px; cursor: pointer; max-width: 380px; width: 100%; margin: 20px auto 0 auto;"><i class='bx bx-refresh' style="font-size: 20px;"></i> Solicitar Renovación</button>` : ''}
+    const totalCount = platformEntries.length;
+    const countAttr = totalCount >= 4 ? 'many' : String(totalCount);
+
+    const expiredCount = platformEntries.filter(e => e.diffDays < 0).length;
+    const warningCount = platformEntries.filter(e => e.diffDays >= 0 && e.diffDays <= 3).length;
+    const minDiffDays = Math.min(...platformEntries.map(e => e.diffDays));
+
+    let heroBadgeClass = 'active';
+    let heroBadgeIcon = 'bx-check-circle';
+    let heroBadgeText = totalCount === 1
+        ? `Activo (${minDiffDays} días restantes)`
+        : `Activos · ${totalCount} servicios`;
+
+    if (expiredCount === totalCount) {
+        heroBadgeClass = 'expired';
+        heroBadgeIcon = 'bx-x-circle';
+        heroBadgeText = totalCount === 1 ? '¡SERVICIO VENCIDO!' : '¡SERVICIOS VENCIDOS!';
+    } else if (expiredCount > 0 || warningCount > 0) {
+        heroBadgeClass = 'warning';
+        heroBadgeIcon = 'bx-time-five';
+        if (totalCount === 1) {
+            heroBadgeText = minDiffDays === 0 ? '⚠️ Por vencer (Vence hoy)' : `⚠️ Por vencer (${minDiffDays} días restantes)`;
+        } else if (expiredCount > 0) {
+            heroBadgeText = `⚠️ ${expiredCount} vencido(s) · Revisar renovación`;
+        } else {
+            heroBadgeText = `⚠️ ${warningCount} servicio(s) por vencer`;
+        }
+    }
+
+    let accountsHtml = '';
+    platformEntries.forEach((entry, idx) => {
+        const { clientObj, platName, acc, expDateObj, diffDays, platPrice } = entry;
+
+        const cleanPlatSearch = platName.replace(/\(.*?\)/g, '').trim().toLowerCase();
+        const ruleKey = Object.keys(rulesDB).find(k => {
+            const kNorm = k.trim().toLowerCase();
+            return kNorm === platName.trim().toLowerCase() || kNorm === cleanPlatSearch;
+        });
+        const platformRuleText = (ruleKey && rulesDB[ruleKey] && String(rulesDB[ruleKey]).trim())
+            ? String(rulesDB[ruleKey]).trim()
+            : "Uso personal exclusivo en el perfil asignado. No modificar los datos de la cuenta.";
+
+        const ruleMapKey = `rule_${idx}`;
+        window._portalPlatformRulesMap[ruleMapKey] = { platName, ruleText: platformRuleText };
+        const safeRulePreview = platformRuleText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const safePlatArg = platName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const safeNameArg = (clientObj.name || 'Cliente').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const safeEmailArg = String(acc.email || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const safePassArg = String(acc.password || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const safePhoneArg = String(clientObj.phone || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+        const expFormatted = expDateObj.toLocaleDateString('es-ES');
+        let platStatusClass = 'active';
+        let platStatusLabel = `Activo · ${diffDays}d`;
+        if (diffDays < 0) {
+            platStatusClass = 'expired';
+            platStatusLabel = 'Vencida';
+        } else if (diffDays === 0) {
+            platStatusClass = 'warning';
+            platStatusLabel = 'Vence hoy';
+        } else if (diffDays <= 3) {
+            platStatusClass = 'warning';
+            platStatusLabel = `Vence en ${diffDays}d`;
+        }
+
+        const expiryMetaHtml = `
+            <div class="portal-plat-expiry-row">
+                <span class="portal-plat-expiry-date"><i class='bx bx-calendar'></i> Vence: <b>${expFormatted}</b></span>
+                <span class="portal-plat-status ${platStatusClass}">${platStatusLabel}</span>
             </div>
         `;
+
+        const renewBtnHtml = diffDays <= 3
+            ? `<button type="button" onclick="window.openRenewFromPortal('${clientObj.id}', '${safePlatArg}', ${platPrice})" class="btn-primary portal-btn-renew"><i class='bx bx-refresh'></i> Solicitar Renovación</button>`
+            : '';
+
+        if (diffDays < 0) {
+            accountsHtml += `
+                <div class="portal-platform-card is-expired">
+                    <div class="portal-plat-header">
+                        <div class="portal-plat-title">🎬 ${platName.toUpperCase()}</div>
+                        ${expiryMetaHtml}
+                    </div>
+                    <div class="portal-locked-box">
+                        <i class='bx bxs-lock-alt'></i>
+                        <strong>Acceso Temporalmente Bloqueado</strong>
+                        <p>Tu suscripción ha vencido. Renueva este servicio para desbloquear y visualizar nuevamente tus credenciales de acceso.</p>
+                    </div>
+                    <div class="portal-card-actions">
+                        ${renewBtnHtml}
+                    </div>
+                </div>
+            `;
+        } else {
+            const connInfo = connections.find(c =>
+                String(c.platform || '').trim().toLowerCase() === platName.trim().toLowerCase() ||
+                String(c.platform || '').trim().toLowerCase() === cleanPlatSearch
+            );
+            let requestCodeBtnHtml = '';
+            if (connInfo && connInfo.email && connInfo.token) {
+                const isFullAccount = connInfo.permission === 'Modificación y Alertas';
+                const accessLevel = isFullAccount ? 'Cuenta Completa' : 'Perfil';
+                const safeConnMail = String(connInfo.email).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const safeConnToken = String(connInfo.token).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                requestCodeBtnHtml = `
+                    <button type="button" onclick="window.requestAccessCode('${safeConnMail}', '${safeConnToken}', '${accessLevel}', '${safeEmailArg || '-'}', '${safePlatArg}')" class="btn-primary portal-btn-code">
+                        <i class='bx bx-mobile-landscape'></i> Solicitar Código
+                    </button>`;
+            }
+
+            accountsHtml += `
+                <div class="portal-platform-card">
+                    <div class="portal-plat-header">
+                        <div class="portal-plat-title">🎬 ${platName.toUpperCase()}</div>
+                        ${expiryMetaHtml}
+                    </div>
+
+                    <div class="credential-card" style="margin-bottom: 10px; padding: 10px 14px;">
+                        <div class="credential-info"><span class="credential-label">Correo</span><span class="credential-value">${acc.email || '-'}</span></div>
+                        <button type="button" class="btn-copy-chip" style="white-space: nowrap; padding: 6px 10px;" onclick="window.copyToClipboard('${safeEmailArg}', 'Correo')"><i class='bx bx-copy'></i></button>
+                    </div>
+
+                    <div class="credential-card" style="margin-bottom: 12px; padding: 10px 14px;">
+                        <div class="credential-info"><span class="credential-label">Contraseña</span><span class="credential-value">${acc.password || '-'}</span></div>
+                        <button type="button" class="btn-copy-chip" style="white-space: nowrap; padding: 6px 10px;" onclick="window.copyToClipboard('${safePassArg}', 'Clave')"><i class='bx bx-copy'></i></button>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+                        <div class="credential-card" style="margin: 0; padding: 10px; text-align: center; justify-content: center;">
+                            <div class="credential-info" style="padding: 0; align-items: center;"><span class="credential-label">Perfil</span><span class="credential-value" style="font-size: 16px; color: var(--mac-orange);">${acc.profile || '-'}</span></div>
+                        </div>
+                        <div class="credential-card" style="margin: 0; padding: 10px; text-align: center; justify-content: center;">
+                            <div class="credential-info" style="padding: 0; align-items: center;"><span class="credential-label">PIN</span><span class="credential-value" style="font-size: 16px; color: var(--mac-orange);">${acc.pin || '-'}</span></div>
+                        </div>
+                    </div>
+
+                    <div class="portal-rules-box">
+                        <div class="portal-rules-title">
+                            <i class='bx bx-error-circle'></i> Reglas de Uso (${platName})
+                        </div>
+                        <div class="portal-rules-text">${safeRulePreview}</div>
+                    </div>
+
+                    <div class="portal-card-actions">
+                        <button type="button" onclick="window.openPlatformRulesPortalModal(window._portalPlatformRulesMap['${ruleMapKey}'].platName, window._portalPlatformRulesMap['${ruleMapKey}'].ruleText)" class="btn-secondary portal-btn-terms">
+                            📜 Ver Términos y Condiciones de Uso
+                        </button>
+                        ${requestCodeBtnHtml}
+                        <button type="button" onclick="window.openReviewModal('${clientObj.id}', '${safePlatArg}', '${safeNameArg}', '${safePhoneArg}')" class="btn-secondary portal-btn-review">
+                            <i class='bx bxs-star'></i> Calificar
+                        </button>
+                        ${renewBtnHtml}
+                    </div>
+                </div>
+            `;
+        }
     });
+
+    const primaryClient = clientsArray[0];
+    const fullHtml = `
+        <div class="portal-hero-card" style="margin-bottom: 24px; text-align: center; display: flex; flex-direction: column; align-items: center;">
+            <span class="portal-badge ${heroBadgeClass}" style="margin: 0 auto 10px auto;"><i class='bx ${heroBadgeIcon}'></i> ${heroBadgeText}</span>
+            <h2 style="margin: 0 0 6px 0; font-size: 24px; font-weight: 800; text-align: center; color: var(--mac-text-main);">${primaryClient.name}</h2>
+            <p style="font-size: 13px; color: var(--mac-text-secondary); margin: 0 auto 22px auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+                <i class='bx bx-layer' style="color: var(--mac-blue); font-size: 15px;"></i>
+                <b>${totalCount}</b> ${totalCount === 1 ? 'servicio activo en tu portal' : 'servicios en tu portal'}
+            </p>
+
+            <div class="portal-platforms-grid" data-platform-count="${countAttr}">
+                ${accountsHtml}
+            </div>
+        </div>
+    `;
 
     container.innerHTML = fullHtml;
     container.style.display = 'block';

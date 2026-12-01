@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=5">
+    <link rel="stylesheet" href="style.css?v=6">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -3986,13 +3986,13 @@
             <i class='bx bx-moon'></i> Modo oscuro
         </button>
 
-        <div style="text-align: center; margin-bottom: 20px; margin-top: 15px;">
+        <div class="portal-header-block" style="text-align: center; margin-bottom: 20px; margin-top: 15px;">
             <img id="portalStoreLogo" src=""
                 style="height: 55px; width: auto; border-radius: 12px; margin-bottom: 10px; object-fit: contain; display: none; margin-left: auto; margin-right: auto;">
 
             <h2 id="portalStoreName" style="margin: 0; font-size: 20px; color: var(--mac-text-main);">Mi Portal de
                 Servicio</h2>
-            <p style="font-size: 12px; color: var(--mac-text-secondary); margin-top: 4px;">Consulta el estado y los
+            <p class="portal-header-subtitle" style="font-size: 12px; color: var(--mac-text-secondary); margin-top: 4px;">Consulta el estado y los
                 accesos de tus servicios en tiempo real</p>
         </div>
 
@@ -4015,22 +4015,20 @@
 
         <div id="portalClientResults" style="display: none;"></div>
 
-        <div style="text-align: center; margin-top: 25px;">
-            <a id="portalSupportWaBtn" href="#" target="_blank"
-                style="font-size: 13px; color: var(--mac-text-secondary); text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; gap: 5px;">
-                <i class='bx bxl-whatsapp' style="color: var(--mac-green); font-size: 18px;"></i> ¿Necesitas ayuda con
-                tu cuenta? Contáctanos
+        <div class="portal-footer-wrap">
+            <a id="portalSupportWaBtn" href="#" target="_blank" class="portal-support-link">
+                <i class='bx bxl-whatsapp' style="color: var(--mac-green); font-size: 19px;"></i>
+                <span>¿Necesitas ayuda con tu cuenta? Contáctanos</span>
             </a>
-        </div>
-        <div
-            style="margin-top: 30px; padding: 12px; background: rgba(255, 255, 255, 0.03); border-radius: 8px; border: 1px solid var(--mac-border); text-align: center; font-size: 11px; color: var(--mac-text-secondary);">
-            <i class='bx bx-info-circle' style="color: var(--mac-blue);"></i>
-            <b>Aviso Importante:</b> A.G.C. es una herramienta de gestión administrativa independiente. Para soporte,
-            renovaciones o pagos de tu servicio, contacta directamente a tu proveedor registrado.
-            <br>
-            <a href="javascript:void(0)" onclick="window.openTermsModal()"
-                style="color: var(--mac-blue); text-decoration: underline; margin-top: 4px; display: inline-block;">Ver
-                Términos Legal</a>
+            <div class="portal-legal-notice">
+                <i class='bx bx-info-circle' style="color: var(--mac-blue);"></i>
+                <b>Aviso Importante:</b> A.G.C. es una herramienta de gestión administrativa independiente. Para soporte,
+                renovaciones o pagos de tu servicio, contacta directamente a tu proveedor registrado.
+                <br>
+                <a href="javascript:void(0)" onclick="window.openTermsModal()"
+                    style="color: var(--mac-blue); text-decoration: underline; margin-top: 6px; display: inline-block;">Ver
+                    Términos Legal</a>
+            </div>
         </div>
     </div>
 
@@ -4413,7 +4411,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=16"></script>
+    <script type="module" src="app.js?v=17"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
