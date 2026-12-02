@@ -5503,3 +5503,139 @@ body {
 .sidebar-item.active .pending-bell-dot {
     border-color: var(--mac-blue);
 }
+
+/* =========================================================
+   RENOVACIÓN SELECTIVA MULTI-PLATAFORMA (PORTAL Y PEDIDOS)
+========================================================= */
+.checkout-renewal-box {
+    background: var(--mac-bg);
+    border: 1px solid var(--mac-border);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.checkout-renewal-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+}
+
+.checkout-renewal-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 185px;
+    overflow-y: auto;
+}
+
+.checkout-renewal-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 9px;
+    background: var(--mac-surface);
+    border: 1px solid var(--mac-border);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+    box-sizing: border-box;
+}
+
+.checkout-renewal-item.is-selected {
+    border-color: var(--mac-blue);
+    background: rgba(0, 122, 255, 0.08);
+}
+
+.checkout-renewal-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    flex: 1;
+}
+
+.checkout-renewal-left input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--mac-blue);
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.checkout-renewal-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.checkout-renewal-plat {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--mac-text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.checkout-renewal-status {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mac-text-secondary);
+}
+
+.checkout-renewal-status.is-expired {
+    color: var(--mac-red, #FF3B30);
+}
+
+.checkout-renewal-status.is-warning {
+    color: var(--mac-orange, #FF9500);
+}
+
+.checkout-renewal-price {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--mac-green, #34C759);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.checkout-renewal-hint {
+    font-size: 11px;
+    color: var(--mac-text-secondary);
+    background: rgba(0, 122, 255, 0.07);
+    border-radius: 8px;
+    padding: 7px 9px;
+    line-height: 1.35;
+}
+
+.pedido-renew-plats-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.pedido-renew-plat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--mac-surface);
+    border: 1px solid rgba(0, 122, 255, 0.35);
+    color: var(--mac-blue);
+    font-size: 11.5px;
+    font-weight: 700;
+}

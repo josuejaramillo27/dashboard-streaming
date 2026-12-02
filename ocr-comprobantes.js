@@ -150,16 +150,49 @@ export function limpiarTextoAntiTrampas(textoCrudo) {
 function parseMontoPeruano(rawNumero) {
     let s = String(rawNumero || '').trim();
     if (!s) return NaN;
+
+    // Normalizar espacios alrededor de puntos/comas (ej. "12 . 14" -> "12.14", "12, 14" -> "12,14")
+    s = s.replace(/\s*([.,])\s*/g, '$1').replace(/[.,]+$/g, '').trim();
+    if (!s) return NaN;
+
+    // Si hay espacio separando enteros y 2 decimales (ej. "12 14" por pérdida del punto decimal)
+    if (/^\d{1,5}\s+\d{2}$/.test(s)) {
+        return parseFloat(s.replace(/\s+/, '.'));
+    }
+
+    // Colapsar separadores repetidos contiguos (ej. "12..14" -> "12.14")
+    s = s.replace(/\.{2,}/g, '.').replace(/,{2,}/g, ',');
+
     if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) {
+        // Miles con coma y decimal opcional con punto: "1,250.50"
         s = s.replace(/,/g, '');
     } else if (/^\d{1,3}(\.\d{3})+(,\d{1,2})$/.test(s)) {
+        // Miles con punto y decimal con coma: "1.250,50"
         s = s.replace(/\./g, '').replace(',', '.');
     } else if (/^\d+,\d{1,2}$/.test(s)) {
+        // Decimal europeo/OCR con coma: "12,14"
         s = s.replace(',', '.');
+    } else if (/^\d+\.\d{1,2}$/.test(s)) {
+        // Decimal estándar con punto: "12.14"
+    } else if (/^[\d.,]+$/.test(s)) {
+        const lastDot = s.lastIndexOf('.');
+        const lastComma = s.lastIndexOf(',');
+        const lastSep = Math.max(lastDot, lastComma);
+        if (lastSep !== -1) {
+            const decPart = s.slice(lastSep + 1);
+            const intPart = s.slice(0, lastSep).replace(/[.,]/g, '');
+            if (decPart.length === 1 || decPart.length === 2) {
+                s = `${intPart}.${decPart}`;
+            } else {
+                s = s.replace(/,/g, '');
+            }
+        }
     } else {
-        s = s.replace(/,/g, '');
+        return NaN;
     }
-    return parseFloat(s);
+
+    const parsed = parseFloat(s);
+    return Number.isFinite(parsed) ? parsed : NaN;
 }
 
 function normalizarOcrCerosMonto(texto) {
@@ -174,34 +207,58 @@ function normalizarOcrCerosMonto(texto) {
 }
 
 function extraerCandidatoLineaMonto(linea) {
-    const mCtx = String(linea || '').match(/^(?:[^\d\n\r]{1,3}|[A-Za-z0-9\/|!]{1,3}\s+)?(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*$/);
+    const mCtx = String(linea || '').match(/^(?:[^\d\n\r]{1,3}|[A-Za-z0-9\/|!]{1,3}\s+)?(\d+(?:[ \t]*[.,][ \t]*\d{3})+(?:[ \t]*[.,][ \t]*\d{1,2})?|\d+[ \t]*[.,][ \t]*\d{1,2}|\d{1,5}[ \t]+\d{2}(?![\d:\/-])|\d+)\s*$/);
     if (!mCtx) return null;
     const valCtx = parseMontoPeruano(mCtx[1]);
     return (Number.isFinite(valCtx) && valCtx > 0 && valCtx < 100000) ? valCtx : null;
+}
+
+function intentarRescatarDecimalSinPunto(rawToken, valorLeido, esperadoNum) {
+    if (esperadoNum === null || !Number.isFinite(esperadoNum)) return null;
+    // Solo aplica si el monto esperado tiene centavos (decimales reales)
+    if (Math.abs(esperadoNum - Math.round(esperadoNum)) < 0.001) return null;
+    const tokenTrim = String(rawToken || '').trim();
+    // Si la captura traía punto o coma explícito (ej. "1,214" o "1214.00"), NO alterar
+    if (!/^\d{3,6}$/.test(tokenTrim)) return null;
+    const esperadoEnCentavos = Math.round(esperadoNum * 100);
+    if (valorLeido === esperadoEnCentavos) {
+        return Number((valorLeido / 100).toFixed(2));
+    }
+    return null;
 }
 
 /**
  * 2. Extracción de Monto:
  * - Normaliza errores de OCR O/0 pegados a dígitos (ej. 2O -> 20, 1O.5O -> 10.50).
  * - Detecta montos precedidos por S/, S/. o PEN (con fallback contextual para Yape/Plin).
+ * - Preserva decimales aun con espacios o segmentación defectuosa (ej. "12 . 14", "12, 14", "12 14").
  * - Compara numéricamente (Math.abs(montoLeido - montoEsperado) < 0.01).
  */
 export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor = 'S/') {
-    const textoNormMonto = normalizarOcrCerosMonto(textoLimpio);
+    const textoNormMonto = normalizarOcrCerosMonto(textoLimpio)
+        .replace(/(\d)[ \t]*\r?\n[ \t]*([.,][ \t]*\d{1,2})/g, '$1$2')
+        .replace(/(\d[.,])[ \t]*\r?\n[ \t]*(\d{1,2})(?![\d:])/g, '$1$2');
     const peruano = esMonedaPeruana(monedaVendedor);
-    const numPattern = '(\\d+(?:[.,]\\d{3})*(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?![\\d:])';
+    const numPattern = '(\\d+(?:[ \\t]*[.,][ \\t]*\\d{3})+(?:[ \\t]*[.,][ \\t]*\\d{1,2})?|\\d+[ \\t]*[.,][ \\t]*\\d{1,2}|\\d{1,5}[ \\t]+\\d{2}(?![\\d:\\/-])|\\d+)(?![\\d:])';
     const prefijoPeru = '(?:(?:(?:S|s|5|\\$)\\s*\\/\\s*\\.?|PEN)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*)|(?:S|s|5|\\$)\\s*(?:l|I|1|\\||!)?\\s*\\.?(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+))';
     const regexMonto = peruano
         ? new RegExp(`(?:^|[^\\w])${prefijoPeru}${numPattern}`, 'gi')
         : new RegExp(`(?:^|[^\\w])(?:${prefijoPeru}|(?:USD|USDT|COP|MXN|ARS|CLP|EUR|Bs\\.?|RD\\$|US\\$|\\$|€|₡|B\\/\\.)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*))${numPattern}`, 'gi');
 
+    const esperadoNum = montoEsperado !== null && montoEsperado !== undefined && montoEsperado !== ''
+        ? Number(montoEsperado)
+        : null;
+
     const candidatos = [];
+    const tokensBrutos = [];
     let match;
 
     while ((match = regexMonto.exec(textoNormMonto)) !== null) {
-        const valor = parseMontoPeruano(match[1]);
+        const rawMatch = match[1];
+        const valor = parseMontoPeruano(rawMatch);
         if (Number.isFinite(valor) && valor > 0 && valor < 1000000) {
             candidatos.push(valor);
+            tokensBrutos.push({ raw: rawMatch, val: valor });
         }
     }
 
@@ -214,7 +271,10 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
             if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?|enviaste|pago\s+exitoso)/i.test(lineas[i])) {
                 for (let j = i + 1; j <= Math.min(i + 3, lineas.length - 1); j++) {
                     const val = extraerCandidatoLineaMonto(lineas[j]);
-                    if (val !== null) candidatos.push(val);
+                    if (val !== null) {
+                        candidatos.push(val);
+                        tokensBrutos.push({ raw: lineas[j], val });
+                    }
                 }
                 break;
             }
@@ -232,7 +292,10 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
                 if (esFecha || esTitular) {
                     for (let j = Math.max(0, i - 2); j < i; j++) {
                         const val = extraerCandidatoLineaMonto(lineas[j]);
-                        if (val !== null) candidatos.push(val);
+                        if (val !== null) {
+                            candidatos.push(val);
+                            tokensBrutos.push({ raw: lineas[j], val });
+                        }
                     }
                     if (candidatos.length > 0) break;
                 }
@@ -240,9 +303,13 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
         }
     }
 
-    const esperadoNum = montoEsperado !== null && montoEsperado !== undefined && montoEsperado !== ''
-        ? Number(montoEsperado)
-        : null;
+    // Rescate si el OCR omitió el punto decimal en montos con centavos (ej. "12.14" leído como "1214")
+    for (const item of tokensBrutos) {
+        const rescatado = intentarRescatarDecimalSinPunto(item.raw, item.val, esperadoNum);
+        if (rescatado !== null && !candidatos.some(c => Math.abs(c - rescatado) < 0.001)) {
+            candidatos.push(rescatado);
+        }
+    }
 
     let montoLeido = candidatos.length > 0 ? candidatos[0] : null;
     let montoCoincide = false;
@@ -470,7 +537,7 @@ function formatearFechaBonitaISO(isoStr) {
 }
 
 /**
- * Validación de fecha y hora del comprobante (hoy en America/Lima, máx 60 min antigüedad, no futuro > 5 min)
+ * Validación de fecha y hora del comprobante (hoy en America/Lima, máx 240 min antigüedad, no futuro > 5 min)
  */
 export function validarFechaHoraPago(fechaHoraParsed, ahoraMs = Date.now()) {
     if (!fechaHoraParsed) {
@@ -496,10 +563,10 @@ export function validarFechaHoraPago(fechaHoraParsed, ahoraMs = Date.now()) {
     }
 
     const diffMin = (ahoraMs - fechaHoraParsed.timestamp) / 60000;
-    if (diffMin > 60) {
+    if (diffMin > 240) {
         return {
             fechaHoraValida: false,
-            motivo: `Hora antigua: el pago fue hace ${Math.round(diffMin)} min (máximo 60 min).`,
+            motivo: `Hora antigua: el pago fue hace ${Math.round(diffMin)} min (máximo 240 min).`,
             esDeHoy: true,
             antiguedadMin: Math.round(diffMin)
         };
@@ -1002,8 +1069,13 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
                 tessedit_char_whitelist: '0123456789.,S/ '
             });
             const resRoi = await worker.recognize(canvasZonaMonto);
-            const textoZonaMonto = resRoi?.data?.text || '';
-            console.log('[OCR] Texto zona monto:', textoZonaMonto);
+            const textoZonaMontoRaw = resRoi?.data?.text || '';
+            // Unir dígitos con decimales separados por saltos de línea en PSM 11 (ej. "12\n.\n14" o "12.\n14" -> "12.14")
+            const textoZonaMonto = textoZonaMontoRaw
+                .replace(/(\d+)[ \t]*\r?\n[ \t]*([.,])[ \t]*\r?\n[ \t]*(\d{1,2})\b/g, '$1$2$3')
+                .replace(/(\d+[.,])[ \t]*\r?\n[ \t]*(\d{1,2})\b/g, '$1$2')
+                .replace(/(\d+)[ \t]*\r?\n[ \t]*([.,]\d{1,2})\b/g, '$1$2');
+            console.log('[OCR] Texto zona monto:', textoZonaMontoRaw);
 
             const montoEsperadoRoi = datosPedido?.montoEsperado ?? datosPedido?.montoATransferir ?? datosPedido?.precioTotal ?? datosPedido?.precio ?? null;
             const monedaVendedorRoi = datosVendedor?.currency || datosPedido?.moneda || 'S/';
@@ -1019,29 +1091,53 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
                     .map(l => l.trim())
                     .filter(Boolean);
                 const candidatosLinea = [];
-                for (const linea of lineasRoi) {
-                    const mLinea = linea.match(/^(\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)$/);
+                for (let idx = 0; idx < lineasRoi.length; idx++) {
+                    const linea = lineasRoi[idx];
+                    const mLinea = linea.match(/^(\d+(?:\s*[.,]\s*\d{3})*(?:\s*[.,]\s*\d{1,2})?|\d+(?:\s*[.,]\s*\d{1,2})?)$/);
                     if (!mLinea) continue;
                     const rawNum = mLinea[1];
                     const val = parseMontoPeruano(rawNum);
                     if (Number.isFinite(val) && val > 0 && val < 1000000) {
-                        const tieneDecimales = /[.,]\d{1,2}$/.test(rawNum);
+                        const tieneDecimales = /[.,]\s*\d{1,2}$/.test(rawNum);
                         const cantDigitos = rawNum.replace(/\D/g, '').length;
-                        candidatosLinea.push({ val, tieneDecimales, cantDigitos });
+                        candidatosLinea.push({ val, rawNum, tieneDecimales, cantDigitos });
+
+                        // Si el OCR dividió enteros y centavos en 2 líneas consecutivas (ej. "12" y "14")
+                        const sigLinea = lineasRoi[idx + 1] || '';
+                        if (!tieneDecimales && /^\d{1,4}$/.test(rawNum.trim()) && /^\d{2}$/.test(sigLinea)) {
+                            const combinado = parseFloat(`${rawNum.trim()}.${sigLinea}`);
+                            if (Number.isFinite(combinado) && combinado > 0 && combinado < 100000) {
+                                candidatosLinea.push({
+                                    val: combinado,
+                                    rawNum: `${rawNum.trim()}.${sigLinea}`,
+                                    tieneDecimales: true,
+                                    cantDigitos: (rawNum.trim() + sigLinea).length
+                                });
+                            }
+                        }
                     }
                 }
                 if (candidatosLinea.length > 0) {
                     const esperadoNum = (montoEsperadoRoi !== null && montoEsperadoRoi !== undefined && montoEsperadoRoi !== '')
                         ? Number(montoEsperadoRoi)
                         : null;
+                    if (esperadoNum !== null && Number.isFinite(esperadoNum)) {
+                        for (const c of [...candidatosLinea]) {
+                            const resc = intentarRescatarDecimalSinPunto(c.rawNum, c.val, esperadoNum);
+                            if (resc !== null) {
+                                candidatosLinea.push({ val: resc, rawNum: String(resc), tieneDecimales: true, cantDigitos: String(resc).replace(/\D/g, '').length });
+                            }
+                        }
+                    }
                     const exacto = (esperadoNum !== null && Number.isFinite(esperadoNum))
                         ? candidatosLinea.find(c => Math.abs(c.val - esperadoNum) < 0.01)
                         : null;
                     if (exacto) {
                         montoRescatado = exacto.val;
                     } else {
+                        const conDecimales = candidatosLinea.filter(c => c.tieneDecimales);
                         const sinRuido1Digito = candidatosLinea.filter(c => c.cantDigitos >= 2 || c.tieneDecimales);
-                        const pool = sinRuido1Digito.length > 0 ? sinRuido1Digito : candidatosLinea;
+                        const pool = conDecimales.length > 0 ? conDecimales : (sinRuido1Digito.length > 0 ? sinRuido1Digito : candidatosLinea);
                         montoRescatado = pool[0].val;
                     }
                 }

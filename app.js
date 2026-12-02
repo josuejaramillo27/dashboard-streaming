@@ -4835,6 +4835,8 @@ window.resetCheckoutOcrState = () => {
         ocrBox.style.display = 'none';
         ocrBox.innerHTML = '';
     }
+    const btnSubmit = document.getElementById('btnSubmitCheckout');
+    if (btnSubmit) btnSubmit.disabled = false;
 };
 
 window.getGatewayAvailability = (data) => {
@@ -5124,6 +5126,12 @@ window.openCheckoutFromCart = () => {
         document.getElementById('checkoutClientEmail').value = '';
     }
 
+    const renewalBox = document.getElementById('checkoutRenewalSelectorContainer');
+    if (renewalBox) {
+        renewalBox.style.display = 'none';
+        renewalBox.innerHTML = '';
+    }
+
     window.resetCheckoutOcrState();
     window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
@@ -5317,6 +5325,12 @@ window.openCheckoutModal = (itemId) => {
         document.getElementById('checkoutClientEmail').value = '';
     }
 
+    const renewalBox = document.getElementById('checkoutRenewalSelectorContainer');
+    if (renewalBox) {
+        renewalBox.style.display = 'none';
+        renewalBox.innerHTML = '';
+    }
+
     window.resetCheckoutOcrState();
     window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
@@ -5386,24 +5400,182 @@ window.descargarQR = async (url, banco) => {
         window.open(url, '_blank');
     }
 };
+function calculatePortalRenewalPricing(selectedEntries, allEntries) {
+    const byDoc = new Map();
+    (selectedEntries || []).forEach(entry => {
+        if (!byDoc.has(entry.clientId)) byDoc.set(entry.clientId, []);
+        byDoc.get(entry.clientId).push(entry);
+    });
+
+    let total = 0;
+    let usedComboPrice = false;
+
+    for (const [cId, selList] of byDoc.entries()) {
+        const docEntries = (allEntries || []).filter(e => e.clientId === cId);
+        const docTotalPrice = Number(selList[0]?.docTotalPrice || 0);
+        const isFullDocCombo = docEntries.length >= 2 && selList.length === docEntries.length && docTotalPrice > 0;
+
+        if (isFullDocCombo) {
+            total += docTotalPrice;
+            usedComboPrice = true;
+        } else {
+            selList.forEach(e => {
+                total += Number(e.platPrice || 0);
+            });
+        }
+    }
+
+    return {
+        total: Number(total.toFixed(2)),
+        usedComboPrice
+    };
+}
+
+function escapeRenewalHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+window.onRenewalSelectionChange = (triggerOcr = true) => {
+    const ctx = window._portalRenewalContext;
+    if (!ctx || !Array.isArray(ctx.renewableEntries) || !currentCheckoutItem?.isRenewal) return;
+
+    const checkedKeys = new Set(
+        Array.from(document.querySelectorAll('#checkoutRenewalSelectorContainer .renewal-plat-chk:checked'))
+            .map(el => el.getAttribute('data-renew-key'))
+    );
+
+    document.querySelectorAll('#checkoutRenewalSelectorContainer .checkout-renewal-item').forEach(row => {
+        const key = row.getAttribute('data-renew-key');
+        row.classList.toggle('is-selected', checkedKeys.has(key));
+    });
+
+    const selectedEntries = ctx.renewableEntries.filter(e => checkedKeys.has(e.key));
+    const pricing = calculatePortalRenewalPricing(selectedEntries, ctx.allEntries);
+
+    const platformsToRenew = selectedEntries.map(e => ({
+        clientId: e.clientId,
+        platform: e.platName,
+        price: Number(e.platPrice || 0),
+        currentDate: e.expDateStr || ''
+    }));
+
+    const joinedNames = selectedEntries.length > 0
+        ? selectedEntries.map(e => e.platName).join(' + ')
+        : 'Sin selección';
+
+    currentCheckoutItem.platformsToRenew = platformsToRenew;
+    currentCheckoutItem.platform = joinedNames;
+    currentCheckoutItem.price = pricing.total;
+    if (selectedEntries[0]?.clientId) {
+        currentCheckoutItem.clientId = selectedEntries[0].clientId;
+    }
+
+    const nameEl = document.getElementById('checkoutItemName');
+    const priceEl = document.getElementById('checkoutItemPrice');
+    if (nameEl) {
+        nameEl.innerText = selectedEntries.length > 1
+            ? `Renovación (${selectedEntries.length} servicios): ${joinedNames}`
+            : `Renovación: ${joinedNames}`;
+    }
+    if (priceEl) {
+        priceEl.innerText = window.formatStorePrice(pricing.total);
+    }
+
+    const hintEl = document.getElementById('checkoutRenewalHintText');
+    if (hintEl) {
+        if (selectedEntries.length === 0) {
+            hintEl.textContent = '⚠️ Selecciona al menos una plataforma para continuar con la renovación.';
+        } else if (pricing.usedComboPrice) {
+            hintEl.textContent = 'Se aplicó el precio de tu paquete/combo al seleccionar todas tus plataformas juntas.';
+        } else if (selectedEntries.length < ctx.renewableEntries.length) {
+            hintEl.textContent = 'Monto calculado según precio individual o proporcional de las plataformas elegidas.';
+        } else {
+            hintEl.textContent = 'Suma de las plataformas seleccionadas para renovar.';
+        }
+    }
+
+    const btnSubmit = document.getElementById('btnSubmitCheckout');
+    if (btnSubmit && window.currentCheckoutOcrResult?.semaforo !== 'ROJO') {
+        btnSubmit.disabled = selectedEntries.length === 0;
+    }
+
+    const receiptInput = document.getElementById('checkoutReceipt');
+    if (triggerOcr && receiptInput?.files?.length > 0 && !window.currentCheckoutOcrRunning && selectedEntries.length > 0) {
+        window.runCheckoutReceiptOcr(receiptInput.files[0]);
+    }
+};
+
 window.openRenewFromPortal = (clientId, platform, price) => {
     const data = portalStoreData;
     const numericPrice = parseFloat(price);
+    const ctx = window._portalRenewalContext;
+    const renewable = (ctx && Array.isArray(ctx.renewableEntries)) ? ctx.renewableEntries : [];
+    const matchedSingle = renewable.find(e => e.clientId === clientId && e.platName === platform);
 
     currentCheckoutItem = {
         isRenewal: true,
         clientId: clientId,
         platform: platform,
         price: Number.isFinite(numericPrice) ? numericPrice : 0,
+        platformsToRenew: [{
+            clientId: clientId,
+            platform: platform,
+            price: Number.isFinite(numericPrice) ? numericPrice : 0,
+            currentDate: matchedSingle?.expDateStr || ''
+        }],
         requiresInvite: false,
         autoDeliver: true // Siempre true para renovaciones
     };
 
-    document.getElementById('checkoutItemName').innerText = `Renovación: ${platform}`;
-    document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(currentCheckoutItem.price);
-
     const emailContainer = document.getElementById('checkoutEmailContainer');
     if (emailContainer) emailContainer.style.display = 'none';
+
+    const renewalBox = document.getElementById('checkoutRenewalSelectorContainer');
+    if (renewalBox) {
+        if (renewable.length >= 2) {
+            const listHtml = renewable.map(e => {
+                const statusClass = e.diffDays < 0 ? 'is-expired' : 'is-warning';
+                const statusLabel = e.diffDays < 0
+                    ? `Vencida (${e.expFormatted})`
+                    : (e.diffDays === 0 ? `Vence hoy (${e.expFormatted})` : `Vence en ${e.diffDays}d (${e.expFormatted})`);
+                return `
+                    <label class="checkout-renewal-item is-selected" data-renew-key="${escapeRenewalHtml(e.key)}">
+                        <span class="checkout-renewal-left">
+                            <input type="checkbox" class="renewal-plat-chk" data-renew-key="${escapeRenewalHtml(e.key)}" checked onchange="window.onRenewalSelectionChange(true)">
+                            <span class="checkout-renewal-meta">
+                                <span class="checkout-renewal-plat">${escapeRenewalHtml(e.platName)}</span>
+                                <span class="checkout-renewal-status ${statusClass}">${escapeRenewalHtml(statusLabel)}</span>
+                            </span>
+                        </span>
+                        <span class="checkout-renewal-price">${window.formatStorePrice(e.platPrice)}</span>
+                    </label>
+                `;
+            }).join('');
+
+            renewalBox.innerHTML = `
+                <div class="checkout-renewal-title">
+                    <span><i class='bx bx-list-check'></i> Plataformas a renovar (${renewable.length}):</span>
+                </div>
+                <div class="checkout-renewal-list">${listHtml}</div>
+                <div id="checkoutRenewalHintText" class="checkout-renewal-hint"></div>
+            `;
+            renewalBox.style.display = 'flex';
+            window.onRenewalSelectionChange(false);
+        } else {
+            renewalBox.style.display = 'none';
+            renewalBox.innerHTML = '';
+            document.getElementById('checkoutItemName').innerText = `Renovación: ${platform}`;
+            document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(currentCheckoutItem.price);
+        }
+    } else {
+        document.getElementById('checkoutItemName').innerText = `Renovación: ${platform}`;
+        document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(currentCheckoutItem.price);
+    }
 
     window.resetCheckoutOcrState();
     window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
@@ -5589,6 +5761,13 @@ window.iniciarPagoAutomatico = async (metodo) => {
     if (!name) return window.showNotification("⚠️ Por favor, ingresa tu nombre.");
     if (!phone || !phone.startsWith('+')) return window.showNotification("⚠️ Ingresa tu WhatsApp incluyendo el código de país (Ej: +51...)");
 
+    if (currentCheckoutItem?.isRenewal) {
+        const renewalVisible = document.getElementById('checkoutRenewalSelectorContainer')?.style.display !== 'none';
+        if (renewalVisible && (!Array.isArray(currentCheckoutItem.platformsToRenew) || currentCheckoutItem.platformsToRenew.length === 0)) {
+            return window.showNotification("⚠️ Selecciona al menos una plataforma para renovar.");
+        }
+    }
+
     let clienteCorreo = '';
     if (currentCheckoutItem.requiresInvite) {
         clienteCorreo = document.getElementById('checkoutClientEmail').value.trim();
@@ -5633,6 +5812,11 @@ window.iniciarPagoAutomatico = async (metodo) => {
             clienteNumero: phone,
             tipo: currentCheckoutItem.isRenewal ? 'renovacion' : (currentCheckoutItem.type || 'Servicio'),
             plataforma: currentCheckoutItem.platform,
+            platformsToRenew: currentCheckoutItem.isRenewal
+                ? (Array.isArray(currentCheckoutItem.platformsToRenew) && currentCheckoutItem.platformsToRenew.length > 0
+                    ? currentCheckoutItem.platformsToRenew
+                    : [{ clientId: currentCheckoutItem.clientId, platform: currentCheckoutItem.platform, price: Number(currentCheckoutItem.price || 0) }])
+                : null,
             basePlatform: stockPayload.basePlatform,
             saleType: stockPayload.saleType,
             months: stockPayload.months,
@@ -5834,37 +6018,218 @@ async function resolveOrAssignPortalCodeForClient(vendedorId, numeroLimpio) {
     return generatedPortalCode;
 }
 
-async function executeOcrAutoApprovedRenewal({ vendedorId, dataTienda, checkoutItem, name, phone, monthsToAdd }) {
-    if (!checkoutItem?.clientId) return { ok: false, reason: 'missing_client_id' };
-
-    const clientRef = doc(db, "clients", checkoutItem.clientId);
-    const clientSnap = await getDoc(clientRef);
-    if (!clientSnap.exists()) return { ok: false, reason: 'client_not_found' };
-
-    const c = clientSnap.data();
-    let baseDate = new Date();
-    if (c.date && /^\d{4}-\d{2}-\d{2}$/.test(c.date)) {
-        const [year, month, day] = c.date.split('-').map(Number);
+function parseIsoYmdDate(rawDateStr) {
+    if (rawDateStr && /^\d{4}-\d{2}-\d{2}/.test(String(rawDateStr).trim())) {
+        const [year, month, day] = String(rawDateStr).trim().slice(0, 10).split('-').map(Number);
         const parsed = new Date(year, month - 1, day);
-        if (!Number.isNaN(parsed.getTime())) baseDate = parsed;
+        if (!Number.isNaN(parsed.getTime())) return parsed;
     }
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    return now;
+}
 
-    const meses = parseInt(monthsToAdd || checkoutItem.months, 10) || 1;
+function computeExtendedIsoDate(rawDateStr, meses = 1, renewType = 'mes') {
+    const baseDate = parseIsoYmdDate(rawDateStr);
+    const monthsInt = parseInt(meses, 10) || 1;
     const fechaNueva = new Date(baseDate);
-    if (checkoutItem.renewType === '30d') {
-        fechaNueva.setDate(fechaNueva.getDate() + (30 * meses));
+    if (renewType === '30d') {
+        fechaNueva.setDate(fechaNueva.getDate() + (30 * monthsInt));
     } else {
-        fechaNueva.setMonth(fechaNueva.getMonth() + meses);
+        fechaNueva.setMonth(fechaNueva.getMonth() + monthsInt);
     }
-
     const strFirebase = `${fechaNueva.getFullYear()}-${String(fechaNueva.getMonth() + 1).padStart(2, '0')}-${String(fechaNueva.getDate()).padStart(2, '0')}`;
     const nuevaFechaBonita = fechaNueva.toLocaleDateString('es-ES');
-    const nuevasRenovaciones = (c.renovations || 0) + 1;
+    return { strFirebase, nuevaFechaBonita, dateObj: fechaNueva };
+}
 
-    await updateDoc(clientRef, {
-        date: strFirebase,
-        renovations: nuevasRenovaciones
+async function applySelectiveRenewalToClients({
+    clientListCache = null,
+    platformsToRenew = [],
+    fallbackClientId = null,
+    fallbackPlatform = '',
+    meses = 1,
+    renewType = 'mes'
+}) {
+    const rawTargets = (Array.isArray(platformsToRenew) && platformsToRenew.length > 0)
+        ? platformsToRenew
+        : (fallbackClientId ? [{ clientId: fallbackClientId, platform: fallbackPlatform }] : []);
+
+    if (rawTargets.length === 0) return { ok: false, reason: 'no_targets' };
+
+    const byClient = new Map();
+    rawTargets.forEach(item => {
+        if (!item?.clientId) return;
+        if (!byClient.has(item.clientId)) byClient.set(item.clientId, []);
+        byClient.get(item.clientId).push(item);
     });
+
+    if (byClient.size === 0) return { ok: false, reason: 'missing_client_id' };
+
+    let primaryClient = null;
+    let primaryNewDateBonita = '';
+    const renewedNames = [];
+
+    for (const [cId, groupItems] of byClient.entries()) {
+        let c = Array.isArray(clientListCache) ? clientListCache.find(x => x.id === cId) : null;
+        if (!c) {
+            const clientSnap = await getDoc(doc(db, "clients", cId));
+            if (clientSnap.exists()) {
+                c = { id: clientSnap.id, ...clientSnap.data() };
+            }
+        }
+        if (!c) continue;
+
+        const existingMulti = (c.multiAccounts && typeof c.multiAccounts === 'object' && Object.keys(c.multiAccounts).length > 0)
+            ? { ...c.multiAccounts }
+            : null;
+        const platformNamesList = existingMulti
+            ? Object.keys(existingMulti)
+            : (c.platform ? c.platform.split(',').map(p => p.trim()).filter(Boolean) : ['Servicio']);
+
+        const selectedKeys = new Set();
+        groupItems.forEach(req => {
+            const reqPlat = String(req.platform || '').trim();
+            if (!reqPlat) return;
+            const reqNorm = reqPlat.toLowerCase();
+            const reqClean = reqNorm.replace(/\(.*?\)/g, '').trim();
+            const matchedKey = platformNamesList.find(k => k.trim().toLowerCase() === reqNorm)
+                || platformNamesList.find(k => k.replace(/\(.*?\)/g, '').trim().toLowerCase() === reqClean);
+            if (matchedKey) selectedKeys.add(matchedKey);
+        });
+
+        const nuevasRenovaciones = (c.renovations || 0) + 1;
+        let clientPatch = null;
+        let lastFechaBonitaForDoc = '';
+
+        if (existingMulti) {
+            const allKeys = Object.keys(existingMulti);
+            if (selectedKeys.size === 0 && allKeys.length === 1) selectedKeys.add(allKeys[0]);
+
+            allKeys.forEach(k => {
+                const prevAcc = existingMulti[k] || {};
+                const oldAccDate = prevAcc.date || prevAcc.expiryDate || prevAcc.expirationDate || prevAcc.vencimiento || c.date || '';
+                if (selectedKeys.has(k)) {
+                    const ext = computeExtendedIsoDate(oldAccDate, meses, renewType);
+                    existingMulti[k] = {
+                        ...prevAcc,
+                        date: ext.strFirebase,
+                        renovations: (prevAcc.renovations || 0) + 1
+                    };
+                    lastFechaBonitaForDoc = ext.nuevaFechaBonita;
+                    renewedNames.push(k);
+                } else {
+                    // Preservar fecha anterior en plataformas NO elegidas
+                    existingMulti[k] = {
+                        ...prevAcc,
+                        date: oldAccDate
+                    };
+                }
+            });
+
+            const validDates = Object.values(existingMulti)
+                .map(a => String(a?.date || '').trim())
+                .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+                .sort();
+            const newDocDate = validDates[0] || c.date || computeExtendedIsoDate(c.date, meses, renewType).strFirebase;
+
+            clientPatch = {
+                multiAccounts: existingMulti,
+                date: newDocDate,
+                renovations: nuevasRenovaciones
+            };
+        } else if (platformNamesList.length > 1 && selectedKeys.size > 0 && selectedKeys.size < platformNamesList.length) {
+            // Cliente legacy sin multiAccounts con varias plataformas separadas por coma y renovación parcial
+            const newMulti = {};
+            const baseAcc = typeof window.getDefaultAccData === 'function' ? window.getDefaultAccData() : {};
+            const oldDocDate = c.date || '';
+
+            platformNamesList.forEach(pName => {
+                const isSelected = selectedKeys.has(pName);
+                const ext = isSelected ? computeExtendedIsoDate(oldDocDate, meses, renewType) : null;
+                if (isSelected) {
+                    lastFechaBonitaForDoc = ext.nuevaFechaBonita;
+                    renewedNames.push(pName);
+                }
+                newMulti[pName] = {
+                    ...baseAcc,
+                    email: c.accountEmail || '',
+                    password: c.accountPassword || '',
+                    profile: c.accountProfile || '',
+                    pin: c.accountPin || 'N/A',
+                    saleType: c.accountSaleType || 'Perfil',
+                    units: c.accountUnits || 1,
+                    months: c.accountMonths || 1,
+                    masterAccountId: c.linkedMasterId || null,
+                    date: isSelected ? ext.strFirebase : oldDocDate,
+                    renovations: isSelected ? 1 : 0
+                };
+            });
+
+            const validDates = Object.values(newMulti)
+                .map(a => String(a?.date || '').trim())
+                .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+                .sort();
+
+            clientPatch = {
+                multiAccounts: newMulti,
+                date: validDates[0] || oldDocDate,
+                renovations: nuevasRenovaciones
+            };
+        } else {
+            const ext = computeExtendedIsoDate(c.date, meses, renewType);
+            lastFechaBonitaForDoc = ext.nuevaFechaBonita;
+            if (groupItems.length > 0) {
+                groupItems.forEach(g => { if (g.platform) renewedNames.push(g.platform); });
+            } else if (fallbackPlatform) {
+                renewedNames.push(fallbackPlatform);
+            }
+            clientPatch = {
+                date: ext.strFirebase,
+                renovations: nuevasRenovaciones
+            };
+        }
+
+        await updateDoc(doc(db, "clients", cId), clientPatch);
+
+        if (Array.isArray(clientListCache)) {
+            const idx = clientListCache.findIndex(x => x.id === cId);
+            if (idx !== -1) {
+                clientListCache[idx] = { ...clientListCache[idx], ...clientPatch };
+            }
+        }
+
+        if (!primaryClient) {
+            primaryClient = { ...c, ...clientPatch };
+            primaryNewDateBonita = lastFechaBonitaForDoc || computeExtendedIsoDate(c.date, meses, renewType).nuevaFechaBonita;
+        }
+    }
+
+    if (!primaryClient) return { ok: false, reason: 'client_not_found' };
+
+    return {
+        ok: true,
+        primaryClient,
+        nuevaFechaBonita: primaryNewDateBonita,
+        renewedPlatformLabel: renewedNames.length > 0 ? renewedNames.join(' + ') : fallbackPlatform
+    };
+}
+
+async function executeOcrAutoApprovedRenewal({ vendedorId, dataTienda, checkoutItem, name, phone, monthsToAdd }) {
+    const meses = parseInt(monthsToAdd || checkoutItem.months, 10) || 1;
+    const resApply = await applySelectiveRenewalToClients({
+        clientListCache: null,
+        platformsToRenew: checkoutItem.platformsToRenew,
+        fallbackClientId: checkoutItem.clientId,
+        fallbackPlatform: checkoutItem.platform,
+        meses,
+        renewType: checkoutItem.renewType || 'mes'
+    });
+    if (!resApply.ok) return resApply;
+
+    const c = resApply.primaryClient;
+    const nuevaFechaBonita = resApply.nuevaFechaBonita;
+    const platLabel = resApply.renewedPlatformLabel || checkoutItem.platform;
 
     const sellerSnap = await getDoc(doc(db, "users", vendedorId));
     const sellerData = sellerSnap.exists() ? { uid: vendedorId, ...sellerSnap.data() } : { uid: vendedorId, ...(dataTienda || {}) };
@@ -5876,7 +6241,7 @@ async function executeOcrAutoApprovedRenewal({ vendedorId, dataTienda, checkoutI
             userData: sellerData,
             uid: vendedorId,
             nombre: c.name || name,
-            plataforma: checkoutItem.platform,
+            plataforma: platLabel,
             fecha: nuevaFechaBonita,
             precio: Number(checkoutItem.price || 0).toFixed(2),
             moneda: sellerData.currency || dataTienda?.currency || 'S/',
@@ -5890,7 +6255,7 @@ async function executeOcrAutoApprovedRenewal({ vendedorId, dataTienda, checkoutI
             body: JSON.stringify({
                 distribuidorId: vendedorId,
                 numeroCliente: c.phone || phone,
-                plataforma: checkoutItem.platform,
+                plataforma: platLabel,
                 nuevaFecha: nuevaFechaBonita,
                 mensajeRenovacion: finalMsg
             })
@@ -6076,6 +6441,13 @@ window.submitCheckout = async () => {
     if (!phone || !phone.startsWith('+')) return window.showNotification("⚠️ Ingresa tu WhatsApp incluyendo el código de país (Ej: +51...)");
     if (!file) return window.showNotification("⚠️ Sube la foto de tu comprobante de pago.");
 
+    if (currentCheckoutItem?.isRenewal) {
+        const renewalVisible = document.getElementById('checkoutRenewalSelectorContainer')?.style.display !== 'none';
+        if (renewalVisible && (!Array.isArray(currentCheckoutItem.platformsToRenew) || currentCheckoutItem.platformsToRenew.length === 0)) {
+            return window.showNotification("⚠️ Selecciona al menos una plataforma para renovar.");
+        }
+    }
+
     let clienteCorreo = '';
     if (currentCheckoutItem.requiresInvite) {
         clienteCorreo = document.getElementById('checkoutClientEmail').value.trim();
@@ -6170,6 +6542,11 @@ window.submitCheckout = async () => {
             clienteNumero: phone,
             tipo: isRenewal ? 'renovacion' : (currentCheckoutItem.type || 'Servicio'),
             plataforma: currentCheckoutItem.platform,
+            platformsToRenew: isRenewal
+                ? (Array.isArray(currentCheckoutItem.platformsToRenew) && currentCheckoutItem.platformsToRenew.length > 0
+                    ? currentCheckoutItem.platformsToRenew
+                    : [{ clientId: currentCheckoutItem.clientId, platform: currentCheckoutItem.platform, price: Number(currentCheckoutItem.price || 0) }])
+                : null,
             basePlatform: stockPayload.basePlatform,
             saleType: stockPayload.saleType,
             months: stockPayload.months,
@@ -6784,13 +7161,19 @@ window.openPedidosModal = async () => {
                     <i class='bx bx-check-double'></i> Confirmar Pago Recibido (Quitar de Pendientes)
                 </button>`;
             } else if (pedido.tipo === 'renovacion') {
+                const renewList = Array.isArray(pedido.platformsToRenew) && pedido.platformsToRenew.length > 0
+                    ? pedido.platformsToRenew
+                    : [{ clientId: pedido.clienteId, platform: pedido.plataforma }];
+                const chipsHtml = renewList.map(r => `<span class="pedido-renew-plat-chip">${escapeDispatchHtml(r.platform || '')}</span>`).join('');
+                const safePlatCall = String(pedido.plataforma || '').replace(/'/g, "\\'");
                 dynamicControls = `
                     <div style="background: rgba(0, 122, 255, 0.1); padding: 10px; border-radius: 8px; border: 1px dashed var(--mac-blue); margin-bottom: 10px; text-align: center;">
                         <span style="color: var(--mac-blue); font-weight: bold; font-size: 13px;"><i class='bx bx-refresh'></i> SOLICITUD DE RENOVACIÓN</span>
-                        <p style="font-size: 11px; color: var(--mac-text-main); margin: 5px 0 0 0;">El cliente ya tiene la cuenta, solo debes verificar el pago y extender sus días.</p>
+                        <p style="font-size: 11px; color: var(--mac-text-main); margin: 5px 0 0 0;">El cliente ya tiene la cuenta, solo debes verificar el pago y extender sus días${renewList.length > 1 ? ` (${renewList.length} seleccionadas)` : ''}.</p>
+                        <div class="pedido-renew-plats-wrap">${chipsHtml}</div>
                     </div>
                 `;
-                btnAction = `<button class="btn-primary" style="width:100%; background:var(--mac-blue); border:none; padding:14px; font-size:14px; font-weight:bold;" onclick="window.aprobarRenovacionPedido('${pId}', '${pedido.clienteId}', '${pedido.plataforma}', ${pedido.precio})">
+                btnAction = `<button class="btn-primary" style="width:100%; background:var(--mac-blue); border:none; padding:14px; font-size:14px; font-weight:bold;" onclick="window.aprobarRenovacionPedido('${pId}', '${pedido.clienteId}', '${safePlatCall}', ${pedido.precio})">
                     <i class='bx bx-check-shield'></i> Aprobar y Actualizar Fecha
                 </button>`;
             } else {
@@ -7427,13 +7810,27 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
 };
 
 window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVenta) => {
-    // 1. Buscamos primero en la memoria rápida (los últimos 30 clientes cargados)
-    let c = clients.find(x => x.id === clientId);
+    let pedidoData = {};
+    try {
+        const pedSnap = await getDoc(doc(db, "pedidos", pedidoId));
+        if (pedSnap.exists()) pedidoData = pedSnap.data() || {};
+    } catch (errPed) {
+        console.warn("No se pudo leer detalle de renovación:", errPed);
+    }
+
+    const platformsToRenew = (Array.isArray(pedidoData.platformsToRenew) && pedidoData.platformsToRenew.length > 0)
+        ? pedidoData.platformsToRenew
+        : [{ clientId, platform: plataforma }];
+    const primaryClientId = platformsToRenew[0]?.clientId || clientId;
+    const defaultRenewMonths = parseInt(pedidoData.months, 10) || 1;
+
+    // 1. Buscamos primero en la memoria rápida
+    let c = clients.find(x => x.id === primaryClientId);
 
     // 2. Si no está en la memoria rápida, lo buscamos directo en la Base de Datos
     if (!c) {
         try {
-            const docSnap = await getDoc(doc(db, "clients", clientId));
+            const docSnap = await getDoc(doc(db, "clients", primaryClientId));
             if (docSnap.exists()) {
                 c = { id: docSnap.id, ...docSnap.data() };
             }
@@ -7444,8 +7841,9 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
 
     if (!c) return window.showNotification("Error: El cliente ya no existe en tu base.");
 
-    let [year, month, day] = c.date.split('-');
-    let fechaAntigua = new Date(year, month - 1, day);
+    const firstPlatName = platformsToRenew[0]?.platform || plataforma;
+    const firstAccDate = (c.multiAccounts && c.multiAccounts[firstPlatName]?.date) || c.date;
+    let fechaAntigua = parseIsoYmdDate(firstAccDate);
     const antiguaFechaBonita = fechaAntigua.toLocaleDateString('es-ES');
 
     window.currentRenewType = 'mes';
@@ -7483,19 +7881,24 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
         }
     };
 
-    // 🔥 FIX: 3. Calculamos los valores iniciales (1 mes por defecto)
-    let initMes = new Date(fechaAntigua); initMes.setMonth(initMes.getMonth() + 1);
-    let init30d = new Date(fechaAntigua); init30d.setDate(init30d.getDate() + 30);
+    // 🔥 FIX: 3. Calculamos los valores iniciales
+    let initMes = new Date(fechaAntigua); initMes.setMonth(initMes.getMonth() + defaultRenewMonths);
+    let init30d = new Date(fechaAntigua); init30d.setDate(init30d.getDate() + (30 * defaultRenewMonths));
+
+    const renewSummaryHtml = platformsToRenew.length > 1
+        ? `<p style="font-size: 12.5px; color: var(--mac-blue); font-weight: 700; margin: 0 0 10px 0;">Plataformas elegidas: ${escapeDispatchHtml(platformsToRenew.map(p => p.platform).join(' + '))}</p>`
+        : `<p style="font-size: 12.5px; color: var(--mac-blue); font-weight: 700; margin: 0 0 10px 0;">Plataforma: ${escapeDispatchHtml(firstPlatName)}</p>`;
 
     const { value: confirmacion } = await Swal.fire({
         title: '🔄 Configurar Renovación',
         html: `
+            ${renewSummaryHtml}
             <p style="color: var(--mac-text-secondary); font-size: 14px; margin-bottom: 15px;">
                 Vencimiento actual: <strong style="color: var(--mac-text-main);">${antiguaFechaBonita}</strong>
             </p>
             <div style="display:flex; align-items:center; justify-content:center; gap: 10px; margin-bottom: 20px;">
                 <label style="font-size: 14px; font-weight: bold; color: var(--mac-text-main);">Renovar por:</label>
-                <input type="number" id="swal-renew-months" value="1" min="1" max="99" oninput="window.updateRenewDates()" style="width: 60px; text-align: center; font-size: 18px; font-weight: bold; padding: 8px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-blue); outline: none;">
+                <input type="number" id="swal-renew-months" value="${defaultRenewMonths}" min="1" max="99" oninput="window.updateRenewDates()" style="width: 60px; text-align: center; font-size: 18px; font-weight: bold; padding: 8px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-blue); outline: none;">
                 <label style="font-size: 14px; font-weight: bold; color: var(--mac-text-main);">mes(es)</label>
             </div>
             <p style="font-size: 11px; color: var(--mac-text-secondary); font-weight: bold; text-transform: uppercase; margin-bottom: 10px;">Selecciona la modalidad de cálculo:</p>
@@ -7519,54 +7922,61 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
         background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
         color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
         preConfirm: () => {
-            const meses = parseInt(document.getElementById('swal-renew-months').value) || 1;
-            let finalDate = new Date(window.currentRenewBaseDate);
-            if (window.currentRenewType === 'mes') finalDate.setMonth(finalDate.getMonth() + meses);
-            else finalDate.setDate(finalDate.getDate() + (30 * meses));
-            return finalDate;
+            return {
+                meses: parseInt(document.getElementById('swal-renew-months').value, 10) || 1,
+                renewType: window.currentRenewType || 'mes'
+            };
         }
     });
 
     if (confirmacion) {
         try {
             window.showNotification("⏳ Actualizando fecha...");
-            let fechaNueva = confirmacion;
-            const strFirebase = `${fechaNueva.getFullYear()}-${String(fechaNueva.getMonth() + 1).padStart(2, '0')}-${String(fechaNueva.getDate()).padStart(2, '0')}`;
-            const nuevaFechaBonita = fechaNueva.toLocaleDateString('es-ES');
 
-            // 1. Desaparecemos el pedido
+            // 1. Aplicamos renovación selectiva solo a las plataformas elegidas
+            const resApply = await applySelectiveRenewalToClients({
+                clientListCache: clients,
+                platformsToRenew,
+                fallbackClientId: primaryClientId,
+                fallbackPlatform: plataforma,
+                meses: confirmacion.meses,
+                renewType: confirmacion.renewType
+            });
+            if (!resApply.ok) return window.showNotification("Error actualizando plataformas del cliente.");
+
+            const nuevaFechaBonita = resApply.nuevaFechaBonita;
+            const renewedPlatLabel = resApply.renewedPlatformLabel || plataforma;
+
+            // 2. Desaparecemos el pedido
             await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
-        if (typeof window.updatePendingOrdersBellBadge === 'function') {
-            window.updatePendingOrdersBellBadge();
-        }
-
-            // 2. Aplicamos la renovación al cliente
-            const nuevasRenovaciones = (c.renovations || 0) + 1;
-            await updateDoc(doc(db, "clients", clientId), { date: strFirebase, renovations: nuevasRenovaciones });
+            if (typeof window.updatePendingOrdersBellBadge === 'function') {
+                window.updatePendingOrdersBellBadge();
+            }
 
             // 3. Sumar ganancias a las estadísticas
             const precioTotalValidado = parseFloat(document.getElementById(`precio_venta_${pedidoId}`).value) || precioVenta;
-            const newSalesCount = (currentUserData.storeSalesCount || 0) + 1; // NUEVO
+            const newSalesCount = (currentUserData.storeSalesCount || 0) + 1;
             const newRevenue = (currentUserData.storeRevenue || 0) + precioTotalValidado;
             await updateDoc(doc(db, "users", currentUser.uid), {
-                storeSalesCount: newSalesCount, // NUEVO
+                storeSalesCount: newSalesCount,
                 storeRevenue: newRevenue
             });
-            currentUserData.storeSalesCount = newSalesCount; // NUEVO
+            currentUserData.storeSalesCount = newSalesCount;
             currentUserData.storeRevenue = newRevenue;
 
             // 4. Preparamos el Mensaje
             const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
             let baseMsg = currentUserData.waRenewMessage || defaultWaRenovacion;
+            const cliUpdated = resApply.primaryClient;
 
             let finalMsg = window.applyWaVariables(baseMsg, {
-                nombre: c.name,
-                plataforma: plataforma,
+                nombre: cliUpdated.name,
+                plataforma: renewedPlatLabel,
                 fecha: nuevaFechaBonita,
                 precio: precioTotalValidado.toFixed(2),
                 moneda: currentUserData.currency || globalCurrency || "S/",
-                numero: c.phone,
-                codigo: c.portalCode || 'N/A'
+                numero: cliUpdated.phone,
+                codigo: cliUpdated.portalCode || 'N/A'
             });
 
             // 5. Enviar mensaje por bot o WA
@@ -7574,11 +7984,11 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
                 fetch('https://bot.panelagc.com/api/confirmar-renovacion', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ distribuidorId: currentUser.uid, numeroCliente: c.phone, plataforma: plataforma, nuevaFecha: nuevaFechaBonita, mensajeRenovacion: finalMsg })
+                    body: JSON.stringify({ distribuidorId: currentUser.uid, numeroCliente: cliUpdated.phone, plataforma: renewedPlatLabel, nuevaFecha: nuevaFechaBonita, mensajeRenovacion: finalMsg })
                 });
                 window.showNotification("✅ Renovación completada. El bot avisará al cliente.");
             } else {
-                const numeroLimpio = c.phone.replace(/[^\d]/g, '');
+                const numeroLimpio = cliUpdated.phone.replace(/[^\d]/g, '');
                 window.open(`https://wa.me/${numeroLimpio}?text=${encodeURIComponent(finalMsg)}`, '_blank');
                 window.showNotification("✅ Renovación completada en la BD.");
             }
@@ -8997,6 +9407,36 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
         return parsed;
     };
 
+    const resolveCatalogIndividualPrice = (platName, acc, catalog) => {
+        const cleanPlat = platName.replace(/\(.*?\)/g, '').replace(/\s+\(\d+\)$/, '').trim().toLowerCase();
+        const matchedCat = (catalog || []).find(item => {
+            if (item.type === 'Combo') return false;
+            const itemPlat = String(item.platform || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+            return itemPlat === platName.trim().toLowerCase() || itemPlat === cleanPlat;
+        });
+        if (!matchedCat) return null;
+
+        const saleTypeNorm = String(acc?.saleType || '').toLowerCase();
+        const wantCompleta = saleTypeNorm.includes('completa');
+        const tabs = (Array.isArray(matchedCat.storeTabs) && matchedCat.storeTabs.length > 0)
+            ? matchedCat.storeTabs
+            : (Array.isArray(matchedCat.pricingOptions) ? [{ name: '1 Mes', options: matchedCat.pricingOptions }] : []);
+
+        for (const tab of tabs) {
+            const opts = Array.isArray(tab.options) ? tab.options : [];
+            const optMatch = opts.find(o => {
+                const lbl = String(o.label || '').toLowerCase();
+                return wantCompleta ? lbl.includes('completa') : lbl.includes('perfil');
+            });
+            if (optMatch && !isNaN(parseFloat(optMatch.price))) {
+                return parseFloat(optMatch.price);
+            }
+        }
+
+        const basePrice = parseFloat(matchedCat.price);
+        return Number.isFinite(basePrice) ? basePrice : null;
+    };
+
     const resolvePlatformPrice = (clientObj, platName, acc, platCount) => {
         if (acc && acc.price !== undefined && acc.price !== null && String(acc.price).trim() !== '' && !isNaN(Number(acc.price))) {
             return Number(acc.price);
@@ -9004,14 +9444,10 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
         const clientTotal = parseFloat(clientObj.price);
         if (platCount <= 1) return Number.isFinite(clientTotal) ? clientTotal : 0;
 
-        const cleanPlat = platName.replace(/\(.*?\)/g, '').trim().toLowerCase();
         const catalog = (storeUserData && Array.isArray(storeUserData.storeCatalog)) ? storeUserData.storeCatalog : [];
-        const matchedCat = catalog.find(item => {
-            const itemPlat = String(item.platform || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
-            return itemPlat === platName.trim().toLowerCase() || itemPlat === cleanPlat;
-        });
-        if (matchedCat && !isNaN(parseFloat(matchedCat.price))) {
-            return parseFloat(matchedCat.price);
+        const catPrice = resolveCatalogIndividualPrice(platName, acc, catalog);
+        if (catPrice !== null) {
+            return catPrice;
         }
         return Number.isFinite(clientTotal) ? Number((clientTotal / platCount).toFixed(2)) : 0;
     };
@@ -9040,19 +9476,33 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
 
             const rawExpDate = acc.date || acc.expiryDate || acc.expirationDate || acc.vencimiento || clientObj.date;
             const expDateObj = parsePortalDate(rawExpDate) || now;
+            const expDateStr = `${expDateObj.getFullYear()}-${String(expDateObj.getMonth() + 1).padStart(2, '0')}-${String(expDateObj.getDate()).padStart(2, '0')}`;
+            const expFormatted = expDateObj.toLocaleDateString('es-ES');
             const diffDays = Math.ceil((expDateObj.getTime() - now.getTime()) / 86400000);
             const platPrice = resolvePlatformPrice(clientObj, platName, acc, platformsList.length);
 
             platformEntries.push({
+                key: `${clientObj.id}::${platName}`,
+                clientId: clientObj.id,
                 clientObj,
                 platName,
                 acc,
                 expDateObj,
+                expDateStr,
+                expFormatted,
                 diffDays,
-                platPrice
+                platPrice,
+                docTotalPlats: platformsList.length,
+                docTotalPrice: Number.isFinite(parseFloat(clientObj.price)) ? parseFloat(clientObj.price) : 0
             });
         });
     });
+
+    window._portalRenewalContext = {
+        storeUserData,
+        allEntries: platformEntries,
+        renewableEntries: platformEntries.filter(e => e.diffDays <= 3)
+    };
 
     if (platformEntries.length === 0) return;
 

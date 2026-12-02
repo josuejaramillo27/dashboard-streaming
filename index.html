@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=8">
+    <link rel="stylesheet" href="style.css?v=9">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -4067,6 +4067,8 @@
                             id="checkoutItemPrice">S/ 0.00</div>
                     </div>
 
+                    <div id="checkoutRenewalSelectorContainer" class="checkout-renewal-box" style="display: none;"></div>
+
                     <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-blue);"><i
                             class='bx bx-wallet'></i> 1. Selecciona Método de Pago:</h4>
                     <!-- AQUÍ ELIMINÉ EL CÓDIGO QUE CORTABA EL DISEÑO -->
@@ -4419,7 +4421,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=19"></script>
+    <script type="module" src="app.js?v=20"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
