@@ -5408,6 +5408,174 @@ window.openRenewFromPortal = (clientId, platform, price) => {
     document.getElementById('checkoutModal').style.display = 'flex';
 };
 
+/* =========================================================
+   HELPERS: RESOLUCIÓN DE REGLAS DE INVENTARIO (storeStockRules)
+========================================================= */
+function normStockStr(val) {
+    return String(val || '').trim().toLowerCase();
+}
+
+function normalizeSaleTypeValue(val) {
+    const s = normStockStr(val);
+    if (s.includes('completa')) return 'Completa';
+    return 'Perfil';
+}
+
+function parseMonthsFromText(...parts) {
+    for (const part of parts) {
+        const match = String(part || '').match(/(\d+)\s*mes/i);
+        if (match) return parseInt(match[1], 10) || 1;
+    }
+    return 1;
+}
+
+function parseStoreStockRuleKey(key) {
+    const parts = String(key || '').split('_');
+    if (parts.length < 3) return null;
+    const months = parseInt(parts[parts.length - 1], 10) || 1;
+    const saleType = normalizeSaleTypeValue(parts[parts.length - 2]);
+    const basePlatform = parts.slice(0, parts.length - 2).join('_');
+    return { basePlatform, saleType, months };
+}
+
+function getActiveStoreStockRules(preferSeller = false) {
+    if (preferSeller && window.currentUserData?.storeStockRules) {
+        return window.currentUserData.storeStockRules;
+    }
+    return (window.currentUserData && window.currentUserData.storeStockRules)
+        || (window.publicStoreDataCache && window.publicStoreDataCache.storeStockRules)
+        || (typeof portalStoreData !== 'undefined' && portalStoreData && portalStoreData.storeStockRules)
+        || {};
+}
+
+function findMatchingStockRule(rules, { productId, tabName, variantName, basePlatform, saleType, months }) {
+    const entries = Object.entries(rules || {});
+    const itemTab = normStockStr(tabName || 'General') || 'general';
+    const itemVar = normStockStr(variantName || '');
+
+    if (productId) {
+        // 1. Coincidencia exacta por productId + tabName + variantName
+        for (const [key, rule] of entries) {
+            if (!rule || rule.productId !== productId) continue;
+            const ruleTab = normStockStr(rule.tabName || 'General') || 'general';
+            const ruleVar = normStockStr(rule.variantName || '');
+            if (ruleTab === itemTab && ruleVar === itemVar) {
+                const parsed = parseStoreStockRuleKey(key);
+                if (parsed) return { ruleKey: key, rule, ...parsed, matchedByRule: true };
+            }
+        }
+        // 2. Fallback compatible con reglas antiguas sin tabName/variantName específico
+        for (const [key, rule] of entries) {
+            if (!rule || rule.productId !== productId) continue;
+            const ruleTab = normStockStr(rule.tabName || '');
+            const ruleVar = normStockStr(rule.variantName || '');
+            const tabMatch = (!ruleTab || ruleTab === 'general') ? true : (ruleTab === itemTab);
+            const varMatch = (!ruleVar) ? true : (ruleVar === itemVar);
+            if (tabMatch && varMatch) {
+                const parsed = parseStoreStockRuleKey(key);
+                if (parsed) return { ruleKey: key, rule, ...parsed, matchedByRule: true };
+            }
+        }
+    }
+
+    // 3. Fallback buscando clave directa por plataforma + tipo + meses
+    if (basePlatform) {
+        const expectedKey = `${normStockStr(basePlatform)}_${normStockStr(normalizeSaleTypeValue(saleType))}_${parseInt(months, 10) || 1}`;
+        for (const [key, rule] of entries) {
+            if (normStockStr(key) === expectedKey) {
+                const parsed = parseStoreStockRuleKey(key);
+                if (parsed) return { ruleKey: key, rule, ...parsed, matchedByRule: true };
+            }
+        }
+    }
+
+    return null;
+}
+
+function resolveOrderItemDetail(item, rules) {
+    if (!item) return null;
+    const productId = item.productId || item.id || null;
+    const sOpt = (productId && window.storeSelectedOptions?.[productId]) || {};
+    const tabName = item.tabName || sOpt.tabName || 'General';
+    const variantName = item.variantName || sOpt.variantName || sOpt.label || item.label || '';
+    const displayPlatform = item.platform || item.basePlatform || '';
+
+    const fallbackSaleType = normalizeSaleTypeValue(
+        item.saleType || item.type || `${variantName} ${sOpt.label || ''} ${displayPlatform}`
+    );
+    const fallbackMonths = parseInt(item.months, 10)
+        || parseMonthsFromText(tabName, variantName, sOpt.label, displayPlatform);
+    const fallbackBasePlatform = (item.basePlatform || displayPlatform || '').trim();
+
+    const ruleMatch = findMatchingStockRule(rules, {
+        productId,
+        tabName,
+        variantName,
+        basePlatform: fallbackBasePlatform,
+        saleType: fallbackSaleType,
+        months: fallbackMonths
+    });
+
+    const bp = ruleMatch ? ruleMatch.basePlatform : fallbackBasePlatform;
+    const st = ruleMatch ? ruleMatch.saleType : fallbackSaleType;
+    const mo = ruleMatch ? ruleMatch.months : fallbackMonths;
+
+    return {
+        productId,
+        platform: displayPlatform || bp,
+        basePlatform: bp || displayPlatform,
+        tabName,
+        variantName,
+        saleType: st,
+        months: mo,
+        price: Number.isFinite(Number(item.price)) ? Number(item.price) : 0
+    };
+}
+
+function buildOrderStockPayload(checkoutItem, cartItems, rules) {
+    const isRenewal = Boolean(checkoutItem?.isRenewal);
+    const rawItems = (!isRenewal && Array.isArray(cartItems) && cartItems.length > 0)
+        ? cartItems
+        : (checkoutItem ? [checkoutItem] : []);
+
+    const itemsDetalle = rawItems
+        .map(item => resolveOrderItemDetail(item, rules))
+        .filter(Boolean);
+
+    const first = itemsDetalle[0];
+    return {
+        basePlatform: first ? first.basePlatform : (checkoutItem?.basePlatform || checkoutItem?.platform || ''),
+        saleType: first ? first.saleType : normalizeSaleTypeValue(checkoutItem?.saleType),
+        months: first ? first.months : (parseInt(checkoutItem?.months, 10) || 1),
+        itemsDetalle
+    };
+}
+
+function formatDispatchRuleBadge(detail) {
+    const plat = detail.basePlatform || detail.platform || 'Plataforma';
+    const st = detail.saleType || 'Perfil';
+    const mo = parseInt(detail.months, 10) || 1;
+    const optInfo = [detail.tabName && detail.tabName !== 'General' ? detail.tabName : '', detail.variantName]
+        .filter(Boolean)
+        .join(' · ');
+    return optInfo ? `${plat} · ${st} · ${mo} Mes(es) (${optInfo})` : `${plat} · ${st} · ${mo} Mes(es)`;
+}
+
+function findMatchingInventoryAccounts(detail, freeInventory) {
+    const targetPlatNorm = normStockStr(detail.basePlatform || detail.platform);
+    const targetPlatCleanNorm = normStockStr(String(detail.basePlatform || detail.platform || '').replace(/\s*\([^)]*\)\s*$/, ''));
+    const targetTypeNorm = normStockStr(normalizeSaleTypeValue(detail.saleType));
+    const targetMonths = parseInt(detail.months, 10) || 1;
+
+    return (freeInventory || []).filter(acc => {
+        const accPlatNorm = normStockStr(acc.platform);
+        const accTypeNorm = normStockStr(normalizeSaleTypeValue(acc.type));
+        const accMonths = parseInt(acc.months, 10) || 1;
+        const platMatch = accPlatNorm === targetPlatNorm || (targetPlatCleanNorm && accPlatNorm === targetPlatCleanNorm);
+        return platMatch && accTypeNorm === targetTypeNorm && accMonths === targetMonths;
+    });
+}
+
 window.iniciarPagoAutomatico = async (metodo) => {
     const name = document.getElementById('checkoutClientName').value.trim();
     const phone = document.getElementById('checkoutPhone').value.trim();
@@ -5446,38 +5614,9 @@ window.iniciarPagoAutomatico = async (metodo) => {
         const vendedorId = dataTienda.uid;
         const pedidoId = `ped_${Date.now()}`;
 
-        // -- REVERSE LOOKUP AQUÍ --
-        let bp = currentCheckoutItem.basePlatform || currentCheckoutItem.platform;
-        let st = currentCheckoutItem.saleType || 'Perfil';
-        let mo = currentCheckoutItem.months || 1;
-
-        const rules = (window.currentUserData && window.currentUserData.storeStockRules) || (window.publicStoreDataCache && window.publicStoreDataCache.storeStockRules) || {};
-        const itemsToProcess = (window.storeCart && window.storeCart.length > 0) ? window.storeCart : [currentCheckoutItem];
-
-        if (itemsToProcess.length > 0) {
-            const firstItem = itemsToProcess[0];
-            const pId = firstItem.id;
-            const sOpt = window.storeSelectedOptions?.[pId] || {};
-            const tName = firstItem.tabName || sOpt.tabName || 'General';
-            const vName = firstItem.variantName || sOpt.variantName || sOpt.label || firstItem.label || '';
-
-            for (const [key, rule] of Object.entries(rules)) {
-                if (rule && rule.productId === pId) {
-                    const tabMatch = (!rule.tabName || rule.tabName === 'General') ? true : (rule.tabName === tName);
-                    const varMatch = (!rule.variantName) ? true : (rule.variantName === vName);
-
-                    if (tabMatch && varMatch) {
-                        const parts = key.split('_');
-                        if (parts.length >= 3) {
-                            bp = parts[0];
-                            st = parts[1];
-                            mo = parseInt(parts[2]) || 1;
-                        }
-                        break;
-                    }
-                }
-            }
-        }
+        // -- REVERSE LOOKUP Y DETALLE POR ÍTEM --
+        const rules = getActiveStoreStockRules(false);
+        const stockPayload = buildOrderStockPayload(currentCheckoutItem, window.storeCart, rules);
         // -- FIN REVERSE LOOKUP --
 
         // 1. Guardar el pedido en Firebase (esperando_pago)
@@ -5488,9 +5627,10 @@ window.iniciarPagoAutomatico = async (metodo) => {
             clienteNumero: phone,
             tipo: currentCheckoutItem.isRenewal ? 'renovacion' : (currentCheckoutItem.type || 'Servicio'),
             plataforma: currentCheckoutItem.platform,
-            basePlatform: bp,
-            saleType: st,
-            months: mo,
+            basePlatform: stockPayload.basePlatform,
+            saleType: stockPayload.saleType,
+            months: stockPayload.months,
+            itemsDetalle: stockPayload.itemsDetalle,
             precio: currentCheckoutItem.price,
             comprobanteUrl: 'PAGO_AUTOMATICO', // Indicador de que no hay captura
             metodoPago: metodo,
@@ -5680,38 +5820,9 @@ window.submitCheckout = async () => {
         await uploadBytes(storageRef, file);
         const comprobanteUrl = await getDownloadURL(storageRef);
 
-        // -- REVERSE LOOKUP AQUÍ --
-        let bp = currentCheckoutItem.basePlatform || currentCheckoutItem.platform;
-        let st = currentCheckoutItem.saleType || 'Perfil';
-        let mo = currentCheckoutItem.months || 1;
-
-        const rules = (window.currentUserData && window.currentUserData.storeStockRules) || (window.publicStoreDataCache && window.publicStoreDataCache.storeStockRules) || {};
-        const itemsToProcess = (window.storeCart && window.storeCart.length > 0) ? window.storeCart : [currentCheckoutItem];
-
-        if (itemsToProcess.length > 0) {
-            const firstItem = itemsToProcess[0];
-            const pId = firstItem.id;
-            const sOpt = window.storeSelectedOptions?.[pId] || {};
-            const tName = firstItem.tabName || sOpt.tabName || 'General';
-            const vName = firstItem.variantName || sOpt.variantName || sOpt.label || firstItem.label || '';
-
-            for (const [key, rule] of Object.entries(rules)) {
-                if (rule && rule.productId === pId) {
-                    const tabMatch = (!rule.tabName || rule.tabName === 'General') ? true : (rule.tabName === tName);
-                    const varMatch = (!rule.variantName) ? true : (rule.variantName === vName);
-
-                    if (tabMatch && varMatch) {
-                        const parts = key.split('_');
-                        if (parts.length >= 3) {
-                            bp = parts[0];
-                            st = parts[1];
-                            mo = parseInt(parts[2]) || 1;
-                        }
-                        break;
-                    }
-                }
-            }
-        }
+        // -- REVERSE LOOKUP Y DETALLE POR ÍTEM --
+        const rules = getActiveStoreStockRules(false);
+        const stockPayload = buildOrderStockPayload(currentCheckoutItem, window.storeCart, rules);
         // -- FIN REVERSE LOOKUP --
 
         await addDoc(collection(db, "pedidos"), {
@@ -5721,9 +5832,10 @@ window.submitCheckout = async () => {
             clienteNumero: phone,
             tipo: currentCheckoutItem.isRenewal ? 'renovacion' : (currentCheckoutItem.type || 'Servicio'),
             plataforma: currentCheckoutItem.platform,
-            basePlatform: bp,
-            saleType: st,
-            months: mo,
+            basePlatform: stockPayload.basePlatform,
+            saleType: stockPayload.saleType,
+            months: stockPayload.months,
+            itemsDetalle: stockPayload.itemsDetalle,
             precio: currentCheckoutItem.price,
             comprobanteUrl: comprobanteUrl,
             requiereInvitacion: currentCheckoutItem.requiresInvite || false,
@@ -6108,6 +6220,124 @@ window.deleteInventoryAccount = async (id) => {
    MÓDULO DE VENTAS PENDIENTES (COMBOS Y ENTREGAS)
 ========================================== */
 
+function escapeDispatchHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatInventoryOptionLabel(acc, isRuleMatch = false) {
+    const prefix = isRuleMatch ? '★ ' : '';
+    const monthsVal = parseInt(acc.months, 10) || 1;
+    const monthsTag = monthsVal > 1 ? ` · ${monthsVal}M` : '';
+    const st = normalizeSaleTypeValue(acc.type);
+    const profTag = st === 'Perfil' && acc.profile ? ` (P: ${acc.profile})` : '';
+    return `${prefix}[${acc.platform} - ${acc.type}${monthsTag}] ${acc.email}${profTag}`;
+}
+
+function buildRuleSelectOptionsHtml(detail, freeInventory, selectedId = '') {
+    const matchingAccounts = findMatchingInventoryAccounts(detail, freeInventory);
+    const matchingIds = new Set(matchingAccounts.map(a => a.id));
+    const otherAccounts = (freeInventory || []).filter(a => !matchingIds.has(a.id));
+
+    let html = `<option value="">-- Selecciona una cuenta para entregar --</option>`;
+
+    matchingAccounts.forEach(acc => {
+        const selAttr = selectedId && acc.id === selectedId ? ' selected' : '';
+        html += `<option value="${escapeDispatchHtml(acc.id)}"${selAttr}>${escapeDispatchHtml(formatInventoryOptionLabel(acc, true))}</option>`;
+    });
+
+    if (otherAccounts.length > 0) {
+        html += `<optgroup label="Otras cuentas disponibles">`;
+        otherAccounts.forEach(acc => {
+            const selAttr = selectedId && acc.id === selectedId ? ' selected' : '';
+            html += `<option value="${escapeDispatchHtml(acc.id)}"${selAttr}>${escapeDispatchHtml(formatInventoryOptionLabel(acc, false))}</option>`;
+        });
+        html += `</optgroup>`;
+    }
+
+    return { html, matchingAccounts };
+}
+
+function buildDispatchItemsForOrder(pedido, stockRules) {
+    if (Array.isArray(pedido.itemsDetalle) && pedido.itemsDetalle.length > 0) {
+        return pedido.itemsDetalle.map(raw => {
+            const matchedRule = findMatchingStockRule(stockRules, {
+                productId: raw.productId || null,
+                tabName: raw.tabName || 'General',
+                variantName: raw.variantName || '',
+                basePlatform: raw.basePlatform || raw.platform,
+                saleType: raw.saleType || 'Perfil',
+                months: raw.months || 1
+            });
+            return {
+                productId: raw.productId || null,
+                platform: raw.platform || raw.basePlatform || '',
+                basePlatform: matchedRule ? matchedRule.basePlatform : (raw.basePlatform || raw.platform || ''),
+                tabName: raw.tabName || 'General',
+                variantName: raw.variantName || '',
+                saleType: matchedRule ? matchedRule.saleType : normalizeSaleTypeValue(raw.saleType),
+                months: matchedRule ? matchedRule.months : (parseInt(raw.months, 10) || 1),
+                price: Number(raw.price || 0)
+            };
+        });
+    }
+
+    // Compatibilidad hacia atrás para pedidos antiguos sin itemsDetalle
+    const rawPlatStr = String(pedido.plataforma || '').trim();
+    if (!pedido.basePlatform && rawPlatStr.includes(' + ')) {
+        return rawPlatStr.split(' + ').map(part => {
+            const cleanName = part.trim().replace(/\s*\([^)]*\)\s*$/, '');
+            const st = normalizeSaleTypeValue(pedido.saleType || part);
+            const mo = parseInt(pedido.months, 10) || parseMonthsFromText(part);
+            const matchedRule = findMatchingStockRule(stockRules, {
+                productId: null,
+                tabName: 'General',
+                variantName: '',
+                basePlatform: cleanName,
+                saleType: st,
+                months: mo
+            });
+            return {
+                productId: null,
+                platform: part.trim(),
+                basePlatform: matchedRule ? matchedRule.basePlatform : cleanName,
+                tabName: 'General',
+                variantName: '',
+                saleType: matchedRule ? matchedRule.saleType : st,
+                months: matchedRule ? matchedRule.months : mo,
+                price: 0
+            };
+        });
+    }
+
+    const legacyBase = pedido.basePlatform || rawPlatStr.replace(/\s*\([^)]*\)\s*$/, '');
+    const legacyType = normalizeSaleTypeValue(pedido.saleType || rawPlatStr);
+    const legacyMonths = parseInt(pedido.months, 10) || parseMonthsFromText(rawPlatStr);
+    const matchedRule = findMatchingStockRule(stockRules, {
+        productId: null,
+        tabName: 'General',
+        variantName: '',
+        basePlatform: legacyBase,
+        saleType: legacyType,
+        months: legacyMonths
+    });
+
+    return [{
+        productId: null,
+        platform: rawPlatStr || legacyBase,
+        basePlatform: matchedRule ? matchedRule.basePlatform : legacyBase,
+        tabName: 'General',
+        variantName: '',
+        saleType: matchedRule ? matchedRule.saleType : legacyType,
+        months: matchedRule ? matchedRule.months : legacyMonths,
+        price: Number(pedido.precio || 0)
+    }];
+}
+
 // 1. Abrir modal y cargar los pedidos desde Firebase
 window.openPedidosModal = async () => {
     window.closeModals(false);
@@ -6125,11 +6355,12 @@ window.openPedidosModal = async () => {
 
         list.innerHTML = '';
 
-        // 1. Obtener Cuentas libres (para compras normales)
+        // 1. Obtener Cuentas libres (para compras normales) y reglas vinculadas
         const inventarioLimpio = (currentUserData.inventory || []).filter(i => i.status === 'libre');
+        const stockRules = currentUserData.storeStockRules || {};
         window.opcionesCuentasGlobal = `<option value="">-- Selecciona una cuenta para entregar --</option>`;
         inventarioLimpio.forEach(acc => {
-            window.opcionesCuentasGlobal += `<option value="${acc.id}">[${acc.platform} - ${acc.type}] ${acc.email} ${acc.type === 'Perfil' ? '(P: ' + acc.profile + ')' : ''}</option>`;
+            window.opcionesCuentasGlobal += `<option value="${escapeDispatchHtml(acc.id)}">${escapeDispatchHtml(formatInventoryOptionLabel(acc, false))}</option>`;
         });
 
         // 2. Obtener Matrices (para compras por invitación)
@@ -6138,7 +6369,7 @@ window.openPedidosModal = async () => {
         let opcionesMatricesGlobal = `<option value="">-- Elige la Cuenta Matriz --</option>`;
         snapMat.forEach(d => {
             const m = d.data();
-            opcionesMatricesGlobal += `<option value="${d.id}">[${m.platform}] ${m.email}</option>`;
+            opcionesMatricesGlobal += `<option value="${escapeDispatchHtml(d.id)}">[${escapeDispatchHtml(m.platform)}] ${escapeDispatchHtml(m.email)}</option>`;
         });
 
         snapshot.forEach(docSnap => {
@@ -6163,9 +6394,9 @@ window.openPedidosModal = async () => {
             } else {
                 if (pedido.requiereInvitacion) {
                     dynamicControls = `
-                        <p style="font-size: 13px; color: var(--mac-orange); font-weight: bold; margin-bottom:10px; background: rgba(255, 149, 0, 0.1); padding: 8px; border-radius: 6px;"><i class='bx bx-envelope'></i> Correo cliente: ${pedido.clienteCorreo}</p>
+                        <p style="font-size: 13px; color: var(--mac-orange); font-weight: bold; margin-bottom:10px; background: rgba(255, 149, 0, 0.1); padding: 8px; border-radius: 6px;"><i class='bx bx-envelope'></i> Correo cliente: ${escapeDispatchHtml(pedido.clienteCorreo)}</p>
                         <label style="font-size: 11px; font-weight:bold; color:var(--mac-text-secondary);">¿En qué Matriz vas a guardar este registro?</label>
-                        <div id="cuentas_container_${pId}">
+                        <div id="cuentas_container_${pId}" data-default-months="${parseInt(pedido.months, 10) || 1}">
                             <select class="select_matriz_${pId}" style="width:100%; margin-bottom:5px; padding:8px; border-radius:6px; background:var(--mac-surface); color:var(--mac-text-main); border:1px solid var(--mac-border);">
                                 ${opcionesMatricesGlobal}
                             </select>
@@ -6176,14 +6407,75 @@ window.openPedidosModal = async () => {
                         <i class='bx bx-check-shield'></i> Aprobar y Entregar Automático
                     </button>`;
                 } else {
+                    const dispatchItems = buildDispatchItemsForOrder(pedido, stockRules);
+                    const isComboOrder = dispatchItems.length > 1;
+                    const usedPreselectIds = new Set();
+                    const defaultMonths = parseInt(pedido.months || dispatchItems[0]?.months, 10) || 1;
+                    let dispatchRowsHtml = '';
+
+                    dispatchItems.forEach((itemDetail, idx) => {
+                        const ruleBadge = formatDispatchRuleBadge(itemDetail);
+                        const allMatching = findMatchingInventoryAccounts(itemDetail, inventarioLimpio);
+                        const preselected = allMatching.find(acc => !usedPreselectIds.has(acc.id)) || null;
+                        if (preselected) usedPreselectIds.add(preselected.id);
+
+                        const { html: selectOptionsHtml } = buildRuleSelectOptionsHtml(
+                            itemDetail,
+                            inventarioLimpio,
+                            preselected ? preselected.id : ''
+                        );
+
+                        let statusPillHtml = '';
+                        let missingAlertHtml = '';
+                        if (preselected) {
+                            statusPillHtml = `<span class="dispatch-match-pill is-ready"><i class='bx bx-check-circle'></i> Auto (${allMatching.length} disp.)</span>`;
+                        } else if (allMatching.length === 0) {
+                            statusPillHtml = `<span class="dispatch-match-pill is-missing"><i class='bx bx-error-circle'></i> Sin stock</span>`;
+                            missingAlertHtml = `
+                                <div class="dispatch-missing-alert">
+                                    <i class='bx bx-error-circle'></i>
+                                    <span>Sin cuentas libres en inventario para <b>${escapeDispatchHtml(ruleBadge)}</b>. Puedes elegir otra cuenta manualmente.</span>
+                                </div>
+                            `;
+                        } else {
+                            statusPillHtml = `<span class="dispatch-match-pill is-missing"><i class='bx bx-error-circle'></i> Stock repetido</span>`;
+                            missingAlertHtml = `
+                                <div class="dispatch-missing-alert">
+                                    <i class='bx bx-error-circle'></i>
+                                    <span>Solo hay ${allMatching.length} cuenta(s) libre(s) para <b>${escapeDispatchHtml(ruleBadge)}</b> y ya se asignó arriba. Agrega otra o elige manualmente.</span>
+                                </div>
+                            `;
+                        }
+
+                        const itemTitle = isComboOrder
+                            ? `Ítem ${idx + 1}: ${itemDetail.platform || itemDetail.basePlatform}`
+                            : `${itemDetail.platform || itemDetail.basePlatform}`;
+
+                        dispatchRowsHtml += `
+                            <div class="dispatch-item-box">
+                                <div class="dispatch-item-header">
+                                    <div class="dispatch-item-title-wrap">
+                                        <span class="dispatch-item-title">${escapeDispatchHtml(itemTitle)}</span>
+                                        <span class="dispatch-rule-badge">${escapeDispatchHtml(ruleBadge)}</span>
+                                    </div>
+                                    ${statusPillHtml}
+                                </div>
+                                <select class="select_acc_${pId} dispatch-select" data-item-index="${idx}">
+                                    ${selectOptionsHtml}
+                                </select>
+                                ${missingAlertHtml}
+                            </div>
+                        `;
+                    });
+
                     dynamicControls = `
-                        <label style="font-size: 11px; font-weight:bold; color:var(--mac-text-secondary);">Elige qué cuenta(s) despachar:</label>
-                        <div id="cuentas_container_${pId}">
-                            <select class="select_acc_${pId}" style="width:100%; margin-bottom:5px; padding:8px; border-radius:6px; background:var(--mac-surface); color:var(--mac-text-main); border:1px solid var(--mac-border);">
-                                ${window.opcionesCuentasGlobal}
-                            </select>
+                        <label style="font-size: 11px; font-weight:bold; color:var(--mac-text-secondary);">
+                            ${isComboOrder ? `Despacho del Combo (${dispatchItems.length} cuentas):` : 'Cuenta asignada según regla de stock:'}
+                        </label>
+                        <div id="cuentas_container_${pId}" class="dispatch-items-container" data-default-months="${defaultMonths}">
+                            ${dispatchRowsHtml}
                         </div>
-                        <button class="action-btn" style="color:var(--mac-blue); font-size:12px; margin-bottom:12px; font-weight:bold; background:transparent; border:none; padding:0; cursor:pointer;" onclick="window.addSelectToPedido('${pId}')">
+                        <button type="button" class="action-btn dispatch-add-extra-btn" onclick="window.addSelectToPedido('${pId}')">
                             + Añadir otra cuenta al despacho
                         </button>
                     `;
@@ -6251,11 +6543,18 @@ window.openPedidosModal = async () => {
 
 window.addSelectToPedido = (pId) => {
     const container = document.getElementById(`cuentas_container_${pId}`);
-    const select = document.createElement('select');
-    select.className = `select_acc_${pId}`;
-    select.style.cssText = "width:100%; margin-bottom:5px; padding:8px; border-radius:6px; background:var(--mac-surface); color:var(--mac-text-main); border:1px solid var(--mac-border);";
-    select.innerHTML = window.opcionesCuentasGlobal;
-    container.appendChild(select);
+    if (!container) return;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'dispatch-extra-row';
+    wrapper.innerHTML = `
+        <select class="select_acc_${pId} dispatch-select">
+            ${window.opcionesCuentasGlobal}
+        </select>
+        <button type="button" class="dispatch-remove-extra-btn" title="Quitar cuenta adicional" onclick="this.parentElement.remove()">
+            <i class='bx bx-x'></i>
+        </button>
+    `;
+    container.appendChild(wrapper);
 };
 
 // 2. Rechazar (Eliminar el ticket)
@@ -6308,8 +6607,12 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         const selects = document.querySelectorAll(`.select_acc_${pedidoId}`);
         cuentasIds = Array.from(selects).map(s => s.value).filter(val => val !== "");
         if (cuentasIds.length === 0) return window.showNotification("⚠️ Debes seleccionar al menos una cuenta del inventario para entregar.");
+        if (new Set(cuentasIds).size !== cuentasIds.length) {
+            return window.showNotification("⚠️ Seleccionaste la misma cuenta más de una vez en este despacho. Elige una cuenta distinta por ítem.");
+        }
     }
 
+    const defaultMonths = parseInt(document.getElementById(`cuentas_container_${pedidoId}`)?.dataset?.defaultMonths, 10) || 1;
     const precioTotal = parseFloat(document.getElementById(`precio_venta_${pedidoId}`).value) || 0;
     window._selectedDeliveryMode = 'credenciales';
     const displayCreds = requiereInvitacion ? 'none' : 'flex';
@@ -6324,7 +6627,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 <div style="background: var(--mac-bg); padding: 12px 15px; border-radius: 12px; border: 1px dashed var(--mac-border); display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                     <label style="font-size: 13px; font-weight: bold; color: var(--mac-text-main); margin: 0;">¿Por cuántos meses pagó?</label>
                     <div style="display: flex; align-items: center; gap: 8px;">
-                        <input type="number" id="swal-meses-venta" value="1" min="1" style="width: 55px; text-align: center; font-size: 16px; font-weight: bold; padding: 6px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); outline: none;">
+                        <input type="number" id="swal-meses-venta" value="${defaultMonths}" min="1" style="width: 55px; text-align: center; font-size: 16px; font-weight: bold; padding: 6px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); outline: none;">
                         <span style="font-size: 13px; color: var(--mac-text-secondary); font-weight: bold;">Mes(es)</span>
                     </div>
                 </div>
@@ -6505,7 +6808,14 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 const profileVal = cuenta.profile || "1";
                 const pinVal = cuenta.pin || "N/A";
 
-                multiAccCombo[cuenta.platform] = {
+                let multiPlatKey = cuenta.platform;
+                if (multiAccCombo[multiPlatKey]) {
+                    let suffixIdx = 2;
+                    while (multiAccCombo[`${cuenta.platform} (${suffixIdx})`]) suffixIdx++;
+                    multiPlatKey = `${cuenta.platform} (${suffixIdx})`;
+                }
+
+                multiAccCombo[multiPlatKey] = {
                     ...window.getDefaultAccData(),
                     email: cuenta.email || '',
                     password: cuenta.pass || '',
@@ -10613,31 +10923,24 @@ window.addToCartWithOptions = (itemId) => {
 
     const tabName = selectedOpt.tabName || 'General';
     const variantName = selectedOpt.variantName || selectedOpt.label || '';
+    const rules = getActiveStoreStockRules(false);
+    const resolved = resolveOrderItemDetail({
+        ...originalItem,
+        productId: originalItem.id,
+        price: selectedOpt.price,
+        tabName,
+        variantName,
+        label: selectedOpt.label || variantName
+    }, rules);
 
     const cartItem = { ...originalItem };
+    cartItem.productId = originalItem.id;
+    cartItem.tabName = tabName;
+    cartItem.variantName = variantName;
     cartItem.price = selectedOpt.price;
-
-    cartItem.basePlatform = originalItem.platform;
-    let t = 'Perfil';
-    if (cartItem.type === 'Completa' || cartItem.platform.toLowerCase().includes('completa') || (selectedOpt.label && selectedOpt.label.toLowerCase().includes('completa'))) t = 'Completa';
-    let m = 1;
-    const match = (selectedOpt.label || '').match(/(\d+)\s*mes/i);
-    if (match) m = parseInt(match[1]);
-    cartItem.saleType = t;
-    cartItem.months = m;
-
-    const rules = (window.currentUserData && window.currentUserData.storeStockRules) || (window.publicStoreDataCache && window.publicStoreDataCache.storeStockRules) || {};
-    for (const [key, rule] of Object.entries(rules)) {
-        if (rule && rule.productId === itemId && rule.tabName === tabName && rule.variantName === variantName) {
-            const parts = key.split('_');
-            if (parts.length >= 3) {
-                cartItem.basePlatform = parts[0];
-                cartItem.saleType = parts[1];
-                cartItem.months = parseInt(parts[2]) || 1;
-            }
-            break;
-        }
-    }
+    cartItem.basePlatform = resolved ? resolved.basePlatform : originalItem.platform;
+    cartItem.saleType = resolved ? resolved.saleType : normalizeSaleTypeValue(cartItem.type || variantName);
+    cartItem.months = resolved ? resolved.months : parseMonthsFromText(tabName, variantName, selectedOpt.label);
 
     if (selectedOpt.label && selectedOpt.label !== '1 Mes') {
         cartItem.platform = `${originalItem.platform} (${selectedOpt.label})`;
