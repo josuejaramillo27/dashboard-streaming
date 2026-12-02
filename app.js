@@ -506,6 +506,9 @@ window.doLogout = async () => {
     sessionStorage.removeItem('agc_user_data');
     if (document.getElementById('aiFloatingBtn')) document.getElementById('aiFloatingBtn').style.display = 'none';
     clients = []; currentUser = null; currentUserData = null; document.getElementById('tableBody').innerHTML = ''; showView('authView'); window.showLogin();
+    if (typeof window.setPendingOrdersBellBadgeState === 'function') {
+        window.setPendingOrdersBellBadgeState(false, 0);
+    }
     try { await signOut(auth); window.showNotification("Sesión cerrada"); } catch (e) { console.error(e); }
 };
 
@@ -2440,6 +2443,9 @@ async function loadUserClients() {
         window.renderTable();
         document.getElementById('tableLoader').style.display = 'none';
         document.getElementById('mainTable').style.display = 'table';
+        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
     } catch (e) {
         window.showNotification("Error leyendo clientes: " + e.message);
         console.error(e);
@@ -5774,6 +5780,292 @@ window.iniciarPagoAutomatico = async (metodo) => {
     }
 };
 
+function deductDeliveredAccountsFromStock(stockList, cuentasEntregar) {
+    let stock = Array.isArray(stockList) ? [...stockList] : [];
+    for (const cuenta of (cuentasEntregar || [])) {
+        const cuentaEmailNorm = (cuenta.email || '').trim().toLowerCase();
+        const cuentaPlatNorm = (cuenta.platform || '').trim().toLowerCase();
+        const cuentaProfNorm = window.normalizeProfileNumber ? window.normalizeProfileNumber(cuenta.profile) : String(cuenta.profile || '').trim();
+        const isCuentaCompleta = cuenta.type === 'Completa';
+
+        stock = stock.filter(item => {
+            if (item.id === cuenta.id) return false;
+            const itemEmailNorm = (item.email || '').trim().toLowerCase();
+            const itemPlatNorm = (item.platform || '').trim().toLowerCase();
+            const itemProfNorm = window.normalizeProfileNumber ? window.normalizeProfileNumber(item.profile) : String(item.profile || '').trim();
+            const isItemCompleta = item.type === 'Completa';
+
+            if (itemEmailNorm && cuentaEmailNorm && itemEmailNorm === cuentaEmailNorm && itemPlatNorm === cuentaPlatNorm) {
+                if (isCuentaCompleta || isItemCompleta || itemProfNorm === cuentaProfNorm) {
+                    return false;
+                }
+            }
+            return true;
+        });
+    }
+    return stock;
+}
+
+async function resolveOrAssignPortalCodeForClient(vendedorId, numeroLimpio) {
+    let generatedPortalCode = Math.random().toString(36).substring(2, 6).toUpperCase();
+    let existingWithoutCodeIds = [];
+
+    try {
+        const qCli = query(collection(db, "clients"), where("userId", "==", vendedorId));
+        const snapCli = await getDocs(qCli);
+        snapCli.forEach(d => {
+            const c = d.data();
+            const dbPhone = c.phone ? c.phone.replace(/[^\d]/g, '') : '';
+            if (dbPhone && numeroLimpio && (dbPhone === numeroLimpio || dbPhone.endsWith(numeroLimpio) || numeroLimpio.endsWith(dbPhone))) {
+                if (c.portalCode) {
+                    generatedPortalCode = c.portalCode;
+                } else {
+                    existingWithoutCodeIds.push(d.id);
+                }
+            }
+        });
+        for (const existingId of existingWithoutCodeIds) {
+            await updateDoc(doc(db, "clients", existingId), { portalCode: generatedPortalCode });
+        }
+    } catch (errCode) {
+        console.warn("No se pudo consultar portalCode previo:", errCode);
+    }
+
+    return generatedPortalCode;
+}
+
+async function executeOcrAutoApprovedRenewal({ vendedorId, dataTienda, checkoutItem, name, phone, monthsToAdd }) {
+    if (!checkoutItem?.clientId) return { ok: false, reason: 'missing_client_id' };
+
+    const clientRef = doc(db, "clients", checkoutItem.clientId);
+    const clientSnap = await getDoc(clientRef);
+    if (!clientSnap.exists()) return { ok: false, reason: 'client_not_found' };
+
+    const c = clientSnap.data();
+    let baseDate = new Date();
+    if (c.date && /^\d{4}-\d{2}-\d{2}$/.test(c.date)) {
+        const [year, month, day] = c.date.split('-').map(Number);
+        const parsed = new Date(year, month - 1, day);
+        if (!Number.isNaN(parsed.getTime())) baseDate = parsed;
+    }
+
+    const meses = parseInt(monthsToAdd || checkoutItem.months, 10) || 1;
+    const fechaNueva = new Date(baseDate);
+    if (checkoutItem.renewType === '30d') {
+        fechaNueva.setDate(fechaNueva.getDate() + (30 * meses));
+    } else {
+        fechaNueva.setMonth(fechaNueva.getMonth() + meses);
+    }
+
+    const strFirebase = `${fechaNueva.getFullYear()}-${String(fechaNueva.getMonth() + 1).padStart(2, '0')}-${String(fechaNueva.getDate()).padStart(2, '0')}`;
+    const nuevaFechaBonita = fechaNueva.toLocaleDateString('es-ES');
+    const nuevasRenovaciones = (c.renovations || 0) + 1;
+
+    await updateDoc(clientRef, {
+        date: strFirebase,
+        renovations: nuevasRenovaciones
+    });
+
+    const sellerSnap = await getDoc(doc(db, "users", vendedorId));
+    const sellerData = sellerSnap.exists() ? { uid: vendedorId, ...sellerSnap.data() } : { uid: vendedorId, ...(dataTienda || {}) };
+    const plan = (sellerData.plan_actual || 'demo').toLowerCase();
+
+    if (plan === 'pro' || plan === 'elite') {
+        const baseMsg = sellerData.waRenewMessage || defaultWaRenovacion;
+        const finalMsg = window.applyWaVariables(baseMsg, {
+            userData: sellerData,
+            uid: vendedorId,
+            nombre: c.name || name,
+            plataforma: checkoutItem.platform,
+            fecha: nuevaFechaBonita,
+            precio: Number(checkoutItem.price || 0).toFixed(2),
+            moneda: sellerData.currency || dataTienda?.currency || 'S/',
+            numero: c.phone || phone,
+            codigo: c.portalCode || 'N/A'
+        });
+
+        fetch('https://bot.panelagc.com/api/confirmar-renovacion', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                distribuidorId: vendedorId,
+                numeroCliente: c.phone || phone,
+                plataforma: checkoutItem.platform,
+                nuevaFecha: nuevaFechaBonita,
+                mensajeRenovacion: finalMsg
+            })
+        }).catch(err => console.error("Error enviando renovación automática OCR al bot:", err));
+    }
+
+    return { ok: true, nuevaFechaBonita };
+}
+
+async function executeOcrAutoApprovedSale({ vendedorId, dataTienda, checkoutItem, stockPayload, name, phone }) {
+    const userRef = doc(db, "users", vendedorId);
+    const freshUserSnap = await getDoc(userRef);
+    const sellerData = freshUserSnap.exists() ? { uid: vendedorId, ...freshUserSnap.data() } : { uid: vendedorId, ...(dataTienda || {}) };
+
+    const stock = Array.isArray(sellerData.inventory) ? [...sellerData.inventory] : [];
+    const freeInventory = stock.filter(i => i.status === 'libre');
+    const itemsDetalle = Array.isArray(stockPayload?.itemsDetalle) ? stockPayload.itemsDetalle : [];
+    if (itemsDetalle.length === 0) return { ok: false, reason: 'no_items' };
+
+    const usedIds = new Set();
+    const cuentasEntregar = [];
+
+    for (const detail of itemsDetalle) {
+        const availablePool = freeInventory.filter(acc => !usedIds.has(acc.id));
+        const matches = findMatchingInventoryAccounts(detail, availablePool);
+        const picked = matches[0] || null;
+        if (!picked) {
+            return { ok: false, reason: 'missing_stock', missingPlatform: detail.basePlatform || detail.platform };
+        }
+        usedIds.add(picked.id);
+        cuentasEntregar.push({ ...picked, _detailMonths: parseInt(detail.months, 10) || 1 });
+    }
+
+    const updatedStock = deductDeliveredAccountsFromStock(stock, cuentasEntregar);
+    const mesesContratados = parseInt(stockPayload?.months || itemsDetalle[0]?.months, 10) || 1;
+    const h = new Date();
+    h.setDate(h.getDate() + (mesesContratados * 30));
+    const dateFirebase = `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}`;
+    const dateWhatsApp = h.toLocaleDateString('es-ES');
+
+    const numeroLimpio = phone.replace(/[^\d]/g, '');
+    const numeroBonito = "+" + numeroLimpio;
+    const rulesDB = sellerData.platformRules || {};
+    const generatedPortalCode = await resolveOrAssignPortalCodeForClient(vendedorId, numeroLimpio);
+
+    const plataformasEntregadasStr = cuentasEntregar.map(c => c.platform).join(', ');
+    const multiAccCombo = {};
+
+    for (const cuenta of cuentasEntregar) {
+        const saleTypeVal = cuenta.type === 'Completa' ? 'Cuenta Completa' : 'Perfil';
+        const profileVal = cuenta.profile || "1";
+        const pinVal = cuenta.pin || "N/A";
+
+        let multiPlatKey = cuenta.platform;
+        if (multiAccCombo[multiPlatKey]) {
+            let suffixIdx = 2;
+            while (multiAccCombo[`${cuenta.platform} (${suffixIdx})`]) suffixIdx++;
+            multiPlatKey = `${cuenta.platform} (${suffixIdx})`;
+        }
+
+        multiAccCombo[multiPlatKey] = {
+            ...window.getDefaultAccData(),
+            email: cuenta.email || '',
+            password: cuenta.pass || '',
+            profile: profileVal,
+            pin: pinVal,
+            saleType: saleTypeVal,
+            units: 1,
+            months: cuenta._detailMonths || mesesContratados,
+            masterAccountId: null,
+            inventoryId: cuenta.id
+        };
+
+        cuenta.rules = rulesDB[cuenta.platform] || "Uso personal, no modificar los datos de acceso.";
+    }
+
+    const cuentaPrincipal = cuentasEntregar[0];
+    const precioTotal = Number(checkoutItem.price || 0);
+    const finalClientName = (name && name.trim()) ? name.trim() : "Cliente Nuevo";
+    const colorElegido = Array.isArray(macPalette) && macPalette.length > 0
+        ? macPalette[Math.floor(Math.random() * macPalette.length)]
+        : '#007AFF';
+
+    await addDoc(collection(db, "clients"), {
+        userId: vendedorId,
+        name: finalClientName,
+        phone: numeroBonito,
+        platform: plataformasEntregadasStr,
+        accountSaleType: cuentaPrincipal.type === 'Completa' ? 'Cuenta Completa' : 'Perfil',
+        accountEmail: cuentaPrincipal.email || '',
+        accountPassword: cuentaPrincipal.pass || '',
+        accountPin: cuentaPrincipal.pin || "N/A",
+        accountProfile: cuentaPrincipal.profile || "1",
+        accountUnits: 1,
+        accountMonths: mesesContratados,
+        cost: 0,
+        price: precioTotal,
+        date: dateFirebase,
+        linkedMasterId: null,
+        multiAccounts: multiAccCombo,
+        portalCode: generatedPortalCode,
+        archived: false,
+        color: colorElegido
+    });
+
+    const newSalesCount = (sellerData.storeSalesCount || 0) + 1;
+    const newRevenue = (sellerData.storeRevenue || 0) + precioTotal;
+    await updateDoc(userRef, {
+        inventory: updatedStock,
+        storeSalesCount: newSalesCount,
+        storeRevenue: newRevenue
+    });
+
+    if (window.publicStoreDataCache && window.publicStoreDataCache.uid === vendedorId) {
+        window.publicStoreDataCache.inventory = updatedStock;
+        window.publicStoreDataCache.storeSalesCount = newSalesCount;
+        window.publicStoreDataCache.storeRevenue = newRevenue;
+    }
+    if (currentUser && currentUser.uid === vendedorId && currentUserData) {
+        currentUserData.inventory = updatedStock;
+        currentUserData.storeSalesCount = newSalesCount;
+        currentUserData.storeRevenue = newRevenue;
+    }
+
+    const plan = (sellerData.plan_actual || 'demo').toLowerCase();
+    if (plan === 'pro' || plan === 'elite') {
+        let bloqueCuentas = "";
+        cuentasEntregar.forEach((c, index) => {
+            bloqueCuentas += `\n🍿 *CUENTA ${index + 1}: ${c.platform}*\n`;
+            bloqueCuentas += `📧 *Correo:* ${c.email || '-'}\n`;
+            bloqueCuentas += `🔑 *Clave:* ${c.pass || '-'}\n`;
+            bloqueCuentas += `👤 *Perfil:* ${c.profile || '1'}\n`;
+            bloqueCuentas += `📌 *PIN:* ${c.pin || 'N/A'}\n`;
+            bloqueCuentas += `⚠️ *Reglas:* ${c.rules}\n`;
+        });
+
+        let templateMsg = sellerData.waDeliveryMessage || `🎉 *¡Gracias por tu compra!*\n\nAquí tienes los datos de tus cuentas:\n{bloqueCuentas}\n📅 *Vence el:* {fecha}\n\n¡Que disfrutes el contenido! 🍿`;
+        if (!templateMsg.includes('{bloqueCuentas}')) {
+            templateMsg = `🎉 *¡Gracias por tu compra!*\n\nAquí tienes los datos de tus cuentas:\n{bloqueCuentas}\n📅 *Vence el:* {fecha}\n\n¡Que disfrutes el contenido! 🍿`;
+        }
+
+        const textoFinal = window.applyWaVariables(templateMsg, {
+            userData: sellerData,
+            uid: vendedorId,
+            nombre: finalClientName,
+            plataforma: plataformasEntregadasStr,
+            bloqueCuentas: bloqueCuentas,
+            fecha: dateWhatsApp,
+            precio: precioTotal ? precioTotal.toFixed(2) : '',
+            moneda: sellerData.currency || dataTienda?.currency || 'S/',
+            correo: cuentasEntregar[0]?.email || '-',
+            pass: cuentasEntregar[0]?.pass || '-',
+            profile: cuentasEntregar[0]?.profile || '1',
+            pin: cuentasEntregar[0]?.pin || 'N/A',
+            reglas: cuentasEntregar[0]?.rules || '',
+            numero: numeroBonito,
+            codigo: generatedPortalCode
+        });
+
+        fetch('https://bot.panelagc.com/api/entregar-cuenta', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                distribuidorId: vendedorId,
+                numeroCliente: numeroLimpio + '@s.whatsapp.net',
+                cuentas: cuentasEntregar.map(({ _detailMonths, ...accClean }) => accClean),
+                fechaVencimiento: dateWhatsApp,
+                mensajeEntrega: textoFinal
+            })
+        }).catch(err => console.error("Error enviando entrega automática OCR al bot:", err));
+    }
+
+    return { ok: true, cuentasEntregar };
+}
+
 window.submitCheckout = async () => {
     const name = document.getElementById('checkoutClientName').value.trim();
     const phone = document.getElementById('checkoutPhone').value.trim();
@@ -5825,12 +6117,58 @@ window.submitCheckout = async () => {
         const stockPayload = buildOrderStockPayload(currentCheckoutItem, window.storeCart, rules);
         // -- FIN REVERSE LOOKUP --
 
-        await addDoc(collection(db, "pedidos"), {
+        const ocrResultSnapshot = window.currentCheckoutOcrResult || null;
+        const isOcrVerde = ocrResultSnapshot?.semaforo === 'VERDE';
+        const isRenewal = Boolean(currentCheckoutItem.isRenewal);
+        const canAutoDeliverSale = Boolean(!isRenewal && currentCheckoutItem.autoDeliver && !currentCheckoutItem.requiresInvite);
+
+        let ocrAutoApproved = false;
+        let ocrAutoMessage = null;
+
+        if (isOcrVerde) {
+            if (isRenewal) {
+                try {
+                    const resRenew = await executeOcrAutoApprovedRenewal({
+                        vendedorId,
+                        dataTienda: data,
+                        checkoutItem: currentCheckoutItem,
+                        name,
+                        phone,
+                        monthsToAdd: stockPayload.months
+                    });
+                    if (resRenew.ok) {
+                        ocrAutoApproved = true;
+                        ocrAutoMessage = "Se aprobó automáticamente la renovación, revisa si te llegó el pago.";
+                    }
+                } catch (errAutoRenew) {
+                    console.error("Error en auto-aprobación de renovación OCR:", errAutoRenew);
+                }
+            } else if (canAutoDeliverSale) {
+                try {
+                    const resSale = await executeOcrAutoApprovedSale({
+                        vendedorId,
+                        dataTienda: data,
+                        checkoutItem: currentCheckoutItem,
+                        stockPayload,
+                        name,
+                        phone
+                    });
+                    if (resSale.ok) {
+                        ocrAutoApproved = true;
+                        ocrAutoMessage = "Se aprobó automáticamente la venta, revisa si te llegó el pago.";
+                    }
+                } catch (errAutoSale) {
+                    console.error("Error en auto-aprobación de venta OCR:", errAutoSale);
+                }
+            }
+        }
+
+        const pedidoDocData = {
             vendedorId: vendedorId,
-            clienteId: currentCheckoutItem.isRenewal ? currentCheckoutItem.clientId : null,
+            clienteId: isRenewal ? currentCheckoutItem.clientId : null,
             clienteNombre: name,
             clienteNumero: phone,
-            tipo: currentCheckoutItem.isRenewal ? 'renovacion' : (currentCheckoutItem.type || 'Servicio'),
+            tipo: isRenewal ? 'renovacion' : (currentCheckoutItem.type || 'Servicio'),
             plataforma: currentCheckoutItem.platform,
             basePlatform: stockPayload.basePlatform,
             saleType: stockPayload.saleType,
@@ -5841,10 +6179,21 @@ window.submitCheckout = async () => {
             requiereInvitacion: currentCheckoutItem.requiresInvite || false,
             clienteCorreo: clienteCorreo,
             entregaAutomatica: currentCheckoutItem.autoDeliver || false,
-            ocrData: window.currentCheckoutOcrResult?.ocrData || null,
+            ocrData: ocrResultSnapshot?.ocrData || null,
             estado: 'pendiente',
             fecha: new Date().toISOString()
-        });
+        };
+
+        if (ocrAutoApproved) {
+            pedidoDocData.ocrAutoApproved = true;
+            pedidoDocData.ocrAutoMessage = ocrAutoMessage;
+        }
+
+        await addDoc(collection(db, "pedidos"), pedidoDocData);
+
+        if (currentUser && currentUser.uid === vendedorId && typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
 
         window.resetCheckoutOcrState();
 
@@ -5857,7 +6206,7 @@ window.submitCheckout = async () => {
                 plataforma: currentCheckoutItem.platform,
                 precio: currentCheckoutItem.price,
                 moneda: data.currency || 'S/',
-                tipo: currentCheckoutItem.isRenewal ? 'renovacion' : 'venta'
+                tipo: isRenewal ? 'renovacion' : 'venta'
             })
         }).catch(err => console.error("Error enviando alerta de venta:", err));
 
@@ -5874,10 +6223,17 @@ window.submitCheckout = async () => {
         const wsText = `Hola, acabo de pagar mi pedido en tu tienda web.\n\n*🛒 Producto:* ${currentCheckoutItem.platform}\n*💰 Total Pagado:* ${window.formatStorePrice(currentCheckoutItem.price)}\n*👤 A nombre de:* ${name}\n\nPor favor, verifica mi comprobante para entregarme el acceso.`;
         const waUrl = `https://wa.me/${vendedorNum}?text=${encodeURIComponent(wsText)}`;
 
+        const swalTitle = ocrAutoApproved ? '¡Pago Verificado Automáticamente!' : '¡Pago Enviado con Éxito!';
+        const swalHtml = ocrAutoApproved
+            ? (isRenewal
+                ? '<p style="font-size:14px; color:var(--mac-text-secondary);">Tu comprobante fue aprobado automáticamente y tu <b>renovación ya fue aplicada</b>. Si el vendedor tiene el bot activo, recibirás la confirmación por WhatsApp en instantes.</p>'
+                : '<p style="font-size:14px; color:var(--mac-text-secondary);">Tu comprobante fue aprobado automáticamente y tu pedido <b>ya fue procesado para entrega</b>. Recibirás los datos por WhatsApp o puedes escribir al vendedor.</p>')
+            : '<p style="font-size:14px; color:var(--mac-text-secondary);">Tu comprobante está en revisión. <b>Por favor, avísale al vendedor por WhatsApp</b> haciendo clic en el botón de abajo para agilizar tu entrega.</p>';
+
         Swal.fire({
             icon: 'success',
-            title: '¡Pago Enviado con Éxito!',
-            html: '<p style="font-size:14px; color:var(--mac-text-secondary);">Tu comprobante está en revisión. <b>Por favor, avísale al vendedor por WhatsApp</b> haciendo clic en el botón de abajo para agilizar tu entrega.</p>',
+            title: swalTitle,
+            html: swalHtml,
             confirmButtonText: '<i class="bx bxl-whatsapp" style="font-size:20px; vertical-align:middle;"></i> Avisar por WhatsApp',
             confirmButtonColor: '#25D366',
             showCancelButton: true,
@@ -6338,6 +6694,45 @@ function buildDispatchItemsForOrder(pedido, stockRules) {
     }];
 }
 
+window.setPendingOrdersBellBadgeState = (hasPending, count = 0) => {
+    const show = Boolean(hasPending);
+    const badgeIds = ['pedidosBadgeSidebar', 'pedidosBadgeBottomNav'];
+    badgeIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = show ? 'block' : 'none';
+        el.setAttribute('title', show ? `${count || '1+'} pedido(s) pendiente(s)` : '');
+    });
+};
+
+window.updatePendingOrdersBellBadge = async () => {
+    if (!currentUser || !currentUser.uid) {
+        window.setPendingOrdersBellBadgeState(false, 0);
+        return 0;
+    }
+
+    try {
+        const q = query(
+            collection(db, "pedidos"),
+            where("vendedorId", "==", currentUser.uid),
+            where("estado", "==", "pendiente")
+        );
+        let count = 0;
+        try {
+            const countSnap = await getCountFromServer(q);
+            count = countSnap.data().count || 0;
+        } catch (errCount) {
+            const snap = await getDocs(q);
+            count = snap.size || 0;
+        }
+        window.setPendingOrdersBellBadgeState(count > 0, count);
+        return count;
+    } catch (e) {
+        console.warn("No se pudo actualizar badge de pedidos pendientes:", e);
+        return 0;
+    }
+};
+
 // 1. Abrir modal y cargar los pedidos desde Firebase
 window.openPedidosModal = async () => {
     window.closeModals(false);
@@ -6347,6 +6742,8 @@ window.openPedidosModal = async () => {
     try {
         const q = query(collection(db, "pedidos"), where("vendedorId", "==", currentUser.uid), where("estado", "==", "pendiente"));
         const snapshot = await getDocs(q);
+
+        window.setPendingOrdersBellBadgeState(!snapshot.empty, snapshot.size || 0);
 
         if (snapshot.empty) {
             list.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); margin-top:20px;">No tienes ventas pendientes.</p>';
@@ -6381,7 +6778,12 @@ window.openPedidosModal = async () => {
             let dynamicControls = '';
             let btnAction = '';
 
-            if (pedido.tipo === 'renovacion') {
+            if (pedido.ocrAutoApproved === true) {
+                dynamicControls = '';
+                btnAction = `<button class="btn-primary" style="width:100%; background:var(--mac-green); border:none; padding:14px; font-size:14px; font-weight:bold;" onclick="window.confirmarRevisionPagoAuto('${pId}')">
+                    <i class='bx bx-check-double'></i> Confirmar Pago Recibido (Quitar de Pendientes)
+                </button>`;
+            } else if (pedido.tipo === 'renovacion') {
                 dynamicControls = `
                     <div style="background: rgba(0, 122, 255, 0.1); padding: 10px; border-radius: 8px; border: 1px dashed var(--mac-blue); margin-bottom: 10px; text-align: center;">
                         <span style="color: var(--mac-blue); font-weight: bold; font-size: 13px;"><i class='bx bx-refresh'></i> SOLICITUD DE RENOVACIÓN</span>
@@ -6485,6 +6887,23 @@ window.openPedidosModal = async () => {
                 }
             }
 
+            let autoApprovedBannerHtml = '';
+            if (pedido.ocrAutoApproved === true || pedido.ocrAutoMessage) {
+                const defaultAutoMsg = pedido.tipo === 'renovacion'
+                    ? 'Se aprobó automáticamente la renovación, revisa si te llegó el pago.'
+                    : 'Se aprobó automáticamente la venta, revisa si te llegó el pago.';
+                const autoMsgText = pedido.ocrAutoMessage || defaultAutoMsg;
+                autoApprovedBannerHtml = `
+                    <div class="pedido-auto-approved-banner">
+                        <i class='bx bx-check-shield'></i>
+                        <div class="pedido-auto-approved-text">
+                            <strong>Auto-aprobado con OCR</strong>
+                            <span>${escapeDispatchHtml(autoMsgText)}</span>
+                        </div>
+                    </div>
+                `;
+            }
+
             let ocrBadgeHtml = '';
             if (pedido.ocrData && pedido.ocrData.semaforo) {
                 const sem = pedido.ocrData.semaforo;
@@ -6524,6 +6943,7 @@ window.openPedidosModal = async () => {
                         </div>
                         <button class="action-btn btn-del" onclick="window.rechazarPedido('${pId}')" title="Rechazar y borrar"><i class='bx bx-trash'></i></button>
                     </div>
+                    ${autoApprovedBannerHtml}
                     ${dynamicControls}
                     <div>
                         <label style="font-size:11px; font-weight:bold; color:var(--mac-text-secondary); display:block; margin-bottom:4px;">Precio Final Cobrado:</label>
@@ -6557,13 +6977,33 @@ window.addSelectToPedido = (pId) => {
     container.appendChild(wrapper);
 };
 
-// 2. Rechazar (Eliminar el ticket)
+// 2. Confirmar pago revisado de pedido auto-aprobado por OCR (quitar de pendientes)
+window.confirmarRevisionPagoAuto = async (pedidoId) => {
+    try {
+        await updateDoc(doc(db, "pedidos", pedidoId), {
+            estado: "aprobado",
+            ocrPagoRevisadoAt: new Date().toISOString()
+        });
+        window.showNotification("✅ Pago confirmado y pedido movido de pendientes.");
+        await window.openPedidosModal();
+        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
+    } catch (e) {
+        window.showNotification("Error: " + e.message);
+    }
+};
+
+// 3. Rechazar (Eliminar el ticket)
 window.rechazarPedido = async (pedidoId) => {
     if (!confirm("¿Seguro que deseas rechazar y borrar este comprobante? No se enviará nada al cliente.")) return;
     try {
         await deleteDoc(doc(db, "pedidos", pedidoId));
         window.showNotification("🚫 Solicitud rechazada");
-        window.openPedidosModal();
+        await window.openPedidosModal();
+        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
     } catch (e) {
         window.showNotification("Error: " + e.message);
     }
@@ -6829,27 +7269,9 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 };
 
                 cuenta.rules = rulesDB[cuenta.platform] || "Uso personal, no modificar los datos de acceso.";
-
-                const cuentaEmailNorm = (cuenta.email || '').trim().toLowerCase();
-                const cuentaPlatNorm = (cuenta.platform || '').trim().toLowerCase();
-                const cuentaProfNorm = window.normalizeProfileNumber(cuenta.profile);
-                const isCuentaCompleta = cuenta.type === 'Completa';
-
-                stock = stock.filter(item => {
-                    if (item.id === cuenta.id) return false;
-                    const itemEmailNorm = (item.email || '').trim().toLowerCase();
-                    const itemPlatNorm = (item.platform || '').trim().toLowerCase();
-                    const itemProfNorm = window.normalizeProfileNumber(item.profile);
-                    const isItemCompleta = item.type === 'Completa';
-
-                    if (itemEmailNorm && cuentaEmailNorm && itemEmailNorm === cuentaEmailNorm && itemPlatNorm === cuentaPlatNorm) {
-                        if (isCuentaCompleta || isItemCompleta || itemProfNorm === cuentaProfNorm) {
-                            return false;
-                        }
-                    }
-                    return true;
-                });
             }
+
+            stock = deductDeliveredAccountsFromStock(stock, cuentasEntregar);
 
             // Creamos UN SOLO cliente con todas las plataformas del combo
             const cuentaPrincipal = cuentasEntregar[0];
@@ -6938,6 +7360,9 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         }
 
         await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
         // --- NUEVO: ACTUALIZAR ESTADÍSTICAS DE LA TIENDA TRAS LA VENTA ---
         try {
             const newSalesCount = (currentUserData.storeSalesCount || 0) + 1;
@@ -7111,6 +7536,9 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
 
             // 1. Desaparecemos el pedido
             await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
 
             // 2. Aplicamos la renovación al cliente
             const nuevasRenovaciones = (c.renovations || 0) + 1;

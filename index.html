@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=8">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1266,9 +1266,13 @@
                     onclick="window.navigateMobileSection('inventoryModal', this); return false;">
                     <i class='bx bx-box'></i> <span>Gestión de Inventario</span>
                 </a>
-                <a href="javascript:void(0)" class="sidebar-item" title="Ventas Pendientes"
+                <a href="javascript:void(0)" class="sidebar-item" id="sidebarPedidosLink" title="Ventas Pendientes"
                     onclick="window.navigateMobileSection('pedidosModal', this); return false;">
-                    <i class='bx bx-bell'></i> <span>Ventas / Renovaciones</span>
+                    <span class="bell-icon-badge-wrap">
+                        <i class='bx bx-bell'></i>
+                        <span id="pedidosBadgeSidebar" class="pending-bell-dot" style="display: none;" aria-hidden="true"></span>
+                    </span>
+                    <span>Ventas / Renovaciones</span>
                 </a>
                 <div style="margin: 15px 0; border-top: 1px solid var(--mac-border);"></div>
                 <a href="javascript:void(0)" class="sidebar-item" title="Finanzas y Metas"
@@ -2944,7 +2948,11 @@
             </button>
             <button type="button" class="nav-item" id="navPedidos" data-section="pedidosModal"
                 onclick="window.navigateMobileSection('pedidosModal')">
-                <i class='bx bx-bell'></i><span>Pedidos</span>
+                <span class="bell-icon-badge-wrap">
+                    <i class='bx bx-bell'></i>
+                    <span id="pedidosBadgeBottomNav" class="pending-bell-dot" style="display: none;" aria-hidden="true"></span>
+                </span>
+                <span>Pedidos</span>
             </button>
             <button type="button" class="nav-item" id="navInventario" data-section="inventoryModal"
                 onclick="window.navigateMobileSection('inventoryModal')">
@@ -4411,7 +4419,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=18"></script>
+    <script type="module" src="app.js?v=19"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

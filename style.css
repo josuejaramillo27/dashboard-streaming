@@ -5425,3 +5425,81 @@ body {
     text-align: left;
     width: fit-content;
 }
+
+/* =========================================================
+   AVISO OCR AUTO-APROBADO Y PUNTO ROJO EN CAMPANA DE PEDIDOS
+========================================================= */
+.pedido-auto-approved-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    background: rgba(52, 199, 89, 0.13);
+    border: 1px solid rgba(52, 199, 89, 0.42);
+    color: var(--mac-text-main);
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.pedido-auto-approved-banner i {
+    font-size: 19px;
+    color: var(--mac-green, #34C759);
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.pedido-auto-approved-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pedido-auto-approved-text strong {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--mac-green, #34C759);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.pedido-auto-approved-text span {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--mac-text-main);
+    line-height: 1.4;
+}
+
+.bell-icon-badge-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    flex-shrink: 0;
+    overflow: visible;
+}
+
+.pending-bell-dot {
+    position: absolute;
+    top: -2px;
+    right: -3px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #FF3B30;
+    border: 1.5px solid var(--mac-surface);
+    box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.25);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.bottom-nav .nav-item .bell-icon-badge-wrap .pending-bell-dot {
+    top: -1px;
+    right: -3px;
+}
+
+.sidebar-item.active .pending-bell-dot {
+    border-color: var(--mac-blue);
+}
