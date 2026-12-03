@@ -5471,9 +5471,19 @@ body {
     line-height: 1.4;
 }
 
+.sidebar-menu {
+    overflow-x: visible !important;
+}
+
+.sidebar-item,
+#sidebarPedidosLink {
+    overflow: visible;
+    position: relative;
+}
+
 .bell-icon-badge-wrap {
     position: relative;
-    display: inline-flex;
+    display: inline-flex !important;
     align-items: center;
     justify-content: center;
     line-height: 1;
@@ -5485,14 +5495,25 @@ body {
     position: absolute;
     top: -2px;
     right: -3px;
-    width: 9px;
-    height: 9px;
+    width: 10px;
+    height: 10px;
+    min-width: 10px;
+    min-height: 10px;
     border-radius: 50%;
     background: #FF3B30;
     border: 1.5px solid var(--mac-surface);
-    box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.25);
+    box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.28);
     pointer-events: none;
-    z-index: 2;
+    z-index: 3;
+}
+
+.dashboard-sidebar.collapsed #sidebarPedidosLink .bell-icon-badge-wrap {
+    display: inline-flex !important;
+}
+
+.dashboard-sidebar.collapsed #pedidosBadgeSidebar {
+    top: -1px;
+    right: -2px;
 }
 
 .bottom-nav .nav-item .bell-icon-badge-wrap .pending-bell-dot {

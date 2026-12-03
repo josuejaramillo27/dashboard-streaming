@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=9">
+    <link rel="stylesheet" href="style.css?v=10">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -272,7 +272,8 @@
                 justify-content: space-evenly;
                 /* Reparte el espacio equitativamente */
                 flex-grow: 1;
-                overflow: hidden;
+                overflow-x: visible;
+                overflow-y: auto;
                 padding-bottom: 20px;
             }
 
@@ -326,7 +327,7 @@
                 padding: 10px 0;
             }
 
-            .dashboard-sidebar.collapsed .sidebar-item span {
+            .dashboard-sidebar.collapsed .sidebar-item > span:not(.bell-icon-badge-wrap) {
                 display: none;
             }
 
@@ -809,7 +810,6 @@
                 display: flex !important;
                 align-items: center;
                 gap: 12px;
-                cursor: pointer;
                 padding: 5px;
                 max-width: 100%;
                 overflow: hidden;
@@ -1311,15 +1311,14 @@
                     style="margin-bottom: 20px; align-items: center; justify-content: space-between; display: flex; width: 100%;">
 
                     <!-- CABECERA ADAPTATIVA TIPO SPOTIFY (SOLO CELULAR) -->
-                    <div class="mobile-header-profile" onclick="window.toggleMobileMenu()"
-                        style="display: flex; align-items: center; gap: 12px; cursor: pointer; padding: 5px; max-width: 100%; overflow: hidden;">
+                    <div class="mobile-header-profile"
+                        style="display: flex; align-items: center; gap: 12px; padding: 5px; max-width: 100%; overflow: hidden;">
                         <img id="mobileBrandLogo" src="AGC.png" alt="Logo">
                         <div style="display: flex; flex-direction: column; overflow: hidden;">
                             <h1 id="mobileBrandName"
                                 style="margin: 0; font-size: 20px; color: var(--mac-text-main); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                 Mi Marca</h1>
-                            <span style="font-size: 12px; color: var(--mac-blue); font-weight: 600;"><i
-                                    class='bx bx-menu'></i> Menú Principal</span>
+                            <span style="font-size: 12px; color: var(--mac-text-secondary); font-weight: 600;">Panel de Gestión</span>
                         </div>
                     </div>
                     <button type="button" class="mobile-header-menu-btn" onclick="window.toggleMobileMenu()" aria-label="Abrir menú">
@@ -4421,7 +4420,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=20"></script>
+    <script type="module" src="app.js?v=21"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

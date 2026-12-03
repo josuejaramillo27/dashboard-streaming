@@ -709,6 +709,9 @@ onAuthStateChanged(auth, async (user) => {
                         showView('appView');
                         if (document.getElementById('userGreeting')) document.getElementById('userGreeting').innerText = `Gestión de clientes`;
                         loadUserClients();
+                        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+                            window.updatePendingOrdersBellBadge();
+                        }
                         window.checkNewNews();
                         window.requestNotificationPermission();
                         window.renderInventory();
@@ -979,6 +982,11 @@ window.switchDashboardSection = (sectionId, menuElement) => {
     const mainContainer = document.querySelector('.dashboard-main');
     if (mainContainer) mainContainer.scrollTop = 0;
     window.scrollTo(0, 0);
+
+    // 7. Sincronizar indicador de pedidos pendientes si hay sesión activa
+    if (currentUser && typeof window.updatePendingOrdersBellBadge === 'function') {
+        window.updatePendingOrdersBellBadge();
+    }
 };
 
 /* --- CONFIGURACIÓN DE WHATSAPP Y PAGOS (CENTRO DE PLANTILLAS AUTO-WA) --- */
