@@ -963,8 +963,8 @@ async function prepararImagenYPreview(archivoImagen) {
 }
 
 /**
- * Recorta la franja del monto (25%-43% altura, 5%-75% ancho), reduce a máx. 420px de ancho
- * y aplica umbral binario estricto (<160 negro, >=160 blanco) para resaltar montos gigantes de Yape.
+ * Recorta la franja del monto (27%-47% altura, 4%-76% ancho) evitando la cabecera superior de Yape,
+ * conserva resolución nítida con margen blanco y aplica umbral binario (<132 negro, >=132 blanco).
  */
 export function recortarZonaMonto(ocrCanvas) {
     if (typeof document === 'undefined' || !ocrCanvas || typeof ocrCanvas.getContext !== 'function') {
@@ -975,26 +975,29 @@ export function recortarZonaMonto(ocrCanvas) {
     const h = ocrCanvas.height || 0;
     if (!w || !h) return ocrCanvas;
 
-    const sx = Math.round(w * 0.05);
-    const sy = Math.round(h * 0.25);
-    const sw = Math.max(1, Math.round(w * 0.70));
-    const sh = Math.max(1, Math.round(h * 0.18));
+    const sx = Math.round(w * 0.04);
+    const sy = Math.round(h * 0.27);
+    const sw = Math.max(1, Math.round(w * 0.72));
+    const sh = Math.max(1, Math.round(h * 0.20));
 
-    const maxW = 420;
-    const dstW = sw > maxW ? maxW : sw;
-    const dstH = Math.max(1, Math.round(sh * (dstW / sw)));
+    const pad = 12;
+    const dstW = sw;
+    const dstH = sh;
 
     const cRoi = document.createElement('canvas');
-    cRoi.width = dstW;
-    cRoi.height = dstH;
+    cRoi.width = dstW + pad * 2;
+    cRoi.height = dstH + pad * 2;
     const ctxRoi = cRoi.getContext('2d');
-    ctxRoi.drawImage(ocrCanvas, sx, sy, sw, sh, 0, 0, dstW, dstH);
+    ctxRoi.fillStyle = '#FFFFFF';
+    ctxRoi.fillRect(0, 0, cRoi.width, cRoi.height);
+    ctxRoi.imageSmoothingEnabled = true;
+    ctxRoi.drawImage(ocrCanvas, sx, sy, sw, sh, pad, pad, dstW, dstH);
 
-    const imgData = ctxRoi.getImageData(0, 0, dstW, dstH);
+    const imgData = ctxRoi.getImageData(0, 0, cRoi.width, cRoi.height);
     const px = imgData.data;
     for (let i = 0; i < px.length; i += 4) {
         const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-        const v = lum < 160 ? 0 : 255;
+        const v = lum < 132 ? 0 : 255;
         px[i] = v;
         px[i + 1] = v;
         px[i + 2] = v;
@@ -1002,6 +1005,85 @@ export function recortarZonaMonto(ocrCanvas) {
     ctxRoi.putImageData(imgData, 0, 0);
 
     return cRoi;
+}
+
+export function seleccionarMontoDesdeTextoRoi(textoZonaMontoRaw, montoEsperadoRoi = null, monedaVendedorRoi = 'S/') {
+    // Unir dígitos con decimales separados por saltos de línea en PSM 11 (ej. "12\n.\n14" o "12.\n14" -> "12.14")
+    const textoZonaMonto = String(textoZonaMontoRaw || '')
+        .replace(/(\d+)[ \t]*\r?\n[ \t]*([.,])[ \t]*\r?\n[ \t]*(\d{1,2})\b/g, '$1$2$3')
+        .replace(/(\d+[.,])[ \t]*\r?\n[ \t]*(\d{1,2})\b/g, '$1$2')
+        .replace(/(\d+)[ \t]*\r?\n[ \t]*([.,]\d{1,2})\b/g, '$1$2');
+
+    const resMontoRoi = extraerMonto(textoZonaMonto, montoEsperadoRoi, monedaVendedorRoi);
+    if (resMontoRoi.montoLeido !== null && Number.isFinite(resMontoRoi.montoLeido) && resMontoRoi.montoCoincide) {
+        return resMontoRoi.montoLeido;
+    }
+
+    const esperadoNum = (montoEsperadoRoi !== null && montoEsperadoRoi !== undefined && montoEsperadoRoi !== '')
+        ? Number(montoEsperadoRoi)
+        : null;
+
+    // Fallback: buscar números en línea propia prioritizando coincidencia exacta con esperadoNum
+    const lineasRoi = normalizarOcrCerosMonto(textoZonaMonto)
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean);
+    const candidatosLinea = [];
+
+    for (let idx = 0; idx < lineasRoi.length; idx++) {
+        const linea = lineasRoi[idx];
+        const mLinea = linea.match(/^(?:[S$s5\/|!.\-\s]{0,4})?(\d+(?:\s*[.,]\s*\d{3})*(?:\s*[.,]\s*\d{1,2})?|\d+(?:\s*[.,]\s*\d{1,2})?)\s*[.,]?$/);
+        if (!mLinea) continue;
+        const rawNum = mLinea[1];
+        const val = parseMontoPeruano(rawNum);
+        if (Number.isFinite(val) && val > 0 && val < 1000000) {
+            const tieneDecimales = /[.,]\s*\d{1,2}$/.test(rawNum);
+            const cantDigitos = rawNum.replace(/\D/g, '').length;
+            candidatosLinea.push({ val, rawNum, tieneDecimales, cantDigitos });
+
+            // Si el OCR dividió enteros y centavos en 2 líneas consecutivas (ej. "12" y "14")
+            const sigLinea = lineasRoi[idx + 1] || '';
+            if (!tieneDecimales && /^\d{1,4}$/.test(rawNum.trim()) && /^\d{2}$/.test(sigLinea)) {
+                const combinado = parseFloat(`${rawNum.trim()}.${sigLinea}`);
+                if (Number.isFinite(combinado) && combinado > 0 && combinado < 100000) {
+                    candidatosLinea.push({
+                        val: combinado,
+                        rawNum: `${rawNum.trim()}.${sigLinea}`,
+                        tieneDecimales: true,
+                        cantDigitos: (rawNum.trim() + sigLinea).length
+                    });
+                }
+            }
+        }
+    }
+
+    if (candidatosLinea.length > 0) {
+        if (esperadoNum !== null && Number.isFinite(esperadoNum)) {
+            for (const c of [...candidatosLinea]) {
+                const resc = intentarRescatarDecimalSinPunto(c.rawNum, c.val, esperadoNum);
+                if (resc !== null) {
+                    candidatosLinea.push({ val: resc, rawNum: String(resc), tieneDecimales: true, cantDigitos: String(resc).replace(/\D/g, '').length });
+                }
+            }
+            const exacto = candidatosLinea.find(c => Math.abs(c.val - esperadoNum) < 0.01);
+            if (exacto) {
+                return exacto.val;
+            }
+        }
+
+        if (resMontoRoi.montoLeido !== null && Number.isFinite(resMontoRoi.montoLeido)) {
+            return resMontoRoi.montoLeido;
+        }
+
+        const conDecimales = candidatosLinea.filter(c => c.tieneDecimales);
+        const sinRuido1Digito = candidatosLinea.filter(c => c.cantDigitos >= 2 || c.tieneDecimales);
+        const pool = conDecimales.length > 0 ? conDecimales : (sinRuido1Digito.length > 0 ? sinRuido1Digito : candidatosLinea);
+        return pool[0].val;
+    }
+
+    return (resMontoRoi.montoLeido !== null && Number.isFinite(resMontoRoi.montoLeido))
+        ? resMontoRoi.montoLeido
+        : null;
 }
 
 function buildOcrDataPayload(evaluacion, ahoraMs) {
@@ -1061,8 +1143,13 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
 
         evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
 
-        // Segundo pase OCR en ROI de monto SOLO si el primer escaneo no pudo leer el monto
-        if (evaluacion.montoLeido === null) {
+        const montoEsperadoPass2 = datosPedido?.montoEsperado ?? datosPedido?.montoATransferir ?? datosPedido?.precioTotal ?? datosPedido?.precio ?? null;
+        const monedaVendedorPass2 = datosVendedor?.currency || datosPedido?.moneda || 'S/';
+        const primerPaseSinCoincidencia = evaluacion.montoLeido === null
+            || (montoEsperadoPass2 !== null && montoEsperadoPass2 !== undefined && montoEsperadoPass2 !== '' && !evaluacion.montoCoincide);
+
+        // Segundo pase OCR en ROI de monto si el primer escaneo no leyó monto o no coincidió con montoEsperado
+        if (primerPaseSinCoincidencia) {
             const canvasZonaMonto = recortarZonaMonto(ocrInput);
             await worker.setParameters({
                 tessedit_pageseg_mode: '11',
@@ -1070,80 +1157,18 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
             });
             const resRoi = await worker.recognize(canvasZonaMonto);
             const textoZonaMontoRaw = resRoi?.data?.text || '';
-            // Unir dígitos con decimales separados por saltos de línea en PSM 11 (ej. "12\n.\n14" o "12.\n14" -> "12.14")
-            const textoZonaMonto = textoZonaMontoRaw
-                .replace(/(\d+)[ \t]*\r?\n[ \t]*([.,])[ \t]*\r?\n[ \t]*(\d{1,2})\b/g, '$1$2$3')
-                .replace(/(\d+[.,])[ \t]*\r?\n[ \t]*(\d{1,2})\b/g, '$1$2')
-                .replace(/(\d+)[ \t]*\r?\n[ \t]*([.,]\d{1,2})\b/g, '$1$2');
             console.log('[OCR] Texto zona monto:', textoZonaMontoRaw);
 
-            const montoEsperadoRoi = datosPedido?.montoEsperado ?? datosPedido?.montoATransferir ?? datosPedido?.precioTotal ?? datosPedido?.precio ?? null;
-            const monedaVendedorRoi = datosVendedor?.currency || datosPedido?.moneda || 'S/';
-            const resMontoRoi = extraerMonto(textoZonaMonto, montoEsperadoRoi, monedaVendedorRoi);
+            const montoRescatado = seleccionarMontoDesdeTextoRoi(textoZonaMontoRaw, montoEsperadoPass2, monedaVendedorPass2);
+            const esperadoNumPass2 = (montoEsperadoPass2 !== null && montoEsperadoPass2 !== undefined && montoEsperadoPass2 !== '')
+                ? Number(montoEsperadoPass2)
+                : null;
+            const rescatadoCoincide = montoRescatado !== null
+                && esperadoNumPass2 !== null
+                && Number.isFinite(esperadoNumPass2)
+                && Math.abs(montoRescatado - esperadoNumPass2) < 0.01;
 
-            let montoRescatado = null;
-            if (resMontoRoi.montoLeido !== null && Number.isFinite(resMontoRoi.montoLeido)) {
-                montoRescatado = resMontoRoi.montoLeido;
-            } else {
-                // Fallback: buscar números en línea propia, ignorando ruido de 1 dígito si hay montos mayores o con decimales
-                const lineasRoi = normalizarOcrCerosMonto(textoZonaMonto)
-                    .split(/\r?\n/)
-                    .map(l => l.trim())
-                    .filter(Boolean);
-                const candidatosLinea = [];
-                for (let idx = 0; idx < lineasRoi.length; idx++) {
-                    const linea = lineasRoi[idx];
-                    const mLinea = linea.match(/^(\d+(?:\s*[.,]\s*\d{3})*(?:\s*[.,]\s*\d{1,2})?|\d+(?:\s*[.,]\s*\d{1,2})?)$/);
-                    if (!mLinea) continue;
-                    const rawNum = mLinea[1];
-                    const val = parseMontoPeruano(rawNum);
-                    if (Number.isFinite(val) && val > 0 && val < 1000000) {
-                        const tieneDecimales = /[.,]\s*\d{1,2}$/.test(rawNum);
-                        const cantDigitos = rawNum.replace(/\D/g, '').length;
-                        candidatosLinea.push({ val, rawNum, tieneDecimales, cantDigitos });
-
-                        // Si el OCR dividió enteros y centavos en 2 líneas consecutivas (ej. "12" y "14")
-                        const sigLinea = lineasRoi[idx + 1] || '';
-                        if (!tieneDecimales && /^\d{1,4}$/.test(rawNum.trim()) && /^\d{2}$/.test(sigLinea)) {
-                            const combinado = parseFloat(`${rawNum.trim()}.${sigLinea}`);
-                            if (Number.isFinite(combinado) && combinado > 0 && combinado < 100000) {
-                                candidatosLinea.push({
-                                    val: combinado,
-                                    rawNum: `${rawNum.trim()}.${sigLinea}`,
-                                    tieneDecimales: true,
-                                    cantDigitos: (rawNum.trim() + sigLinea).length
-                                });
-                            }
-                        }
-                    }
-                }
-                if (candidatosLinea.length > 0) {
-                    const esperadoNum = (montoEsperadoRoi !== null && montoEsperadoRoi !== undefined && montoEsperadoRoi !== '')
-                        ? Number(montoEsperadoRoi)
-                        : null;
-                    if (esperadoNum !== null && Number.isFinite(esperadoNum)) {
-                        for (const c of [...candidatosLinea]) {
-                            const resc = intentarRescatarDecimalSinPunto(c.rawNum, c.val, esperadoNum);
-                            if (resc !== null) {
-                                candidatosLinea.push({ val: resc, rawNum: String(resc), tieneDecimales: true, cantDigitos: String(resc).replace(/\D/g, '').length });
-                            }
-                        }
-                    }
-                    const exacto = (esperadoNum !== null && Number.isFinite(esperadoNum))
-                        ? candidatosLinea.find(c => Math.abs(c.val - esperadoNum) < 0.01)
-                        : null;
-                    if (exacto) {
-                        montoRescatado = exacto.val;
-                    } else {
-                        const conDecimales = candidatosLinea.filter(c => c.tieneDecimales);
-                        const sinRuido1Digito = candidatosLinea.filter(c => c.cantDigitos >= 2 || c.tieneDecimales);
-                        const pool = conDecimales.length > 0 ? conDecimales : (sinRuido1Digito.length > 0 ? sinRuido1Digito : candidatosLinea);
-                        montoRescatado = pool[0].val;
-                    }
-                }
-            }
-
-            if (montoRescatado !== null) {
+            if (montoRescatado !== null && (evaluacion.montoLeido === null || rescatadoCoincide)) {
                 textoCrudo = `S/ ${montoRescatado}\n${textoCrudo}`;
                 evaluacion = extraerYValidarTextoOCR(textoCrudo, datosPedido, datosVendedor, ahoraMs, options);
             }
