@@ -310,6 +310,16 @@ if (!window._agcBottomNavResizeBound) {
     });
 }
 window.showLogin = () => {
+    window.isGoogleSignup = false;
+    window.tempGoogleUser = null;
+    const regEmail = document.getElementById('regEmail');
+    if (regEmail) regEmail.disabled = false;
+    const regPassword = document.getElementById('regPassword');
+    if (regPassword) {
+        if (regPassword.parentElement) regPassword.parentElement.style.display = '';
+        regPassword.setAttribute('required', 'required');
+    }
+
     document.getElementById('loginForm').style.display = 'flex';
     document.getElementById('registerForm').style.display = 'none';
     document.getElementById('resetForm').style.display = 'none';
@@ -412,6 +422,8 @@ window.loginWithGoogle = async () => {
             document.getElementById('loginForm').style.display = 'none';
             document.getElementById('registerForm').style.display = 'flex';
             document.getElementById('authSubtitle').innerText = 'Completa tu Registro';
+            document.getElementById('authTabLogin')?.classList.remove('active');
+            document.getElementById('authTabRegister')?.classList.add('active');
 
             document.getElementById('regName').value = user.displayName || '';
             document.getElementById('regEmail').value = user.email || '';
@@ -547,7 +559,90 @@ window.forceAppUpdate = async () => {
         window.location.href = window.location.pathname + '?v=' + new Date().getTime();
     }
 };
+let _demoExpirationIntervalId = null;
+window._demoExpiryModalOpen = false;
+
+function stopDemoExpirationWatcher() {
+    if (_demoExpirationIntervalId) {
+        clearInterval(_demoExpirationIntervalId);
+        _demoExpirationIntervalId = null;
+    }
+}
+
+window.checkDemoExpirationAndBlock = async () => {
+    if (window._demoExpiryModalOpen) return true;
+    if (window.isDemoMode) return false;
+    if (!currentUser || !currentUser.uid || !currentUserData) return false;
+    if (window.isUserAdmin(currentUserData, currentUser)) return false;
+
+    const planActualNorm = (currentUserData.plan_actual || 'demo').toLowerCase();
+    if (planActualNorm !== 'demo' || currentUserData.active !== true || !currentUserData.activeUntil) {
+        return false;
+    }
+
+    const expDate = new Date(currentUserData.activeUntil);
+    if (Number.isNaN(expDate.getTime()) || new Date() <= expDate) {
+        return false;
+    }
+
+    window._demoExpiryModalOpen = true;
+    stopDemoExpirationWatcher();
+
+    const uidToDisable = currentUser.uid;
+    const planLabel = (currentUserData.plan_actual || 'DEMO').toUpperCase();
+    currentUserData.active = false;
+    currentUserData.activeUntil = null;
+
+    try {
+        await updateDoc(doc(db, "users", uidToDisable), { active: false, activeUntil: null });
+    } catch (errExp) {
+        console.warn("No se pudo actualizar expiración de demo en Firestore:", errExp);
+    }
+
+    Swal.fire({
+        icon: 'warning',
+        title: '⏳ ¡Tu Demo de 3 horas ha expirado!',
+        text: `Esperamos que te haya encantado el Plan ${planLabel}. ¡Adquiérelo ahora para seguir dominando el mercado!`,
+        confirmButtonText: '<i class="bx bxl-whatsapp"></i> Adquirir Plan Oficial',
+        showCancelButton: true,
+        cancelButtonText: 'Cerrar sesión',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+        color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+    }).then(async (result) => {
+        if (result.isConfirmed) {
+            window.open(`https://wa.me/51961341323?text=Hola,%20mi%20demo%20ha%20terminado.%20Deseo%20comprar%20el%20Plan%20${planLabel}%20del%20Panel%20A.G.C.`, '_blank');
+        }
+        await window.doLogout();
+        window._demoExpiryModalOpen = false;
+    });
+
+    return true;
+};
+
+function startDemoExpirationWatcher() {
+    stopDemoExpirationWatcher();
+    _demoExpirationIntervalId = setInterval(() => {
+        window.checkDemoExpirationAndBlock();
+    }, 60000);
+
+    if (!window._demoVisibilityBound) {
+        window._demoVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                window.checkDemoExpirationAndBlock();
+            }
+        });
+    }
+}
+
 window.doLogout = async () => {
+    stopDemoExpirationWatcher();
+    window.isDemoMode = false;
+    window._demoExpiryModalOpen = false;
+    window.isGoogleSignup = false;
+    window.tempGoogleUser = null;
     localStorage.removeItem('agc_owner_uid');
     localStorage.removeItem('agc_user_role');
     localStorage.removeItem('agc_is_admin');
@@ -555,11 +650,22 @@ window.doLogout = async () => {
     sessionStorage.removeItem('agc_is_admin');
     sessionStorage.removeItem('agc_user_data');
     if (document.getElementById('aiFloatingBtn')) document.getElementById('aiFloatingBtn').style.display = 'none';
-    clients = []; currentUser = null; currentUserData = null; document.getElementById('tableBody').innerHTML = ''; showView('authView'); window.showLogin();
+    clients = [];
+    currentUser = null;
+    currentUserData = null;
+    const tb = document.getElementById('tableBody');
+    if (tb) tb.innerHTML = '';
     if (typeof window.setPendingOrdersBellBadgeState === 'function') {
         window.setPendingOrdersBellBadgeState(false, 0);
     }
-    try { await signOut(auth); window.showNotification("Sesión cerrada"); } catch (e) { console.error(e); }
+    try {
+        await signOut(auth);
+        window.showNotification("Sesión cerrada");
+    } catch (e) {
+        console.error(e);
+    }
+    showView('authView');
+    window.showLogin();
 };
 
 onAuthStateChanged(auth, async (user) => {
@@ -714,32 +820,20 @@ onAuthStateChanged(auth, async (user) => {
                 const planActualNorm = (currentUserData.plan_actual || 'demo').toLowerCase();
                 if (!isAdmin && currentUserData.active === true && currentUserData.activeUntil) {
                     if (planActualNorm === 'demo') {
-                        if (now > new Date(currentUserData.activeUntil)) {
-                            // --- CIERRE AUTOMÁTICO DE DEMO CON ALERTA ---
-                            await updateDoc(doc(db, "users", user.uid), { active: false, activeUntil: null });
-
-                            Swal.fire({
-                                icon: 'warning',
-                                title: '⏳ ¡Tu Demo ha expirado!',
-                                text: `Esperamos que te haya encantado el Plan ${(currentUserData.plan_actual || 'DEMO').toUpperCase()}. ¡Adquiérelo ahora para seguir dominando el mercado!`,
-                                confirmButtonText: '<i class="bx bxl-whatsapp"></i> Adquirir Plan Oficial',
-                                allowOutsideClick: false,
-                                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
-                                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
-                            }).then(() => {
-                                // Cambia este número por tu WhatsApp
-                                window.open(`https://wa.me/51961341323?text=Hola,%20mi%20demo%20ha%20terminado.%20Deseo%20comprar%20el%20Plan%20${(currentUserData.plan_actual || 'DEMO').toUpperCase()}%20del%20Panel%20A.G.C.`, '_blank');
-                                window.doLogout();
-                            });
-                            return; // Detiene la carga del Dashboard
-                        }
+                        const demoExpired = await window.checkDemoExpirationAndBlock();
+                        if (demoExpired) return; // Detiene la carga del Dashboard
+                        startDemoExpirationWatcher();
                     } else {
                         // Usuario con plan basico, pro o elite que tenía un activeUntil residual de demo: limpiar sin cerrar sesión
+                        stopDemoExpirationWatcher();
                         currentUserData.activeUntil = null;
                         updateDoc(doc(db, "users", user.uid), { activeUntil: null }).catch(console.warn);
                     }
-                } else if (!isAdmin && currentUserData.active === false && currentUserData.suspendedUntil) {
-                    if (now > new Date(currentUserData.suspendedUntil)) { currentUserData.active = true; currentUserData.suspendedUntil = null; needsUpdate = true; }
+                } else {
+                    stopDemoExpirationWatcher();
+                    if (!isAdmin && currentUserData.active === false && currentUserData.suspendedUntil) {
+                        if (now > new Date(currentUserData.suspendedUntil)) { currentUserData.active = true; currentUserData.suspendedUntil = null; needsUpdate = true; }
+                    }
                 }
 
                 if (needsUpdate) {
