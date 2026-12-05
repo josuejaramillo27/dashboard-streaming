@@ -312,6 +312,8 @@ if (!window._agcBottomNavResizeBound) {
 window.showLogin = () => {
     window.isGoogleSignup = false;
     window.tempGoogleUser = null;
+    window._botConfigFormInitialized = false;
+    window._tempAgentLearnedRules = [];
     const regEmail = document.getElementById('regEmail');
     if (regEmail) regEmail.disabled = false;
     const regPassword = document.getElementById('regPassword');
@@ -643,6 +645,8 @@ window.doLogout = async () => {
     window._demoExpiryModalOpen = false;
     window.isGoogleSignup = false;
     window.tempGoogleUser = null;
+    window._botConfigFormInitialized = false;
+    window._tempAgentLearnedRules = [];
     localStorage.removeItem('agc_owner_uid');
     localStorage.removeItem('agc_user_role');
     localStorage.removeItem('agc_is_admin');
@@ -1456,8 +1460,114 @@ window.sendMassCampaign = async () => {
         }
     }
 };
-// --- GENERADOR VISUAL DE LOS 10 SLOTS (5 ESTADOS + 5 GRUPOS) ---
+// --- GENERADOR VISUAL DE LOS 10 SLOTS (5 ESTADOS + 5 GRUPOS) + AGENTE IA 24/7 ---
+const DEFAULT_AGENT_STEPS = "1. Saludar y responder con precio claro en la moneda de la tienda.\n2. Indicar si hay entrega inmediata o si es a pedido.\n3. Compartir medios de pago o link de la tienda/portal.\n4. Pedir comprobante de pago (y correo si requiere invitación).";
+
+window._tempAgentLearnedRules = [];
+window._botConfigFormInitialized = false;
+
+const escapeAgentHtml = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+window.renderAgentLearnedRules = () => {
+    const listEl = document.getElementById('autoAgentRulesList');
+    if (!listEl) return;
+
+    const rules = Array.isArray(window._tempAgentLearnedRules) ? window._tempAgentLearnedRules : [];
+    if (rules.length === 0) {
+        listEl.innerHTML = '<span class="agent-rules-empty">Sin reglas ni excepciones adicionales registradas.</span>';
+        return;
+    }
+
+    listEl.innerHTML = rules.map((rule, idx) => `
+        <div class="agent-rule-chip">
+            <span class="agent-rule-chip-text">• ${escapeAgentHtml(rule)}</span>
+            <button type="button" class="agent-rule-remove-btn" title="Quitar regla" aria-label="Quitar regla" onclick="window.removeAgentLearnedRule(${idx})">
+                <i class='bx bx-x'></i>
+            </button>
+        </div>
+    `).join('');
+};
+
+window.addAgentLearnedRule = () => {
+    const inputEl = document.getElementById('autoAgentRulesInput');
+    if (!inputEl) return;
+
+    const cleanRule = inputEl.value.trim();
+    if (!cleanRule) {
+        window.showNotification("⚠️ Escribe una regla o excepción antes de agregarla.");
+        inputEl.focus();
+        return;
+    }
+
+    if (!Array.isArray(window._tempAgentLearnedRules)) {
+        window._tempAgentLearnedRules = [];
+    }
+
+    const exists = window._tempAgentLearnedRules.some(r => String(r).trim().toLowerCase() === cleanRule.toLowerCase());
+    if (exists) {
+        window.showNotification("ℹ️ Esa regla ya está en la lista.");
+        inputEl.value = '';
+        return;
+    }
+
+    window._tempAgentLearnedRules.push(cleanRule);
+    window._botConfigFormInitialized = true;
+    inputEl.value = '';
+    window.renderAgentLearnedRules();
+};
+
+window.removeAgentLearnedRule = (index) => {
+    if (!Array.isArray(window._tempAgentLearnedRules)) return;
+    if (index < 0 || index >= window._tempAgentLearnedRules.length) return;
+    window._tempAgentLearnedRules.splice(index, 1);
+    window._botConfigFormInitialized = true;
+    window.renderAgentLearnedRules();
+};
+
 window.renderBotSlots = () => {
+    const config = (currentUserData && currentUserData.botConfig) ? currentUserData.botConfig : {};
+
+    // 1. Cargar configuración del Agente de Ventas y Soporte IA (24/7)
+    const agentActiveEl = document.getElementById('autoAgentActive');
+    const agentModeEl = document.getElementById('autoAgentMode');
+    const agentToneEl = document.getElementById('autoAgentTone');
+    const agentStepsEl = document.getElementById('autoAgentSteps');
+    const agentInstructionsEl = document.getElementById('autoAgentInstructions');
+    const agentRuleInputEl = document.getElementById('autoAgentRulesInput');
+
+    if (agentActiveEl) agentActiveEl.checked = Boolean(config.agenteActivo);
+    if (agentModeEl) {
+        const savedMode = String(config.agenteModo || 'mixto').toLowerCase();
+        agentModeEl.value = ['mixto', 'stock', 'pedido'].includes(savedMode) ? savedMode : 'mixto';
+    }
+    if (agentToneEl) {
+        const savedTone = String(config.agenteTono || 'cercano').toLowerCase();
+        agentToneEl.value = ['cercano', 'vendedor', 'formal'].includes(savedTone) ? savedTone : 'cercano';
+    }
+    if (agentStepsEl) {
+        agentStepsEl.value = (typeof config.agenteSteps === 'string' && config.agenteSteps.trim() !== '')
+            ? config.agenteSteps
+            : DEFAULT_AGENT_STEPS;
+    }
+    if (agentInstructionsEl) {
+        agentInstructionsEl.value = typeof config.agenteInstrucciones === 'string' ? config.agenteInstrucciones : '';
+    }
+    if (agentRuleInputEl) {
+        agentRuleInputEl.value = '';
+    }
+
+    window._tempAgentLearnedRules = Array.isArray(config.agenteReglasAprendidas)
+        ? config.agenteReglasAprendidas.map(r => String(r || '').trim()).filter(Boolean)
+        : [];
+    window.renderAgentLearnedRules();
+    window._botConfigFormInitialized = true;
+
+    // 2. Cargar Slots de Estados y Difusión en Grupos
     const contEstados = document.getElementById('statusSlotsContainer');
     const contGrupos = document.getElementById('groupSlotsContainer');
     if (!contEstados || !contGrupos) return;
@@ -1465,7 +1575,6 @@ window.renderBotSlots = () => {
     contEstados.innerHTML = '';
     contGrupos.innerHTML = '';
 
-    const config = currentUserData.botConfig || {};
     const estados = config.estados || [];
     const grupos = config.gruposMensajes || [];
 
@@ -1475,8 +1584,8 @@ window.renderBotSlots = () => {
         contEstados.innerHTML += `
             <div style="background: rgba(255,255,255,0.02); padding: 15px; border-radius: 12px; border: 1px solid var(--mac-border); display: flex; flex-direction: column; gap: 8px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.05);">
                 <span style="font-size: 12px; font-weight: 800; color: var(--mac-blue); display: flex; align-items: center; gap: 5px;"><i class='bx bx-image'></i> Estado ${i + 1}</span>
-                <input type="text" id="slotTxt_${i}" placeholder="Texto del estado..." value="${est.texto}" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
-                <input type="url" id="slotImg_${i}" placeholder="URL Imagen (Opcional)" value="${est.imgUrl}" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
+                <input type="text" id="slotTxt_${i}" placeholder="Texto del estado..." value="${escapeAgentHtml(est.texto)}" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
+                <input type="url" id="slotImg_${i}" placeholder="URL Imagen (Opcional)" value="${escapeAgentHtml(est.imgUrl)}" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
             </div>
         `;
     }
@@ -1487,17 +1596,21 @@ window.renderBotSlots = () => {
         contGrupos.innerHTML += `
             <div style="background: rgba(255,255,255,0.02); padding: 15px; border-radius: 12px; border: 1px solid var(--mac-border); display: flex; flex-direction: column; gap: 8px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.05);">
                 <span style="font-size: 12px; font-weight: 800; color: var(--mac-orange); display: flex; align-items: center; gap: 5px;"><i class='bx bx-message-square-dots'></i> Mensaje ${i + 1}</span>
-                <textarea id="grpTxt_${i}" rows="3" placeholder="Mensaje (Spintax permitido)..." style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; resize: none; box-sizing: border-box;">${grp.texto}</textarea>
-                <input type="url" id="grpImg_${i}" placeholder="URL Imagen (Opcional)" value="${grp.imgUrl}" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
+                <textarea id="grpTxt_${i}" rows="3" placeholder="Mensaje (Spintax permitido)..." style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; resize: none; box-sizing: border-box;">${escapeAgentHtml(grp.texto)}</textarea>
+                <input type="url" id="grpImg_${i}" placeholder="URL Imagen (Opcional)" value="${escapeAgentHtml(grp.imgUrl)}" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); font-size: 12px; box-sizing: border-box;">
             </div>
         `;
     }
 
     // Cargar Checkboxes y Selects guardados
-    document.getElementById('autoStatusActive').checked = config.estadosActivos || false;
-    document.getElementById('autoStatusInterval').value = config.estadosIntervaloHoras || 24;
-    document.getElementById('autoGroupActive').checked = config.gruposActivos || false;
-    document.getElementById('autoGroupInterval').value = config.gruposIntervaloHoras || 2;
+    const autoStatusActiveEl = document.getElementById('autoStatusActive');
+    const autoStatusIntervalEl = document.getElementById('autoStatusInterval');
+    const autoGroupActiveEl = document.getElementById('autoGroupActive');
+    const autoGroupIntervalEl = document.getElementById('autoGroupInterval');
+    if (autoStatusActiveEl) autoStatusActiveEl.checked = config.estadosActivos || false;
+    if (autoStatusIntervalEl) autoStatusIntervalEl.value = config.estadosIntervaloHoras || 24;
+    if (autoGroupActiveEl) autoGroupActiveEl.checked = config.gruposActivos || false;
+    if (autoGroupIntervalEl) autoGroupIntervalEl.value = config.gruposIntervaloHoras || 2;
 };
 
 // --- EXTRAER GRUPOS DEL BOT ---
@@ -1663,10 +1776,10 @@ window.confirmPaymentMethod = (idx) => {
     window.renderPaymentMethodsList();
 };
 
-window.saveProfile = async () => {
-    const phone = document.getElementById('editProfilePhone')?.value?.trim() || '';
-    const name = document.getElementById('editProfileName')?.value?.trim() || '';
-    const country = document.getElementById('editProfileCountry')?.value || 'Perú';
+window.saveProfile = async (triggerBtn = null) => {
+    const phone = document.getElementById('editProfilePhone')?.value?.trim() || (currentUserData?.phone || '');
+    const name = document.getElementById('editProfileName')?.value?.trim() || (currentUserData?.name || '');
+    const country = document.getElementById('editProfileCountry')?.value || (currentUserData?.country || 'Perú');
 
     // --- NUEVO: Capturar datos de Pasarelas de Pago ---
     const mpAccessToken = document.getElementById('mpAccessTokenInput') ? document.getElementById('mpAccessTokenInput').value.trim() : '';
@@ -1678,7 +1791,10 @@ window.saveProfile = async () => {
 
     if (!phone.startsWith('+')) return window.showNotification("⚠️ El teléfono DEBE incluir el código de país");
 
-    const btn = document.querySelector('#tabPerfilMarca button[onclick*="saveProfile"]') || document.querySelector('#profileSection .btn-primary');
+    const btn = (triggerBtn && triggerBtn.tagName === 'BUTTON')
+        ? triggerBtn
+        : (document.querySelector('#tabPerfilMarca button[onclick*="saveProfile"]') || document.querySelector('#profileSection .btn-primary'));
+    const originalBtnHtml = btn ? btn.innerHTML : '';
     if (btn) { btn.innerText = "Guardando... ⏳"; btn.disabled = true; }
 
     try {
@@ -1778,19 +1894,70 @@ window.saveProfile = async () => {
         const autoGroupEl = document.getElementById('autoGroupActive');
         const autoGroupIntEl = document.getElementById('autoGroupInterval');
 
+        const autoAgentActiveEl = document.getElementById('autoAgentActive');
+        const autoAgentModeEl = document.getElementById('autoAgentMode');
+        const autoAgentToneEl = document.getElementById('autoAgentTone');
+        const autoAgentStepsEl = document.getElementById('autoAgentSteps');
+        const autoAgentInstructionsEl = document.getElementById('autoAgentInstructions');
+        const autoAgentRulesInputEl = document.getElementById('autoAgentRulesInput');
+
+        const isBotFormReady = Boolean(window._botConfigFormInitialized);
+
+        // Si escribió una regla en el input y presionó Guardar directamente, la sumamos sin perderla
+        if (isBotFormReady && autoAgentRulesInputEl && autoAgentRulesInputEl.value.trim() !== '') {
+            const pendingRule = autoAgentRulesInputEl.value.trim();
+            if (!Array.isArray(window._tempAgentLearnedRules)) window._tempAgentLearnedRules = [];
+            const alreadyInList = window._tempAgentLearnedRules.some(r => String(r).trim().toLowerCase() === pendingRule.toLowerCase());
+            if (!alreadyInList) window._tempAgentLearnedRules.push(pendingRule);
+            autoAgentRulesInputEl.value = '';
+            window.renderAgentLearnedRules();
+        }
+
+        const prevLearnedRules = Array.isArray(prevBotConfig.agenteReglasAprendidas)
+            ? prevBotConfig.agenteReglasAprendidas.map(r => String(r || '').trim()).filter(Boolean)
+            : [];
+
+        const finalAgentMode = (isBotFormReady && autoAgentModeEl)
+            ? (['mixto', 'stock', 'pedido'].includes(autoAgentModeEl.value) ? autoAgentModeEl.value : 'mixto')
+            : (['mixto', 'stock', 'pedido'].includes(prevBotConfig.agenteModo) ? prevBotConfig.agenteModo : 'mixto');
+
+        const finalAgentTone = (isBotFormReady && autoAgentToneEl)
+            ? (['cercano', 'vendedor', 'formal'].includes(autoAgentToneEl.value) ? autoAgentToneEl.value : 'cercano')
+            : (['cercano', 'vendedor', 'formal'].includes(prevBotConfig.agenteTono) ? prevBotConfig.agenteTono : 'cercano');
+
+        const finalAgentSteps = (isBotFormReady && autoAgentStepsEl)
+            ? (autoAgentStepsEl.value.trim() || DEFAULT_AGENT_STEPS)
+            : ((typeof prevBotConfig.agenteSteps === 'string' && prevBotConfig.agenteSteps.trim() !== '') ? prevBotConfig.agenteSteps : DEFAULT_AGENT_STEPS);
+
+        const finalAgentInstructions = (isBotFormReady && autoAgentInstructionsEl)
+            ? autoAgentInstructionsEl.value.trim()
+            : (typeof prevBotConfig.agenteInstrucciones === 'string' ? prevBotConfig.agenteInstrucciones : '');
+
+        const finalLearnedRules = isBotFormReady && Array.isArray(window._tempAgentLearnedRules)
+            ? window._tempAgentLearnedRules.map(r => String(r || '').trim()).filter(Boolean)
+            : prevLearnedRules;
+
         const botConfig = {
-            estadosActivos: autoStatusEl ? autoStatusEl.checked : Boolean(prevBotConfig.estadosActivos),
-            estadosIntervaloHoras: autoStatusIntEl ? (parseInt(autoStatusIntEl.value) || 24) : (prevBotConfig.estadosIntervaloHoras || 24),
+            ...prevBotConfig,
+            estadosActivos: (isBotFormReady && autoStatusEl) ? autoStatusEl.checked : Boolean(prevBotConfig.estadosActivos),
+            estadosIntervaloHoras: (isBotFormReady && autoStatusIntEl) ? (parseInt(autoStatusIntEl.value) || 24) : (prevBotConfig.estadosIntervaloHoras || 24),
             estados: estadosArray,
             estadosLastRun: prevBotConfig.estadosLastRun || null,
             estadosCurrentIndex: prevBotConfig.estadosCurrentIndex || 0,
 
-            gruposActivos: autoGroupEl ? autoGroupEl.checked : Boolean(prevBotConfig.gruposActivos),
-            gruposIntervaloHoras: autoGroupIntEl ? (parseInt(autoGroupIntEl.value) || 2) : (prevBotConfig.gruposIntervaloHoras || 2),
+            gruposActivos: (isBotFormReady && autoGroupEl) ? autoGroupEl.checked : Boolean(prevBotConfig.gruposActivos),
+            gruposIntervaloHoras: (isBotFormReady && autoGroupIntEl) ? (parseInt(autoGroupIntEl.value) || 2) : (prevBotConfig.gruposIntervaloHoras || 2),
             gruposMensajes: gruposArray,
             gruposTarget: selectedGroups,
             gruposLastRun: prevBotConfig.gruposLastRun || null,
-            gruposCurrentIndex: prevBotConfig.gruposCurrentIndex || 0
+            gruposCurrentIndex: prevBotConfig.gruposCurrentIndex || 0,
+
+            agenteActivo: (isBotFormReady && autoAgentActiveEl) ? autoAgentActiveEl.checked : Boolean(prevBotConfig.agenteActivo),
+            agenteModo: finalAgentMode,
+            agenteTono: finalAgentTone,
+            agenteSteps: finalAgentSteps,
+            agenteInstrucciones: finalAgentInstructions,
+            agenteReglasAprendidas: finalLearnedRules
         };
 
         const formattedWaPayment = window.formatPaymentMethodsForWa(finalPaymentMethods);
@@ -1891,7 +2058,11 @@ window.saveProfile = async () => {
         console.error("Error en saveProfile:", e);
         window.showNotification("Error al guardar perfil: " + e.message);
     } finally {
-        if (btn) { btn.innerText = "Guardar Perfil"; btn.disabled = false; }
+        if (btn) {
+            if (originalBtnHtml) btn.innerHTML = originalBtnHtml;
+            else btn.innerText = "Guardar Perfil";
+            btn.disabled = false;
+        }
     }
 };
 

@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=13">
+    <link rel="stylesheet" href="style.css?v=14">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -2799,6 +2799,94 @@
                             </div>
                         </div>
 
+                        <!-- 1.5. AGENTE DE VENTAS Y SOPORTE IA (24/7) -->
+                        <div class="agent-ia-card">
+                            <div class="agent-ia-header">
+                                <div class="agent-ia-title-wrap">
+                                    <div class="agent-ia-title-row">
+                                        <span class="agent-ia-icon"><i class='bx bx-bot'></i></span>
+                                        <h4 class="agent-ia-title">Agente de Ventas y Soporte IA (24/7)</h4>
+                                        <span class="agent-ia-badge">Gemini IA</span>
+                                    </div>
+                                    <p class="agent-ia-subtitle">Responde consultas de precios, catálogo, stock o encargos y dudas de clientes activos con tu tono y reglas de negocio.</p>
+                                </div>
+                                <div class="agent-ia-toggle-wrap">
+                                    <span class="agent-ia-toggle-text">Activar</span>
+                                    <input type="checkbox" id="autoAgentActive" class="bot-toggle-checkbox">
+                                    <label for="autoAgentActive" class="bot-toggle-label" style="margin: 0;"></label>
+                                </div>
+                            </div>
+
+                            <div class="agent-config-grid">
+                                <div class="agent-field-group">
+                                    <label for="autoAgentMode" class="agent-field-label">
+                                        <i class='bx bx-package'></i> Modalidad de Atención
+                                    </label>
+                                    <select id="autoAgentMode" class="agent-select">
+                                        <option value="mixto">Mixto (usa stock libre si hay y si no ofrece a pedido)</option>
+                                        <option value="stock">Stock (prioriza entrega inmediata desde inventario)</option>
+                                        <option value="pedido">A pedido (modalidad por encargo con proveedor)</option>
+                                    </select>
+                                </div>
+
+                                <div class="agent-field-group">
+                                    <label for="autoAgentTone" class="agent-field-label">
+                                        <i class='bx bx-message-rounded-dots'></i> Tono de Respuesta
+                                    </label>
+                                    <select id="autoAgentTone" class="agent-select">
+                                        <option value="cercano">Cercano y amigable</option>
+                                        <option value="vendedor">Vendedor persuasivo</option>
+                                        <option value="formal">Formal y ejecutivo</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="agent-field-group">
+                                <label for="autoAgentSteps" class="agent-field-label">
+                                    <i class='bx bx-list-ol'></i> Orden sugerido de atención
+                                </label>
+                                <p class="agent-field-hint">Define la secuencia que seguirá el agente al atender una consulta de compra o renovación.</p>
+                                <textarea id="autoAgentSteps" class="agent-textarea" rows="4">1. Saludar y responder con precio claro en la moneda de la tienda.
+2. Indicar si hay entrega inmediata o si es a pedido.
+3. Compartir medios de pago o link de la tienda/portal.
+4. Pedir comprobante de pago (y correo si requiere invitación).</textarea>
+                            </div>
+
+                            <div class="agent-field-group">
+                                <label for="autoAgentInstructions" class="agent-field-label">
+                                    <i class='bx bx-notepad'></i> Instrucciones y contexto del negocio
+                                </label>
+                                <p class="agent-field-hint">Escribe en lenguaje natural tus políticas, tiempos de entrega a pedido, horarios, garantías, reglas por plataforma o promociones.</p>
+                                <textarea id="autoAgentInstructions" class="agent-textarea" rows="4"
+                                    placeholder="Ej: Entregas a pedido demoran de 10 a 25 min entre 9:00 am y 11:00 pm. En perfiles compartidos está prohibido cambiar clave o agregar perfiles. Garantía durante todo el mes contratado..."></textarea>
+                            </div>
+
+                            <div class="agent-rules-section">
+                                <label for="autoAgentRulesInput" class="agent-field-label">
+                                    <i class='bx bx-shield-quarter'></i> Reglas aprendidas / excepciones
+                                </label>
+                                <p class="agent-field-hint">Agrega excepciones puntuales o correcciones rápidas que el agente debe respetar siempre.</p>
+                                <div class="agent-rule-input-row">
+                                    <input type="text" id="autoAgentRulesInput" class="agent-input"
+                                        placeholder="Ej: Si preguntan por YouTube Familiar, indicar que requiere correo Gmail nuevo..."
+                                        onkeydown="if(event.key==='Enter'){event.preventDefault();window.addAgentLearnedRule();}">
+                                    <button type="button" class="btn-secondary agent-rule-add-btn" onclick="window.addAgentLearnedRule()">
+                                        <i class='bx bx-plus'></i> Agregar regla
+                                    </button>
+                                </div>
+                                <div id="autoAgentRulesList" class="agent-rules-list"></div>
+                            </div>
+
+                            <div class="agent-pause-hint">
+                                <i class='bx bx-pause-circle'></i>
+                                <span><strong>Pausa inteligente anti-cruce:</strong> Si respondes manualmente en un chat desde tu WhatsApp, el agente se pausa automáticamente por 25 minutos en esa conversación.</span>
+                            </div>
+
+                            <button type="button" class="btn-primary agent-save-btn" onclick="window.saveProfile(this)">
+                                <i class='bx bx-save'></i> Guardar Configuración del Agente IA
+                            </button>
+                        </div>
+
                         <!-- 2. Mini Tutorial Global -->
                         <div
                             style="background: rgba(0, 122, 255, 0.05); border: 1px solid var(--mac-border); padding: 15px; border-radius: 12px; margin-bottom: 20px; font-size: 12px; color: var(--mac-text-main); line-height: 1.5;">
@@ -2965,6 +3053,11 @@
                                 <!-- Se inyectan desde JS -->
                             </div>
                         </div>
+
+                        <button type="button" class="btn-primary" style="width: 100%; min-height: 46px; padding: 14px; font-size: 15px; margin-top: 20px;"
+                            onclick="window.saveProfile(this)">
+                            <i class='bx bx-save'></i> Guardar Configuración de Bot WhatsApp
+                        </button>
                     </div>
                 </div>
 
@@ -4505,7 +4598,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=24"></script>
+    <script type="module" src="app.js?v=25"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
