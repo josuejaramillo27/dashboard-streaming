@@ -6712,5 +6712,47 @@ body {
     }
 }
 
+/* =========================================================
+   FIX SWEETALERT2 SELECT & AVISOS AMIGABLES DE PERMISOS
+   ========================================================= */
+.swal2-popup {
+    box-sizing: border-box !important;
+    max-width: calc(100vw - 24px) !important;
+}
+
+.swal2-select {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    margin: 12px auto 0 auto !important;
+    display: block !important;
+    border-radius: 10px !important;
+}
+
+.demo-permission-notice {
+    text-align: center;
+    padding: 24px 18px;
+    border-radius: 14px;
+    background: rgba(0, 122, 255, 0.06);
+    border: 1px solid var(--mac-border);
+    color: var(--mac-text-main);
+    font-size: 13.5px;
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.demo-permission-notice .btn-primary {
+    width: auto;
+    min-height: 42px;
+    padding: 10px 18px;
+    font-size: 13px;
+}
+
+
 
 

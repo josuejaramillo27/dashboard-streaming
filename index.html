@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=17">
+    <link rel="stylesheet" href="style.css?v=18">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1245,8 +1245,8 @@
                     <article class="auth-feature-card">
                         <div class="auth-feature-icon is-green"><i class='bx bxl-whatsapp'></i></div>
                         <div class="auth-feature-body">
-                            <h3>WhatsApp y Validación OCR</h3>
-                            <p>Verificación automática de comprobantes, recordatorios y envíos desde Plan PRO.</p>
+                            <h3>Agente IA 24/7 en WhatsApp y OCR</h3>
+                            <p>Responde precios, stock o encargos, atiende soporte, se pausa cuando contestas tú y valida pagos con OCR.</p>
                         </div>
                     </article>
                 </div>
@@ -4084,31 +4084,38 @@
                         <li
                             style="font-size: 14px; color: var(--mac-text-main); align-items: flex-start; display: flex; margin-bottom: 15px;">
                             <i class='bx bx-bot bx-flashing'
-                                style="color: var(--mac-green); font-size: 24px; margin-top: 2px; margin-right: 8px;"></i>
-                            <div style="display: flex; flex-direction: column;">
-                                <span style="font-size: 15px;"><b>BOT Inteligente de WhatsApp:</b></span>
+                                style="color: var(--mac-green); font-size: 24px; margin-top: 2px; margin-right: 8px; flex-shrink: 0;"></i>
+                            <div style="display: flex; flex-direction: column; min-width: 0;">
+                                <span style="font-size: 15px;"><b>Agente de Ventas y Soporte IA 24/7 en WhatsApp:</b></span>
                                 <div
                                     style="margin-top: 6px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--mac-text-secondary);">
-                                    <span style="display: flex; align-items: center;"><i
+                                    <span style="display: flex; align-items: flex-start; gap: 4px;"><i
                                             class='bx bx-subdirectory-right'
-                                            style="color: var(--mac-green); font-size: 18px; margin-right: 4px;"></i>
-                                        Despacho automático de ventas 24/7.</span>
-                                    <span style="display: flex; align-items: center;"><i
+                                            style="color: var(--mac-green); font-size: 18px; flex-shrink: 0;"></i>
+                                        <span>Responde precios, stock libre o encargos y atiende soporte 24/7 con pausa automática cuando respondes manualmente.</span></span>
+                                    <span style="display: flex; align-items: flex-start; gap: 4px;"><i
                                             class='bx bx-subdirectory-right'
-                                            style="color: var(--mac-green); font-size: 18px; margin-right: 4px;"></i>
-                                        Recordatorios de cobranza Anti-Ban.</span>
-                                    <span style="display: flex; align-items: center;"><i
-                                            class='bx bx-subdirectory-right'
-                                            style="color: var(--mac-green); font-size: 18px; margin-right: 4px;"></i>
-                                        Alertas por cambio de claves.</span>
+                                            style="color: var(--mac-green); font-size: 18px; flex-shrink: 0;"></i>
+                                        <span>Despacho automático de ventas, recordatorios Anti-Ban y alertas por cambio de claves.</span></span>
                                 </div>
                             </div>
                         </li>
                         <li
                             style="font-size: 14px; color: var(--mac-text-main); align-items: flex-start; display: flex; margin-bottom: 12px;">
+                            <i class='bx bx-scan'
+                                style="color: #34C759; font-size: 22px; margin-top: 2px; margin-right: 8px; flex-shrink: 0;"></i>
+                            <div style="display: flex; flex-direction: column; min-width: 0;">
+                                <span><b>Validación OCR de Comprobantes:</b></span>
+                                <span
+                                    style="font-size: 12px; color: var(--mac-text-secondary); margin-top: 2px;">Lectura
+                                    automática de monto, fecha y operación para detectar duplicados y agilizar aprobaciones.</span>
+                            </div>
+                        </li>
+                        <li
+                            style="font-size: 14px; color: var(--mac-text-main); align-items: flex-start; display: flex; margin-bottom: 12px;">
                             <i class='bx bx-money'
-                                style="color: #009EE3; font-size: 22px; margin-top: 2px; margin-right: 8px;"></i>
-                            <div style="display: flex; flex-direction: column;">
+                                style="color: #009EE3; font-size: 22px; margin-top: 2px; margin-right: 8px; flex-shrink: 0;"></i>
+                            <div style="display: flex; flex-direction: column; min-width: 0;">
                                 <span><b>Pasarelas de Pago Automáticas:</b></span>
                                 <span
                                     style="font-size: 12px; color: var(--mac-text-secondary); margin-top: 2px;">Integración
@@ -4605,7 +4612,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=28"></script>
+    <script type="module" src="app.js?v=29"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

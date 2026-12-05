@@ -765,14 +765,15 @@ function stopDemoExpirationWatcher() {
 
 window.checkDemoExpirationAndBlock = async () => {
     if (window._demoExpiryModalOpen) return true;
-    if (window.isDemoMode) return false;
     if (!currentUser || !currentUser.uid || !currentUserData) return false;
     if (window.isUserAdmin(currentUserData, currentUser)) return false;
 
     const planActualNorm = (currentUserData.plan_actual || 'demo').toLowerCase();
-    if (planActualNorm !== 'demo' || currentUserData.active !== true || !currentUserData.activeUntil) {
+    const isVisualDemo = window.isDemoMode === true;
+    if (!isVisualDemo && (planActualNorm !== 'demo' || currentUserData.active !== true || !currentUserData.activeUntil)) {
         return false;
     }
+    if (!currentUserData.activeUntil) return false;
 
     const expDate = new Date(currentUserData.activeUntil);
     if (Number.isNaN(expDate.getTime()) || new Date() <= expDate) {
@@ -787,10 +788,12 @@ window.checkDemoExpirationAndBlock = async () => {
     currentUserData.active = false;
     currentUserData.activeUntil = null;
 
-    try {
-        await updateDoc(doc(db, "users", uidToDisable), { active: false, activeUntil: null });
-    } catch (errExp) {
-        console.warn("No se pudo actualizar expiración de demo en Firestore:", errExp);
+    if (!isVisualDemo) {
+        try {
+            await updateDoc(doc(db, "users", uidToDisable), { active: false, activeUntil: null });
+        } catch (errExp) {
+            console.warn("No se pudo actualizar expiración de demo en Firestore:", errExp);
+        }
     }
 
     Swal.fire({
@@ -799,7 +802,7 @@ window.checkDemoExpirationAndBlock = async () => {
         text: `Esperamos que te haya encantado el Plan ${planLabel}. ¡Adquiérelo ahora para seguir dominando el mercado!`,
         confirmButtonText: '<i class="bx bxl-whatsapp"></i> Adquirir Plan Oficial',
         showCancelButton: true,
-        cancelButtonText: 'Cerrar sesión',
+        cancelButtonText: 'Volver al login',
         allowOutsideClick: false,
         allowEscapeKey: false,
         background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
@@ -1492,7 +1495,14 @@ window.openUpgradeWa = () => {
 window.openProfileModal = () => {
     // 1. Carga los datos de texto del perfil
     if (document.getElementById('editProfileName')) document.getElementById('editProfileName').value = currentUserData.name || '';
-    if (document.getElementById('editProfileCountry')) document.getElementById('editProfileCountry').value = currentUserData.country || '';
+    const editCountryEl = document.getElementById('editProfileCountry');
+    if (editCountryEl) {
+        const rawCountry = String(currentUserData.country || '').trim();
+        const hasOption = rawCountry && Array.from(editCountryEl.options).some(opt => opt.value === rawCountry);
+        const safeCountry = hasOption ? rawCountry : 'Perú';
+        editCountryEl.value = safeCountry;
+        if (!currentUserData.country) currentUserData.country = safeCountry;
+    }
     if (document.getElementById('editProfilePhone')) document.getElementById('editProfilePhone').value = currentUserData.phone || '';
     if (document.getElementById('editProfileAlias')) {
         document.getElementById('editProfileAlias').value = currentUserData.storeAlias || '';
@@ -7606,8 +7616,23 @@ window.setPendingOrdersBellBadgeState = (hasPending, count = 0) => {
     });
 };
 
+const isFirestorePermissionError = (err) => {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    return code.includes('permission-denied') || msg.includes('missing or insufficient permissions') || msg.includes('permission-denied');
+};
+
+const buildPlanRequiredNoticeHtml = (messageText) => `
+    <div class="demo-permission-notice">
+        <div>${messageText}</div>
+        <button type="button" class="btn-primary" onclick="window.closeModals(); window.openPublicPlanesView();">
+            <i class='bx bx-diamond'></i> Ver Plan Básico y PRO
+        </button>
+    </div>
+`;
+
 window.updatePendingOrdersBellBadge = async () => {
-    if (!currentUser || !currentUser.uid) {
+    if (window.isDemoMode === true || !currentUser || !currentUser.uid) {
         window.setPendingOrdersBellBadgeState(false, 0);
         return 0;
     }
@@ -7633,7 +7658,10 @@ window.updatePendingOrdersBellBadge = async () => {
         window.setPendingOrdersBellBadgeState(count > 0, count);
         return count;
     } catch (e) {
-        console.warn("No se pudo actualizar badge de pedidos pendientes:", e);
+        if (!isFirestorePermissionError(e)) {
+            console.warn("No se pudo actualizar badge de pedidos pendientes:", e);
+        }
+        window.setPendingOrdersBellBadgeState(false, 0);
         return 0;
     }
 };
@@ -7642,6 +7670,13 @@ window.updatePendingOrdersBellBadge = async () => {
 window.openPedidosModal = async () => {
     window.closeModals(false);
     const list = document.getElementById('pedidosList');
+    if (!list) return;
+
+    if (window.isDemoMode === true) {
+        list.innerHTML = buildPlanRequiredNoticeHtml("🔒 Aún no tienes un plan activo para ver pedidos reales aquí. Activa tu Plan Básico o PRO para gestionar ventas en vivo.");
+        return;
+    }
+
     list.innerHTML = '<p style="text-align:center;">Cargando ventas pendientes...</p>';
 
     try {
@@ -7868,7 +7903,11 @@ window.openPedidosModal = async () => {
             list.appendChild(div);
         });
     } catch (e) {
-        list.innerHTML = `<p style="color:red; text-align:center;">Error: ${e.message}</p>`;
+        if (isFirestorePermissionError(e)) {
+            list.innerHTML = buildPlanRequiredNoticeHtml("🔒 Aún no tienes un plan activo para ver pedidos reales aquí. Activa tu Plan Básico o PRO para gestionar ventas en vivo.");
+        } else {
+            list.innerHTML = `<p style="color:var(--mac-red); text-align:center;">Error al cargar pedidos: ${e.message}</p>`;
+        }
     }
 };
 
@@ -11720,19 +11759,26 @@ window.chooseDemoMode = async () => {
 
 window.startVisualDemo = (plan) => {
     window.isDemoMode = true;
+    const formatDemoDate = (offsetDays) => {
+        const d = new Date(Date.now() + offsetDays * 86400000);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
 
-    // Inyectar datos falsos en memoria local (no toca Firebase)
+    // Inyectar datos falsos realistas en memoria local (no toca Firebase)
     currentUser = { uid: 'demo_user' };
     currentUserData = {
         name: 'Usuario Demo',
+        country: 'Perú',
+        phone: '+51999888777',
         role: 'user',
         active: true,
+        activeUntil: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
         plan_actual: plan,
         currency: 'S/',
         storeAlias: 'demo-store',
         inventory: [
-            { id: 'inv1', platform: 'Netflix', type: 'Perfil', email: 'demo@netflix.com', pass: '123456', profile: '1', pin: '0000', status: 'libre' },
-            { id: 'inv2', platform: 'Disney+', type: 'Completa', email: 'disney@demo.com', pass: 'demo123', profile: '', pin: '', status: 'libre' }
+            { id: 'inv1', platform: 'Netflix', type: 'Perfil', months: 1, email: 'demo@netflix.com', pass: '123456', profile: '1', pin: '0000', status: 'libre' },
+            { id: 'inv2', platform: 'Disney+', type: 'Completa', months: 1, email: 'disney@demo.com', pass: 'demo123', profile: '', pin: '', status: 'libre' }
         ],
         storeCatalog: [
             { id: 'item1', platform: 'Netflix (1 Mes)', price: 15, pricingOptions: [{ label: '1 Mes', price: 15 }], category: 'Streaming', desc: 'Pantalla 4K Demo', imgUrl: '', type: 'Servicio', status: 'disponible', autoStock: false },
@@ -11742,10 +11788,12 @@ window.startVisualDemo = (plan) => {
         customServices: ['Netflix', 'Disney+', 'HBO Max', 'Spotify Premium'],
         financialGoal: 1500
     };
+    globalCurrency = 'S/';
 
     clients = [
-        { id: 'c1', name: 'Juan Pérez', platform: 'Netflix', phone: '+51999888777', date: new Date(Date.now() + 864000000).toISOString(), cost: 10, price: 15, accountUnits: 1, renovations: 2, statusCat: 'active' },
-        { id: 'c2', name: 'María Gómez', platform: 'Disney+', phone: '+51999888666', date: new Date(Date.now() - 86400000).toISOString(), cost: 8, price: 12, accountUnits: 1, renovations: 0, statusCat: 'expired' }
+        { id: 'c1', name: 'Juan Pérez', platform: 'Netflix', phone: '+51999888777', date: formatDemoDate(15), cost: 10, price: 15, accountUnits: 1, renovations: 2, portalCode: 'DM12', statusCat: 'active' },
+        { id: 'c2', name: 'Lucía Paredes', platform: 'Spotify Premium', phone: '+51988777555', date: formatDemoDate(2), cost: 7, price: 12, accountUnits: 1, renovations: 1, portalCode: 'DM45', statusCat: 'warning' },
+        { id: 'c3', name: 'María Gómez', platform: 'Disney+', phone: '+51999888666', date: formatDemoDate(-2), cost: 8, price: 12, accountUnits: 1, renovations: 0, portalCode: 'DM89', statusCat: 'expired' }
     ];
 
     // Interceptar silenciosamente las funciones de guardado para que no rompan
@@ -11758,16 +11806,23 @@ window.startVisualDemo = (plan) => {
 
     funcToBlock.forEach(fn => {
         const originalFn = window[fn];
-        if (originalFn) {
-            window[fn] = (...args) => {
+        if (originalFn && !originalFn._demoWrapped) {
+            const wrapped = (...args) => {
                 if (window.checkDemo()) return;
                 return originalFn(...args);
             };
+            wrapped._demoWrapped = true;
+            window[fn] = wrapped;
         }
     });
 
-    // Renderizar la Vista Principal
+    // Renderizar la Vista Principal y ocultar loader de tabla
     showView('appView');
+
+    const tableLoaderEl = document.getElementById('tableLoader');
+    if (tableLoaderEl) tableLoaderEl.style.display = 'none';
+    const mainTableEl = document.getElementById('mainTable');
+    if (mainTableEl) mainTableEl.style.display = 'table';
 
     const brandName = document.getElementById('brandNameSidebar');
     if (brandName) brandName.innerText = 'Usuario Demo';
@@ -11787,9 +11842,11 @@ window.startVisualDemo = (plan) => {
     window.syncStoreCategories();
     window.renderStoreItems();
     window.populateAllServiceSelects();
+    window.setPendingOrdersBellBadgeState(false, 0);
     if (document.getElementById('statsPanel')) window.toggleStats(true);
+    startDemoExpirationWatcher();
 
-    window.showNotification("¡Bienvenido al Modo Demo! Explora las herramientas.");
+    window.showNotification("¡Bienvenido al Modo Demo (3h)! Explora las herramientas.");
 };
 
 /* =========================================================
@@ -11952,6 +12009,13 @@ window.submitReview = async () => {
 // ---------------------------------------------------------
 window.loadAdminReviews = async () => {
     const list = document.getElementById('adminReviewsList');
+    if (!list) return;
+
+    if (window.isDemoMode === true) {
+        list.innerHTML = buildPlanRequiredNoticeHtml("🔒 Aún no tienes un plan activo para gestionar reseñas reales aquí. Activa tu Plan Básico o PRO para recibir y aprobar reseñas en vivo.");
+        return;
+    }
+
     list.innerHTML = '<p style="text-align: center; color: var(--mac-text-secondary); font-size: 13px;">Cargando reseñas...</p>';
 
     try {
@@ -12008,8 +12072,12 @@ window.loadAdminReviews = async () => {
             `;
         });
     } catch (e) {
-        console.error(e);
-        list.innerHTML = '<p style="color: var(--mac-red);">Error al cargar reseñas.</p>';
+        if (isFirestorePermissionError(e)) {
+            list.innerHTML = buildPlanRequiredNoticeHtml("🔒 Aún no tienes un plan activo para gestionar reseñas reales aquí. Activa tu Plan Básico o PRO para recibir y aprobar reseñas en vivo.");
+        } else {
+            console.error(e);
+            list.innerHTML = '<p style="color: var(--mac-red); text-align:center;">Error al cargar reseñas.</p>';
+        }
     }
 };
 
