@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=12">
+    <link rel="stylesheet" href="style.css?v=13">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1101,7 +1101,7 @@
                 </div>
 
                 <h2 class="auth-intro-title">
-                    Administra ventas, stock y clientes de streaming <span class="auth-title-gradient">sin hojas desordenadas</span>
+                    Automatiza tus ventas y renovaciones de streaming <span class="auth-title-gradient">con control total</span>
                 </h2>
                 <p class="auth-intro-subtitle">
                     Centraliza tu catálogo web, cuentas matrices, alertas de vencimiento, cobranza por WhatsApp y validación OCR de pagos.
@@ -1109,11 +1109,11 @@
 
                 <!-- ACCESO RÁPIDO COMPACTO (SOLO CELULAR) -->
                 <div class="auth-mobile-quick-actions">
+                    <button type="button" class="auth-mobile-btn-demo" onclick="window.chooseDemoMode()">
+                        <i class='bx bx-play-circle'></i> Probar Demo Gratis (3h)
+                    </button>
                     <button type="button" class="auth-mobile-btn-login" onclick="window.focusAuthForm('login')">
                         <i class='bx bx-log-in-circle'></i> Iniciar Sesión
-                    </button>
-                    <button type="button" class="auth-mobile-btn-demo" onclick="window.chooseDemoMode()">
-                        <i class='bx bx-play-circle'></i> Probar Demo (3h)
                     </button>
                 </div>
             </header>
@@ -1156,13 +1156,7 @@
                         <button type="button" class="pwd-toggle" onclick="window.togglePassword('loginPassword', this)"><i
                                 class='bx bx-show'></i></button>
                     </div>
-                    <button class="btn-primary" onclick="window.doLogin()">Ingresar</button>
-
-                    <!-- BOTÓN DEMO RÁPIDO CON ALTO CONTRASTE -->
-                    <button type="button" class="btn-auth-demo" onclick="window.chooseDemoMode()">
-                        <i class='bx bx-play-circle'></i>
-                        <span>Probar Demo Sin Registro (3h)</span>
-                    </button>
+                    <button class="btn-primary btn-login-neutral" onclick="window.doLogin()">Ingresar</button>
 
                     <div class="auth-card-links">
                         <span class="auth-link" onclick="window.showReset()">¿Olvidaste tu contraseña?</span>
@@ -1275,8 +1269,9 @@
                 </div>
 
                 <p class="auth-demo-scope-note">
-                    <i class='bx bx-shield-quarter'></i>
-                    <span>Evaluación guiada de 3 horas · Plan PRO sin pruebas gratuitas de 30 días.</span>
+                    <i class='bx bx-check-circle'></i>
+                    <span>Sin comisiones por venta · Tienda, portal y control listos en minutos</span>
+                    <a href="javascript:void(0)" onclick="window.openPublicPlanesView()">Comparar planes</a>
                 </p>
             </section>
         </div>
