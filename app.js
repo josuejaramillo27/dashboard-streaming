@@ -130,21 +130,18 @@ if (typeof window !== 'undefined') {
 window.updateSoundToggleUI = () => {
     const enabled = window.isSoundEnabled();
     const iconClass = enabled ? 'bx bx-volume-full' : 'bx bx-volume-mute';
-    const labelText = enabled ? 'Sonidos: ON' : 'Sonidos: OFF';
 
-    const sideToggle = document.getElementById('sidebarSoundToggle');
-    const sideIcon = document.getElementById('soundIconSidebar');
-    const sideLabel = document.getElementById('soundLabelSidebar');
-    if (sideToggle) sideToggle.classList.toggle('is-muted', !enabled);
-    if (sideIcon) sideIcon.className = iconClass;
-    if (sideLabel) sideLabel.textContent = labelText;
+    const toggleEl = document.getElementById('soundEffectsToggle');
+    if (toggleEl) {
+        toggleEl.checked = enabled;
+        const cardEl = toggleEl.closest('.profile-sound-card');
+        if (cardEl) cardEl.classList.toggle('is-muted', !enabled);
+    }
 
-    const profBtn = document.getElementById('toggleSoundBtn') || document.getElementById('profileSoundToggleBtn');
     const profIcon = document.getElementById('soundIconProfile');
     const profLabel = document.getElementById('soundLabelProfile');
-    if (profBtn) profBtn.classList.toggle('is-muted', !enabled);
     if (profIcon) profIcon.className = iconClass;
-    if (profLabel) profLabel.textContent = labelText;
+    if (profLabel) profLabel.textContent = enabled ? 'Activados' : 'Silenciados';
 };
 
 window.playAgcSound = (type = 'save', opts = {}) => {
@@ -242,8 +239,8 @@ window.playAgcSound = (type = 'save', opts = {}) => {
 };
 window.playSound = window.playAgcSound;
 
-window.toggleSoundEnabled = () => {
-    const nextEnabled = !window.isSoundEnabled();
+window.toggleSoundEnabled = (forcedState) => {
+    const nextEnabled = typeof forcedState === 'boolean' ? forcedState : !window.isSoundEnabled();
     try {
         localStorage.setItem(AGC_SOUND_STORAGE_KEY, nextEnabled ? 'true' : 'false');
     } catch (_) { }
@@ -1553,6 +1550,9 @@ window.openProfileModal = () => {
 
     if (typeof window.renderBotSlots === 'function') {
         window.renderBotSlots();
+    }
+    if (typeof window.updateSoundToggleUI === 'function') {
+        window.updateSoundToggleUI();
     }
 
     // 4. Reiniciar a la primera pestaña siempre que se abre

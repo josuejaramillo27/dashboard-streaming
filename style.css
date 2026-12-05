@@ -6612,46 +6612,105 @@ body {
 }
 
 /* =========================================================
-   TOGGLE RÁPIDO DE SONIDOS DEL PANEL (ON / OFF)
+   TARJETA DE EFECTOS DE SONIDO EN MI PERFIL (ON / OFF)
    ========================================================= */
-.profile-section-header-row {
+.profile-sound-card {
+    margin-top: 20px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--mac-bg);
+    border: 1px solid var(--mac-border);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 14px;
     flex-wrap: wrap;
+    box-sizing: border-box;
+    max-width: 100%;
 }
 
-.profile-sound-pill {
+.profile-sound-info {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.profile-sound-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.profile-sound-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: rgba(0, 122, 255, 0.12);
+    border: 1px solid rgba(0, 122, 255, 0.25);
+    color: var(--mac-blue);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-height: 38px;
-    padding: 8px 14px;
-    border-radius: 999px;
-    border: 1px solid rgba(0, 122, 255, 0.3);
-    background: rgba(0, 122, 255, 0.1);
-    color: var(--mac-blue);
-    font-size: 12.5px;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.profile-sound-icon .bx {
+    margin-right: 0;
+    font-size: 16px;
+}
+
+.profile-sound-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+}
+
+.profile-sound-desc {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--mac-text-secondary);
+    line-height: 1.42;
+}
+
+.profile-sound-switch-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    min-height: 44px;
+}
+
+.profile-sound-status {
+    font-size: 12px;
     font-weight: 700;
-    cursor: pointer;
-    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.15s ease;
-    white-space: nowrap;
+    color: var(--mac-blue);
 }
 
-.profile-sound-pill:hover {
-    transform: translateY(-1px);
-    background: rgba(0, 122, 255, 0.16);
+.profile-sound-card.is-muted .profile-sound-status {
+    color: var(--mac-text-secondary);
 }
 
-.profile-sound-pill.is-muted {
+.profile-sound-card.is-muted .profile-sound-icon {
     background: var(--mac-surface);
     border-color: var(--mac-border);
     color: var(--mac-text-secondary);
 }
 
-.sidebar-item.sound-toggle-item.is-muted {
-    opacity: 0.72;
+@media (max-width: 768px) {
+    .profile-sound-card {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 14px;
+    }
+
+    .profile-sound-switch-wrap {
+        width: 100%;
+        justify-content: space-between;
+        padding-top: 8px;
+        border-top: 1px solid var(--mac-border);
+    }
 }
+
 
 
