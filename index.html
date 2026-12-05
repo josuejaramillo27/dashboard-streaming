@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=15">
+    <link rel="stylesheet" href="style.css?v=16">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1360,6 +1360,9 @@
                 <a href="javascript:void(0)" class="sidebar-item" title="Cambiar Tema" onclick="window.toggleTheme(); return false;">
                     <i class='bx bx-moon' id="themeIconSidebar"></i> <span>Cambiar Tema</span>
                 </a>
+                <a href="javascript:void(0)" class="sidebar-item sound-toggle-item" id="sidebarSoundToggle" title="Activar o silenciar sonidos del panel" onclick="window.toggleSoundEnabled(); return false;">
+                    <i class='bx bx-volume-full' id="soundIconSidebar"></i> <span id="soundLabelSidebar">Sonidos: ON</span>
+                </a>
                 <a href="javascript:void(0)" class="sidebar-item" id="btnForceUpdate" title="Forzar Actualización"
                     onclick="window.forceAppUpdate(); return false;">
                     <i class='bx bx-refresh'></i> <span>Actualizar App</span>
@@ -2603,11 +2606,17 @@
                         <i class='bx bx-menu'></i>
                     </button>
                 </div>
-                <div class="mobile-hide-heading" style="margin-bottom: 20px; border-bottom: 1px solid var(--mac-border); padding-bottom: 15px;">
-                    <h2 style="margin: 0; font-size: 24px; color: var(--mac-text-main);"><i
-                            class='bx bx-user-circle'></i> Mi Perfil y Bot</h2>
-                    <p style="color:var(--mac-text-secondary); font-size:14px; margin:5px 0 0 0;">Personaliza tu marca y
-                        configura tu asistente virtual.</p>
+                <div class="mobile-hide-heading profile-section-header-row" style="margin-bottom: 20px; border-bottom: 1px solid var(--mac-border); padding-bottom: 15px;">
+                    <div>
+                        <h2 style="margin: 0; font-size: 24px; color: var(--mac-text-main);"><i
+                                class='bx bx-user-circle'></i> Mi Perfil y Bot</h2>
+                        <p style="color:var(--mac-text-secondary); font-size:14px; margin:5px 0 0 0;">Personaliza tu marca y
+                            configura tu asistente virtual.</p>
+                    </div>
+                    <button type="button" class="profile-sound-pill" id="profileSoundToggleBtn" onclick="window.toggleSoundEnabled()" title="Activar o silenciar sonidos del panel">
+                        <i class='bx bx-volume-full' id="soundIconProfile"></i>
+                        <span id="soundLabelProfile">Sonidos: ON</span>
+                    </button>
                 </div>
 
                 <!-- PESTAÑAS TIPO CHROME PARA SEPARAR PERFIL DEL BOT -->
@@ -4589,7 +4598,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=25"></script>
+    <script type="module" src="app.js?v=26"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

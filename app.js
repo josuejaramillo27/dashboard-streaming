@@ -75,7 +75,164 @@ window.toggleTheme = () => {
         if (typeof window.toggleStats === 'function') window.toggleStats(true);
     }
 };
-window.showNotification = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 5000); }
+// --- MOTOR LIGERO DE EFECTOS DE SONIDO DEL PANEL (WEB AUDIO API) ---
+const AGC_SOUND_STORAGE_KEY = 'agc_sound_enabled';
+let _agcAudioCtx = null;
+let _agcLastSoundAt = 0;
+let _lastKnownPendingOrdersCount = null;
+
+window.isSoundEnabled = () => {
+    try {
+        return localStorage.getItem(AGC_SOUND_STORAGE_KEY) !== 'false';
+    } catch (_) {
+        return true;
+    }
+};
+
+const isPanelSoundContextAllowed = () => {
+    try {
+        if (!document.body.classList.contains('logged-in')) return false;
+        const publicIds = ['publicStoreView', 'clientPortalView', 'publicPlanesView', 'publicReferencesView'];
+        for (const id of publicIds) {
+            const el = document.getElementById(id);
+            if (el && el.style.display && el.style.display !== 'none') return false;
+        }
+        return true;
+    } catch (_) {
+        return false;
+    }
+};
+
+const getOrCreatePanelAudioCtx = () => {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!_agcAudioCtx) {
+        _agcAudioCtx = new AudioCtx();
+    }
+    if (_agcAudioCtx.state === 'suspended') {
+        _agcAudioCtx.resume().catch(() => { });
+    }
+    return _agcAudioCtx;
+};
+
+const unlockPanelAudioOnGesture = () => {
+    try {
+        if (!window.isSoundEnabled() || !isPanelSoundContextAllowed()) return;
+        getOrCreatePanelAudioCtx();
+    } catch (_) { }
+};
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', unlockPanelAudioOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockPanelAudioOnGesture, { passive: true });
+}
+
+window.updateSoundToggleUI = () => {
+    const enabled = window.isSoundEnabled();
+    const iconClass = enabled ? 'bx bx-volume-full' : 'bx bx-volume-mute';
+    const labelText = enabled ? 'Sonidos: ON' : 'Sonidos: OFF';
+
+    const sideToggle = document.getElementById('sidebarSoundToggle');
+    const sideIcon = document.getElementById('soundIconSidebar');
+    const sideLabel = document.getElementById('soundLabelSidebar');
+    if (sideToggle) sideToggle.classList.toggle('is-muted', !enabled);
+    if (sideIcon) sideIcon.className = iconClass;
+    if (sideLabel) sideLabel.textContent = labelText;
+
+    const profBtn = document.getElementById('profileSoundToggleBtn');
+    const profIcon = document.getElementById('soundIconProfile');
+    const profLabel = document.getElementById('soundLabelProfile');
+    if (profBtn) profBtn.classList.toggle('is-muted', !enabled);
+    if (profIcon) profIcon.className = iconClass;
+    if (profLabel) profLabel.textContent = labelText;
+};
+
+window.playSound = (type = 'save', opts = {}) => {
+    try {
+        if (!opts.force && !window.isSoundEnabled()) return false;
+        if (!opts.force && !isPanelSoundContextAllowed()) return false;
+
+        const nowMs = Date.now();
+        if (!opts.force && nowMs - _agcLastSoundAt < 120) return false;
+        _agcLastSoundAt = nowMs;
+
+        const ctx = getOrCreatePanelAudioCtx();
+        if (!ctx) return false;
+
+        const scheduleTone = (freq, startOffset, duration, wave = 'sine', peakGain = 0.08, endFreq = null) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            const t0 = ctx.currentTime + startOffset;
+            const tEnd = t0 + duration;
+
+            osc.type = wave;
+            osc.frequency.setValueAtTime(freq, t0);
+            if (endFreq && endFreq !== freq) {
+                osc.frequency.exponentialRampToValueAtTime(endFreq, tEnd);
+            }
+
+            gain.gain.setValueAtTime(0.0001, t0);
+            gain.gain.linearRampToValueAtTime(peakGain, t0 + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, tEnd);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t0);
+            osc.stop(tEnd + 0.015);
+        };
+
+        if (type === 'sale') {
+            // Campanita doble limpia (C6 -> E6)
+            scheduleTone(1046.5, 0.00, 0.22, 'sine', 0.085);
+            scheduleTone(1318.5, 0.095, 0.30, 'sine', 0.09);
+            scheduleTone(2093.0, 0.095, 0.18, 'triangle', 0.025);
+        } else if (type === 'renew') {
+            // Tono ascendente suave (E5 -> G#5 -> B5)
+            scheduleTone(659.25, 0.00, 0.15, 'sine', 0.075);
+            scheduleTone(830.61, 0.07, 0.17, 'sine', 0.08);
+            scheduleTone(987.77, 0.14, 0.24, 'sine', 0.085);
+        } else if (type === 'alert') {
+            // Aviso breve y suave (E4 -> C#4)
+            scheduleTone(329.63, 0.00, 0.12, 'triangle', 0.075);
+            scheduleTone(277.18, 0.11, 0.16, 'triangle', 0.07);
+        } else {
+            // 'save': clic/pop corto y discreto
+            scheduleTone(520, 0.00, 0.06, 'sine', 0.06, 780);
+        }
+        return true;
+    } catch (_) {
+        return false;
+    }
+};
+
+window.toggleSoundEnabled = () => {
+    const nextEnabled = !window.isSoundEnabled();
+    try {
+        localStorage.setItem(AGC_SOUND_STORAGE_KEY, nextEnabled ? 'true' : 'false');
+    } catch (_) { }
+    window.updateSoundToggleUI();
+    if (nextEnabled) {
+        window.playSound('save', { force: true });
+        window.showNotification("🔊 Sonidos del panel activados.");
+    } else {
+        window.showNotification("🔇 Sonidos del panel silenciados.");
+    }
+};
+
+window.updateSoundToggleUI();
+
+window.showNotification = (msg) => {
+    const t = document.getElementById('toast');
+    if (t) {
+        t.textContent = msg;
+        t.classList.add('show');
+        setTimeout(() => t.classList.remove('show'), 5000);
+    }
+    const text = String(msg || '').trim();
+    if (/^(⚠️|❌|🚨|Error\b)/i.test(text)) {
+        window.playSound('alert');
+    }
+};
 
 /* --- HELPERS CENTRALIZADOS DE ALIAS, URLS Y VARIABLES AUTO-WA --- */
 window.normalizeStoreAlias = (raw) => {
@@ -314,6 +471,7 @@ window.showLogin = () => {
     window.tempGoogleUser = null;
     window._botConfigFormInitialized = false;
     window._tempAgentLearnedRules = [];
+    _lastKnownPendingOrdersCount = null;
     const regEmail = document.getElementById('regEmail');
     if (regEmail) regEmail.disabled = false;
     const regPassword = document.getElementById('regPassword');
@@ -647,6 +805,7 @@ window.doLogout = async () => {
     window.tempGoogleUser = null;
     window._botConfigFormInitialized = false;
     window._tempAgentLearnedRules = [];
+    _lastKnownPendingOrdersCount = null;
     localStorage.removeItem('agc_owner_uid');
     localStorage.removeItem('agc_user_role');
     localStorage.removeItem('agc_is_admin');
@@ -1268,6 +1427,7 @@ window.saveWaMessage = async () => {
         currentUserData.waRenewMessage = valRenovacion;
         currentUserData.waPortalMessage = valPortal;
 
+        window.playSound('save');
         window.showNotification("✅ Configuración de WhatsApp guardada.");
         window.closeModals();
     } catch (e) {
@@ -2048,6 +2208,7 @@ window.saveProfile = async (triggerBtn = null) => {
         const priceInput = document.getElementById('clientPrice');
         if (priceInput) priceInput.placeholder = `Precio de Venta (${globalCurrency})`;
 
+        window.playSound('save');
         window.showNotification("✅ Perfil, alias y enlaces actualizados correctamente.");
         window.closeModals();
 
@@ -3036,6 +3197,7 @@ window.saveClientData = async () => {
         document.getElementById('actionButtonsContainer').innerHTML = `<button type="button" class="btn-primary" onclick="window.saveClientData()">Agregar Cliente</button>`;
         window.closeClientFormMobile?.();
         window.renderTable();
+        window.playSound('save');
 
         if (isNewClient) {
             window.promptStoreReference(checked[0]);
@@ -3221,6 +3383,7 @@ const aplicarRenovacionFirebase = async (id, strFirebase, nuevaFechaBonita, c) =
             date: strFirebase,
             renovations: nuevasRenovaciones
         });
+        window.playSound('renew');
         window.showNotification("Servicio renovado ✅");
         loadUserClients();
 
@@ -7425,6 +7588,10 @@ window.updatePendingOrdersBellBadge = async () => {
             const snap = await getDocs(q);
             count = snap.size || 0;
         }
+        if (_lastKnownPendingOrdersCount !== null && count > _lastKnownPendingOrdersCount) {
+            window.playSound('sale');
+        }
+        _lastKnownPendingOrdersCount = count;
         window.setPendingOrdersBellBadgeState(count > 0, count);
         return count;
     } catch (e) {
@@ -7690,6 +7857,7 @@ window.confirmarRevisionPagoAuto = async (pedidoId) => {
             estado: "aprobado",
             ocrPagoRevisadoAt: new Date().toISOString()
         });
+        window.playSound('sale');
         window.showNotification("✅ Pago confirmado y pedido movido de pendientes.");
         await window.openPedidosModal();
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
@@ -8066,6 +8234,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         }
 
         await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+        window.playSound('sale');
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
             window.updatePendingOrdersBellBadge();
         }
@@ -8272,6 +8441,7 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
 
             // 2. Desaparecemos el pedido
             await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+            window.playSound('renew');
             if (typeof window.updatePendingOrdersBellBadge === 'function') {
                 window.updatePendingOrdersBellBadge();
             }
