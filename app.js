@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-storage.js";
 import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-messaging.js";
 import { analizarComprobantePago } from "./ocr-comprobantes.js?v=2";
@@ -14622,3 +14622,826 @@ window.runDemoSectionTour = (sectionId) => {
         window.startVisualDemo = wrappedStart;
     }
 })();
+
+/* =========================================================
+   📥 IMPORTADOR INTELIGENTE DE EXCEL / CSV (SHEETJS)
+   ========================================================= */
+let _loadedExcelWorkbook = null;
+let _parsedExcelCandidates = [];
+
+const EXCEL_COUNTRY_DIAL_MAP = {
+    'Perú': '+51', 'Peru': '+51',
+    'Colombia': '+57',
+    'México': '+52', 'Mexico': '+52',
+    'Argentina': '+54',
+    'Chile': '+56',
+    'Ecuador': '+593',
+    'Bolivia': '+591',
+    'Venezuela': '+58',
+    'Paraguay': '+595',
+    'Uruguay': '+598',
+    'España': '+34', 'Espana': '+34',
+    'Costa Rica': '+506',
+    'Panamá': '+507', 'Panama': '+507',
+    'República Dominicana': '+1', 'Puerto Rico': '+1',
+    'Guatemala': '+502',
+    'Honduras': '+504',
+    'El Salvador': '+503',
+    'Nicaragua': '+505'
+};
+
+const EXCEL_COL_SYNONYMS = {
+    name: ['cliente', 'clientes', 'nombre', 'nombres', 'nombre del cliente', 'nombre cliente', 'nombre completo', 'usuario', 'comprador', 'titular'],
+    phone: ['celular', 'telefono', 'whatsapp', 'wsp', 'wa', 'numero', 'nro de celular', 'numero de celular', 'nro celular', 'telefono whatsapp', 'contacto', 'movil', 'tel'],
+    platform: ['servicio', 'servicios', 'plataforma', 'plataformas', 'producto', 'productos', 'plan', 'streaming', 'suscripcion', 'app'],
+    saleType: ['tipo', 'tipo de cuenta', 'tipo venta', 'tipo de venta', 'modalidad', 'formato', 'pantalla'],
+    email: ['correo', 'email', 'e mail', 'correo electronico', 'correo de la cuenta', 'cuenta correo', 'mail', 'login'],
+    password: ['contrasena', 'clave', 'pass', 'password', 'contrasea', 'clave de acceso'],
+    profile: ['perfil', 'nombre perfil', 'nro perfil', 'numero de perfil', 'espacio'],
+    pin: ['pin', 'codigo pin', 'clave pin', 'pin perfil'],
+    startDate: ['fecha de inicio', 'fecha inicio', 'inicio', 'fecha compra', 'fecha de compra', 'fecha entrega', 'activacion', 'desde'],
+    endDate: ['vence', 'vencimiento', 'fecha de vencimiento', 'fecha vencimiento', 'fecha fin', 'fecha de fin', 'fin', 'expira', 'expiracion', 'fecha corte', 'corte', 'proximo pago'],
+    cost: ['costo', 'costo de proveedor', 'costo proveedor', 'inversion', 'precio proveedor', 'gasto'],
+    price: ['precio', 'precio de venta', 'precio venta', 'venta', 'monto', 'cobro', 'importe', 'mensualidad', 'valor'],
+    status: ['estado', 'status', 'situacion', 'condicion'],
+    notes: ['notas', 'nota', 'observacion', 'observaciones', 'detalle', 'detalles', 'comentario', 'comentarios'],
+    provider: ['proveedor', 'mayorista', 'distribuidor']
+};
+
+const EXCEL_SUMMARY_NOISE_PHRASES = [
+    'clientes activos', 'clientes vencidos', 'ganancia bruta', 'ganancia neta',
+    'total ventas', 'total ingresos', 'total inversion', 'resumen del mes',
+    'cuadro resumen', 'utilidad neta', 'meta mensual'
+];
+
+const normalizeExcelText = (raw) => String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const escapeExcelHtml = (raw) => String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const scoreHeaderCellForField = (normCell, field) => {
+    if (!normCell || normCell.length > 42) return 0;
+    const synonyms = EXCEL_COL_SYNONYMS[field] || [];
+    for (const syn of synonyms) {
+        if (normCell === syn) return 10;
+    }
+    for (const syn of synonyms) {
+        if (syn.length >= 4 && (normCell.startsWith(syn + ' ') || normCell.endsWith(' ' + syn) || normCell.includes(' ' + syn + ' '))) {
+            // Evitar colisiones como "costo de venta" o "fecha de inicio" vs "fin"
+            if (field === 'price' && normCell.includes('costo')) continue;
+            if (field === 'cost' && !normCell.includes('costo') && !normCell.includes('proveedor') && !normCell.includes('inversion')) continue;
+            if (field === 'endDate' && normCell.includes('inicio')) continue;
+            if (field === 'name' && (normCell.includes('perfil') || normCell.includes('proveedor'))) continue;
+            return 7;
+        }
+    }
+    return 0;
+};
+
+const detectExcelHeaderAndMapping = (aoa) => {
+    const maxScan = Math.min(25, aoa.length);
+    let best = { headerRowIdx: -1, colMap: {}, score: 0, matchedFields: [] };
+
+    for (let r = 0; r < maxScan; r++) {
+        const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+        if (row.length === 0) continue;
+
+        const normCells = row.map(c => normalizeExcelText(c));
+        const nonEmpty = normCells.filter(Boolean);
+        if (nonEmpty.length < 2) continue;
+
+        // Penalizar filas de cuadros resumen superiores ("CLIENTES ACTIVOS", "GANANCIA BRUTA", etc.)
+        const joinedRow = nonEmpty.join(' | ');
+        const hasSummaryNoise = EXCEL_SUMMARY_NOISE_PHRASES.some(noise => joinedRow.includes(noise));
+
+        const candidates = [];
+        normCells.forEach((normCell, colIdx) => {
+            if (!normCell) return;
+            if (EXCEL_SUMMARY_NOISE_PHRASES.some(noise => normCell.includes(noise))) return;
+            Object.keys(EXCEL_COL_SYNONYMS).forEach(field => {
+                const pts = scoreHeaderCellForField(normCell, field);
+                if (pts > 0) {
+                    candidates.push({ field, colIdx, pts });
+                }
+            });
+        });
+
+        candidates.sort((a, b) => b.pts - a.pts);
+        const usedCols = new Set();
+        const colMap = {};
+        let rowScore = 0;
+
+        for (const cand of candidates) {
+            if (colMap[cand.field] !== undefined || usedCols.has(cand.colIdx)) continue;
+            colMap[cand.field] = cand.colIdx;
+            usedCols.add(cand.colIdx);
+            rowScore += cand.pts;
+        }
+
+        const matchedFields = Object.keys(colMap);
+        const hasCoreField = Boolean(
+            colMap.name !== undefined ||
+            colMap.phone !== undefined ||
+            colMap.platform !== undefined ||
+            colMap.email !== undefined
+        );
+        if (hasSummaryNoise && matchedFields.length < 4) continue;
+        if (!hasCoreField || matchedFields.length < 2) continue;
+
+        if (rowScore > best.score) {
+            best = { headerRowIdx: r, colMap, score: rowScore, matchedFields };
+        }
+    }
+
+    return best;
+};
+
+const formatUtcDateISO = (year, month, day) => {
+    if (!year || !month || !day) return '';
+    if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+    const d = new Date(Date.UTC(year, month - 1, day));
+    if (d.getUTCFullYear() !== year || d.getUTCMonth() + 1 !== month || d.getUTCDate() !== day) return '';
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
+const SPANISH_MONTHS_MAP = {
+    ene: 1, enero: 1, jan: 1,
+    feb: 2, febrero: 2,
+    mar: 3, marzo: 3,
+    abr: 4, abril: 4, apr: 4,
+    may: 5, mayo: 5,
+    jun: 6, junio: 6,
+    jul: 7, julio: 7,
+    ago: 8, agosto: 8, aug: 8,
+    sep: 9, set: 9, sept: 9, septiembre: 9, setiembre: 9,
+    oct: 10, octubre: 10,
+    nov: 11, noviembre: 11,
+    dic: 12, diciembre: 12, dec: 12
+};
+
+const parseExcelDateToISO = (rawVal) => {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return '';
+
+    if (rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) {
+        return formatUtcDateISO(rawVal.getUTCFullYear(), rawVal.getUTCMonth() + 1, rawVal.getUTCDate());
+    }
+
+    // Serial numérico de Excel (ej. 46127 -> 2026-04-15)
+    if (typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal >= 25000 && rawVal <= 80000) {
+        const wholeDays = Math.floor(rawVal + 1e-6);
+        const utcMs = (wholeDays - 25569) * 86400 * 1000;
+        const dt = new Date(utcMs);
+        return formatUtcDateISO(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+    }
+
+    const str = String(rawVal).trim();
+    if (!str) return '';
+
+    // Serial numérico guardado como texto ("46127")
+    if (/^\d{5}(\.\d+)?$/.test(str)) {
+        const serial = parseFloat(str);
+        if (serial >= 25000 && serial <= 80000) {
+            const utcMs = (Math.floor(serial + 1e-6) - 25569) * 86400 * 1000;
+            const dt = new Date(utcMs);
+            return formatUtcDateISO(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+        }
+    }
+
+    // YYYY-MM-DD o YYYY/MM/DD (con o sin hora detrás)
+    const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\b|T|\s)/);
+    if (isoMatch) {
+        return formatUtcDateISO(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
+    }
+
+    // DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY o DD/MM/YY
+    const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:\b|\s)/);
+    if (dmyMatch) {
+        let p1 = Number(dmyMatch[1]);
+        let p2 = Number(dmyMatch[2]);
+        let yr = Number(dmyMatch[3]);
+        if (yr < 100) yr += yr < 70 ? 2000 : 1900;
+        // Por defecto DD/MM/YYYY en LATAM/ES; si p2 > 12 y p1 <= 12, es MM/DD/YYYY
+        if (p2 > 12 && p1 <= 12) {
+            return formatUtcDateISO(yr, p1, p2);
+        }
+        return formatUtcDateISO(yr, p2, p1);
+    }
+
+    // Fechas con mes en texto: "15-abr-2026", "15 de marzo 2026", "03/feb/26"
+    const textMonthMatch = normalizeExcelText(str).match(/^(\d{1,2})\s*(?:de\s+)?([a-z]{3,10})\s*(?:de\s+|del\s+)?(\d{2,4})$/);
+    if (textMonthMatch) {
+        const day = Number(textMonthMatch[1]);
+        const month = SPANISH_MONTHS_MAP[textMonthMatch[2]];
+        let yr = Number(textMonthMatch[3]);
+        if (yr < 100) yr += yr < 70 ? 2000 : 1900;
+        if (month) return formatUtcDateISO(yr, month, day);
+    }
+
+    return '';
+};
+
+const addOneMonthISO = (isoDate) => {
+    const [y, m, d] = String(isoDate || '').split('-').map(Number);
+    if (!y || !m || !d) return '';
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCMonth(dt.getUTCMonth() + 1);
+    return formatUtcDateISO(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+};
+
+const parseExcelMoney = (rawVal) => {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return 0;
+    if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+        return Math.max(0, Math.round(rawVal * 100) / 100);
+    }
+    let clean = String(rawVal)
+        .replace(/[a-zA-Z$€₡₲₴₵₹₱£¥]/g, '')
+        .replace(/S\s*\/\s*\.?/gi, '')
+        .replace(/\s+/g, '')
+        .trim();
+    clean = clean.replace(/^[^0-9-]+|[^0-9]+$/g, '');
+    if (!clean) return 0;
+
+    if (clean.includes(',') && clean.includes('.')) {
+        if (clean.lastIndexOf(',') > clean.lastIndexOf('.')) {
+            clean = clean.replace(/\./g, '').replace(',', '.');
+        } else {
+            clean = clean.replace(/,/g, '');
+        }
+    } else if (clean.includes(',')) {
+        if (/,\d{1,2}$/.test(clean)) {
+            clean = clean.replace(',', '.');
+        } else {
+            clean = clean.replace(/,/g, '');
+        }
+    }
+
+    const num = parseFloat(clean);
+    return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : 0;
+};
+
+const KNOWN_INTL_PREFIX_RULES = [
+    { code: '51', localLen: [9] },
+    { code: '57', localLen: [10] },
+    { code: '52', localLen: [10] },
+    { code: '54', localLen: [10, 11] },
+    { code: '56', localLen: [9] },
+    { code: '593', localLen: [9] },
+    { code: '591', localLen: [8] },
+    { code: '58', localLen: [10] },
+    { code: '595', localLen: [9] },
+    { code: '598', localLen: [8] },
+    { code: '34', localLen: [9] },
+    { code: '506', localLen: [8] },
+    { code: '507', localLen: [8] },
+    { code: '502', localLen: [8] },
+    { code: '503', localLen: [8] },
+    { code: '504', localLen: [8] },
+    { code: '505', localLen: [8] },
+    { code: '1', localLen: [10] }
+];
+
+const normalizeExcelPhone = (rawVal, defaultDial = '+51') => {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return '';
+    let str = typeof rawVal === 'number' ? String(Math.trunc(rawVal)) : String(rawVal).trim();
+    if (!str) return '';
+
+    // Si trae varios números separados por "/" o "-", quedarnos con el primero válido
+    if (str.includes('/')) str = str.split('/')[0].trim();
+
+    const hadPlus = str.startsWith('+');
+    let digits = str.replace(/\D/g, '');
+    if (!digits || digits.length < 6) return '';
+
+    if (hadPlus) return '+' + digits;
+    if (digits.startsWith('00') && digits.length >= 10) {
+        return '+' + digits.slice(2);
+    }
+
+    const dialDigits = String(defaultDial || '+51').replace(/\D/g, '') || '51';
+    if (digits.startsWith(dialDigits) && digits.length >= dialDigits.length + 8) {
+        return '+' + digits;
+    }
+
+    for (const rule of KNOWN_INTL_PREFIX_RULES) {
+        if (digits.startsWith(rule.code)) {
+            const restLen = digits.length - rule.code.length;
+            if (rule.localLen.includes(restLen)) {
+                return '+' + digits;
+            }
+        }
+    }
+
+    // Quitar cero inicial troncal local (ej. 0991234567 en Ecuador)
+    if (digits.startsWith('0') && digits.length >= 9) {
+        digits = digits.slice(1);
+    }
+
+    return `+${dialDigits}${digits}`;
+};
+
+const normalizeExcelSaleType = (rawType, profileVal = '') => {
+    const norm = normalizeExcelText(rawType);
+    if (norm.includes('completa') || norm.includes('full') || norm === 'cuenta') {
+        return 'Cuenta Completa';
+    }
+    if (norm.includes('perfil') || norm.includes('pantalla')) {
+        return 'Perfil';
+    }
+    if (!norm && !String(profileVal || '').trim()) {
+        return 'Perfil';
+    }
+    return 'Perfil';
+};
+
+const parseSheetRowsToCandidates = (aoa, sheetName, defaultDial) => {
+    const detection = detectExcelHeaderAndMapping(aoa);
+    if (detection.headerRowIdx < 0) {
+        return { validRows: [], skippedRows: 0, headerRowIdx: -1, matchedFields: [] };
+    }
+
+    const { headerRowIdx, colMap, matchedFields } = detection;
+    const validRows = [];
+    let skippedRows = 0;
+
+    const todayFallback = (() => {
+        const d = new Date(Date.now() + 30 * 86400 * 1000);
+        return formatUtcDateISO(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    })();
+
+    for (let r = headerRowIdx + 1; r < aoa.length; r++) {
+        const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+        const getVal = (field) => (colMap[field] !== undefined ? row[colMap[field]] : '');
+
+        const rawName = String(getVal('name') ?? '').trim();
+        const rawPhone = getVal('phone');
+        const rawPlatform = String(getVal('platform') ?? '').trim();
+        const rawEmail = String(getVal('email') ?? '').trim();
+        const rawPass = String(getVal('password') ?? '').trim();
+        const rawProfile = String(getVal('profile') ?? '').trim();
+        const rawPin = String(getVal('pin') ?? '').trim();
+        const rawType = String(getVal('saleType') ?? '').trim();
+        const rawStart = getVal('startDate');
+        const rawEnd = getVal('endDate');
+        const rawCost = getVal('cost');
+        const rawPrice = getVal('price');
+        const rawStatus = String(getVal('status') ?? '').trim();
+        const rawNotes = String(getVal('notes') ?? '').trim();
+        const rawProvider = String(getVal('provider') ?? '').trim();
+
+        // Ignorar filas completamente vacías o filas de totales al pie
+        const normName = normalizeExcelText(rawName);
+        const normPlat = normalizeExcelText(rawPlatform);
+        if (!rawName && !rawPhone && !rawPlatform && !rawEmail) {
+            continue;
+        }
+        if (
+            (normName === 'total' || normName === 'totales' || normName === 'subtotal' || normPlat === 'total') &&
+            !rawPhone && !rawEmail
+        ) {
+            skippedRows++;
+            continue;
+        }
+
+        const phone = normalizeExcelPhone(rawPhone, defaultDial);
+        // Requerir al menos (nombre o teléfono) y algún dato real de cliente
+        if (!rawName && !phone) {
+            skippedRows++;
+            continue;
+        }
+
+        const startDateISO = parseExcelDateToISO(rawStart);
+        let endDateISO = parseExcelDateToISO(rawEnd);
+        if (!endDateISO && startDateISO) {
+            endDateISO = addOneMonthISO(startDateISO);
+        }
+        if (!endDateISO) {
+            endDateISO = todayFallback;
+        }
+
+        const platformClean = rawPlatform || 'Streaming';
+        const saleType = normalizeExcelSaleType(rawType, rawProfile);
+        const cost = parseExcelMoney(rawCost);
+        const price = parseExcelMoney(rawPrice);
+        const normStatus = normalizeExcelText(rawStatus);
+        const isArchived = normStatus.includes('archivad') || normStatus.includes('cancelad') || normStatus.includes('baja');
+
+        let combinedNotes = rawNotes;
+        if (startDateISO && !combinedNotes.includes(startDateISO)) {
+            combinedNotes = combinedNotes ? `Inicio: ${startDateISO} | ${combinedNotes}` : `Inicio: ${startDateISO}`;
+        }
+
+        validRows.push({
+            sheetName,
+            name: rawName || 'Cliente Importado',
+            phone: phone || `${defaultDial}000000000`,
+            hasRealPhone: Boolean(phone),
+            platform: platformClean,
+            saleType,
+            email: rawEmail,
+            password: rawPass,
+            profile: rawProfile,
+            pin: rawPin,
+            startDate: startDateISO,
+            date: endDateISO,
+            cost,
+            price,
+            providerName: rawProvider,
+            statusRaw: rawStatus,
+            archived: isArchived,
+            notes: combinedNotes
+        });
+    }
+
+    return { validRows, skippedRows, headerRowIdx, matchedFields };
+};
+
+window.openImportExcelModal = () => {
+    window.closeModals(false);
+    _loadedExcelWorkbook = null;
+    _parsedExcelCandidates = [];
+
+    const modal = document.getElementById('importExcelModal');
+    const fileInput = document.getElementById('excelFileInput');
+    const fileLabel = document.getElementById('excelFileNameLabel');
+    const optsRow = document.getElementById('excelOptionsRow');
+    const summaryEl = document.getElementById('excelDetectionSummary');
+    const previewEl = document.getElementById('excelPreviewContainer');
+    const confirmBtn = document.getElementById('btnConfirmImportExcel');
+    const dialSelect = document.getElementById('excelDefaultDialCode');
+
+    if (fileInput) fileInput.value = '';
+    if (fileLabel) fileLabel.textContent = 'Seleccionar archivo .xlsx, .xls o .csv';
+    if (optsRow) optsRow.style.display = 'none';
+    if (summaryEl) { summaryEl.style.display = 'none'; summaryEl.innerHTML = ''; }
+    if (previewEl) {
+        previewEl.innerHTML = `
+            <div class="excel-empty-state">
+                <i class='bx bx-cloud-upload'></i>
+                <p>Sube tu archivo Excel o CSV para ver la vista previa inteligente antes de guardar.</p>
+            </div>
+        `;
+    }
+    if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = `<i class='bx bx-check-circle'></i> Confirmar e Importar`;
+    }
+
+    if (dialSelect && currentUserData?.country) {
+        const mappedDial = EXCEL_COUNTRY_DIAL_MAP[currentUserData.country];
+        if (mappedDial && Array.from(dialSelect.options).some(o => o.value === mappedDial)) {
+            dialSelect.value = mappedDial;
+        }
+    }
+
+    if (modal) modal.style.display = 'flex';
+};
+
+window.handleExcelFileChange = async (event) => {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+
+    if (typeof XLSX === 'undefined') {
+        return window.showNotification("❌ La librería de Excel aún está cargando. Intenta en unos segundos.");
+    }
+
+    const fileLabel = document.getElementById('excelFileNameLabel');
+    if (fileLabel) fileLabel.textContent = `📄 ${file.name}`;
+
+    try {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+        _loadedExcelWorkbook = workbook;
+
+        const sheetNames = workbook.SheetNames || [];
+        if (sheetNames.length === 0) {
+            return window.showNotification("⚠️ El archivo no contiene hojas legibles.");
+        }
+
+        const sheetSelect = document.getElementById('excelSheetSelect');
+        const optsRow = document.getElementById('excelOptionsRow');
+        const dialCode = document.getElementById('excelDefaultDialCode')?.value || '+51';
+
+        // Analizar rápidamente qué hojas tienen tabla de clientes válida
+        const validSheetNames = [];
+        sheetNames.forEach(sName => {
+            const ws = workbook.Sheets[sName];
+            const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+            const res = parseSheetRowsToCandidates(aoa, sName, dialCode);
+            if (res.validRows.length > 0) validSheetNames.push({ name: sName, count: res.validRows.length });
+        });
+
+        if (sheetSelect) {
+            sheetSelect.innerHTML = '';
+            sheetNames.forEach(sName => {
+                const found = validSheetNames.find(v => v.name === sName);
+                const opt = document.createElement('option');
+                opt.value = sName;
+                opt.textContent = found ? `${sName} (${found.count} fila${found.count === 1 ? '' : 's'})` : `${sName}`;
+                sheetSelect.appendChild(opt);
+            });
+            if (validSheetNames.length > 1) {
+                const allOpt = document.createElement('option');
+                allOpt.value = '__ALL_VALID_SHEETS__';
+                const totalAll = validSheetNames.reduce((acc, s) => acc + s.count, 0);
+                allOpt.textContent = `📚 Todas las hojas con clientes (${totalAll} filas)`;
+                sheetSelect.appendChild(allOpt);
+            }
+            // Seleccionar por defecto la última hoja con clientes (útil en libros ENERO..ABRIL)
+            if (validSheetNames.length > 0) {
+                sheetSelect.value = validSheetNames[validSheetNames.length - 1].name;
+            } else {
+                sheetSelect.value = sheetNames[0];
+            }
+        }
+
+        if (optsRow) optsRow.style.display = 'grid';
+        window.onExcelSheetChange();
+    } catch (err) {
+        console.error("Error leyendo archivo Excel/CSV:", err);
+        window.showNotification("❌ No se pudo leer el archivo: " + err.message);
+    }
+};
+
+window.onExcelSheetChange = () => {
+    if (!_loadedExcelWorkbook || typeof XLSX === 'undefined') return;
+
+    const selectedSheet = document.getElementById('excelSheetSelect')?.value;
+    const defaultDial = document.getElementById('excelDefaultDialCode')?.value || '+51';
+    const summaryEl = document.getElementById('excelDetectionSummary');
+    const previewEl = document.getElementById('excelPreviewContainer');
+    const confirmBtn = document.getElementById('btnConfirmImportExcel');
+
+    let combinedValid = [];
+    let totalSkipped = 0;
+    let headerInfoLabel = '';
+    const allMatchedFields = new Set();
+
+    if (selectedSheet === '__ALL_VALID_SHEETS__') {
+        (_loadedExcelWorkbook.SheetNames || []).forEach(sName => {
+            const ws = _loadedExcelWorkbook.Sheets[sName];
+            const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+            const res = parseSheetRowsToCandidates(aoa, sName, defaultDial);
+            if (res.validRows.length > 0) {
+                combinedValid = combinedValid.concat(res.validRows);
+                totalSkipped += res.skippedRows;
+                res.matchedFields.forEach(f => allMatchedFields.add(f));
+            }
+        });
+        headerInfoLabel = 'Múltiples hojas';
+    } else {
+        const ws = _loadedExcelWorkbook.Sheets[selectedSheet];
+        if (!ws) return;
+        const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+        const res = parseSheetRowsToCandidates(aoa, selectedSheet, defaultDial);
+        combinedValid = res.validRows;
+        totalSkipped = res.skippedRows;
+        headerInfoLabel = res.headerRowIdx >= 0 ? `Encabezado en fila #${res.headerRowIdx + 1}` : 'Sin encabezado reconocido';
+        res.matchedFields.forEach(f => allMatchedFields.add(f));
+    }
+
+    _parsedExcelCandidates = combinedValid;
+
+    const fieldLabels = {
+        name: 'Cliente', phone: 'WhatsApp', platform: 'Servicio', saleType: 'Tipo',
+        email: 'Correo', password: 'Clave', profile: 'Perfil', pin: 'PIN',
+        startDate: 'Inicio', endDate: 'Vencimiento', cost: 'Costo', price: 'Precio',
+        status: 'Estado', notes: 'Notas'
+    };
+    const detectedTagsHtml = Array.from(allMatchedFields)
+        .filter(f => fieldLabels[f])
+        .map(f => `<span class="excel-badge is-muted">${fieldLabels[f]} ✓</span>`)
+        .join('');
+
+    if (summaryEl) {
+        summaryEl.style.display = 'flex';
+        summaryEl.innerHTML = `
+            <span class="excel-badge is-ok"><i class='bx bx-check-circle'></i> ${combinedValid.length} fila(s) válida(s)</span>
+            <span class="excel-badge is-info"><i class='bx bx-table'></i> ${escapeExcelHtml(headerInfoLabel)}</span>
+            ${totalSkipped > 0 ? `<span class="excel-badge is-muted">${totalSkipped} omitida(s)</span>` : ''}
+            ${detectedTagsHtml}
+        `;
+    }
+
+    if (combinedValid.length === 0) {
+        if (previewEl) {
+            previewEl.innerHTML = `
+                <div class="excel-empty-state">
+                    <i class='bx bx-info-circle' style="color: var(--mac-orange);"></i>
+                    <p>No se detectaron filas de clientes válidas en esta hoja. Prueba eligiendo otra hoja arriba.</p>
+                </div>
+            `;
+        }
+        if (confirmBtn) {
+            confirmBtn.disabled = true;
+            confirmBtn.innerHTML = `<i class='bx bx-check-circle'></i> Confirmar e Importar`;
+        }
+        return;
+    }
+
+    const previewSlice = combinedValid.slice(0, 60);
+    const rowsHtml = previewSlice.map((item, idx) => {
+        const credsSummary = [
+            item.email ? `📧 ${escapeExcelHtml(item.email)}` : '',
+            item.profile ? `👤 ${escapeExcelHtml(item.profile)}` : '',
+            item.pin ? `📌 ${escapeExcelHtml(item.pin)}` : ''
+        ].filter(Boolean).join(' · ') || '<span style="color:var(--mac-text-secondary);">-</span>';
+
+        return `
+            <tr>
+                <td style="color:var(--mac-text-secondary); font-weight:700;">${idx + 1}</td>
+                <td><strong>${escapeExcelHtml(item.name)}</strong></td>
+                <td>${escapeExcelHtml(item.phone)}</td>
+                <td><span style="color:var(--mac-blue); font-weight:700;">${escapeExcelHtml(item.platform)}</span> <small style="color:var(--mac-text-secondary);">(${escapeExcelHtml(item.saleType)})</small></td>
+                <td><strong>${escapeExcelHtml(item.date)}</strong></td>
+                <td>${globalCurrency}${item.price.toFixed(2)} <small style="color:var(--mac-text-secondary);">(Costo: ${globalCurrency}${item.cost.toFixed(2)})</small></td>
+                <td>${credsSummary}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const moreNote = combinedValid.length > previewSlice.length
+        ? `<div style="padding: 8px 12px; font-size: 11.5px; color: var(--mac-text-secondary); text-align: center; border-top: 1px solid var(--mac-border);">Mostrando las primeras ${previewSlice.length} de ${combinedValid.length} filas válidas. Todas se importarán al confirmar.</div>`
+        : '';
+
+    if (previewEl) {
+        previewEl.innerHTML = `
+            <table class="excel-preview-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Cliente</th>
+                        <th>WhatsApp</th>
+                        <th>Servicio / Tipo</th>
+                        <th>Vencimiento</th>
+                        <th>Venta / Costo</th>
+                        <th>Credenciales</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+            ${moreNote}
+        `;
+    }
+
+    if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.innerHTML = `<i class='bx bx-check-circle'></i> Importar ${combinedValid.length} Cliente${combinedValid.length === 1 ? '' : 's'}`;
+    }
+};
+
+window.confirmImportExcel = async () => {
+    if (window.checkDemo && window.checkDemo()) return;
+    if (!currentUser || !currentUser.uid) return window.showNotification("⚠️ Inicia sesión primero.");
+    if (!Array.isArray(_parsedExcelCandidates) || _parsedExcelCandidates.length === 0) {
+        return window.showNotification("⚠️ No hay filas válidas para importar.");
+    }
+
+    const totalToImport = _parsedExcelCandidates.length;
+    const plan = String(currentUserData?.plan_actual || 'demo').toLowerCase();
+    const limitePermitido = currentUserData?.limite_clientes || (plan === 'basico' ? 100 : 20);
+
+    if (!window.isUserAdmin() && plan !== 'pro' && plan !== 'elite') {
+        if (clients.length + totalToImport > limitePermitido) {
+            const disponibles = Math.max(0, limitePermitido - clients.length);
+            Swal.fire({
+                icon: 'warning',
+                title: 'Límite de Plan Superado',
+                html: `Tu plan <b>${plan.toUpperCase()}</b> permite hasta <b>${limitePermitido}</b> clientes (tienes ${clients.length} registrados y el archivo intenta agregar ${totalToImport}; cupos libres: <b>${disponibles}</b>).<br><br>Sube al <b>Plan PRO</b> para importar clientes ilimitados.`,
+                confirmButtonText: '💎 Ver Plan PRO',
+                showCancelButton: true,
+                cancelButtonText: 'Cerrar',
+                confirmButtonColor: '#007AFF',
+                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+            }).then(res => {
+                if (res.isConfirmed && typeof window.openPublicPlanesView === 'function') {
+                    window.closeModals();
+                    window.openPublicPlanesView();
+                }
+            });
+            return;
+        }
+    }
+
+    const confirmBtn = document.getElementById('btnConfirmImportExcel');
+    const origHtml = confirmBtn ? confirmBtn.innerHTML : '';
+    if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = `⏳ Importando ${totalToImport} cliente(s)...`;
+    }
+
+    try {
+        // Mapa rápido por teléfono para reutilizar portalCode y color del mismo cliente
+        const phoneMetaMap = {};
+        clients.forEach(c => {
+            const digits = String(c.phone || '').replace(/\D/g, '');
+            if (digits && !phoneMetaMap[digits]) {
+                phoneMetaMap[digits] = {
+                    portalCode: c.portalCode || Math.random().toString(36).substring(2, 6).toUpperCase(),
+                    color: c.color || macPalette[Math.floor(Math.random() * macPalette.length)]
+                };
+            }
+        });
+
+        const docsToWrite = _parsedExcelCandidates.map(item => {
+            const digits = String(item.phone || '').replace(/\D/g, '');
+            if (digits && !phoneMetaMap[digits]) {
+                phoneMetaMap[digits] = {
+                    portalCode: Math.random().toString(36).substring(2, 6).toUpperCase(),
+                    color: macPalette[Math.floor(Math.random() * macPalette.length)]
+                };
+            }
+            const meta = (digits && phoneMetaMap[digits]) || {
+                portalCode: Math.random().toString(36).substring(2, 6).toUpperCase(),
+                color: macPalette[Math.floor(Math.random() * macPalette.length)]
+            };
+
+            const platList = String(item.platform || 'Streaming')
+                .split(/[,+/]/)
+                .map(s => s.trim())
+                .filter(Boolean);
+            const primaryPlat = platList[0] || item.platform || 'Streaming';
+
+            const accEntry = {
+                email: item.email || '',
+                password: item.password || '',
+                profile: item.profile || '',
+                pin: item.pin || '',
+                units: 1,
+                months: 1,
+                deviceName: '',
+                deviceType: '',
+                saleType: item.saleType || 'Perfil',
+                inventoryId: null
+            };
+            const rowMultiAcc = {};
+            (platList.length > 0 ? platList : [primaryPlat]).forEach(p => {
+                rowMultiAcc[p] = { ...accEntry };
+            });
+
+            return {
+                userId: currentUser.uid,
+                name: item.name,
+                platform: (platList.length > 0 ? platList : [primaryPlat]).join(', '),
+                phone: item.phone,
+                date: item.date,
+                cost: item.cost,
+                providerName: item.providerName || '',
+                price: item.price,
+                multiAccounts: rowMultiAcc,
+                accountSaleType: accEntry.saleType,
+                accountEmail: accEntry.email,
+                accountPassword: accEntry.password,
+                accountProfile: accEntry.profile,
+                accountPin: accEntry.pin,
+                accountUnits: 1,
+                accountMonths: 1,
+                linkedMasterId: null,
+                accountDeviceName: '',
+                accountDeviceType: '',
+                portalCode: meta.portalCode,
+                color: meta.color,
+                notes: item.notes || '',
+                archived: Boolean(item.archived)
+            };
+        });
+
+        // Escritura rápida por lotes (máx 400 por batch de Firestore)
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < docsToWrite.length; i += CHUNK_SIZE) {
+            const slice = docsToWrite.slice(i, i + CHUNK_SIZE);
+            const batch = writeBatch(db);
+            slice.forEach(docPayload => {
+                const refDoc = doc(collection(db, "clients"));
+                batch.set(refDoc, docPayload);
+            });
+            await batch.commit();
+        }
+
+        if (typeof window.playAgcSound === 'function') {
+            window.playAgcSound('save');
+        }
+        window.closeModals();
+        await loadUserClients();
+        if (document.getElementById('statsPanel')) window.toggleStats(true);
+        window.showNotification(`✅ ¡${docsToWrite.length} cliente(s) importados exitosamente!`);
+    } catch (err) {
+        console.error("Error importando Excel en Firestore:", err);
+        window.showNotification("❌ Error al guardar importación: " + err.message);
+    } finally {
+        if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = origHtml || `<i class='bx bx-check-circle'></i> Confirmar e Importar`;
+        }
+    }
+};
