@@ -139,7 +139,7 @@ window.updateSoundToggleUI = () => {
     if (sideIcon) sideIcon.className = iconClass;
     if (sideLabel) sideLabel.textContent = labelText;
 
-    const profBtn = document.getElementById('profileSoundToggleBtn');
+    const profBtn = document.getElementById('toggleSoundBtn') || document.getElementById('profileSoundToggleBtn');
     const profIcon = document.getElementById('soundIconProfile');
     const profLabel = document.getElementById('soundLabelProfile');
     if (profBtn) profBtn.classList.toggle('is-muted', !enabled);
@@ -147,7 +147,7 @@ window.updateSoundToggleUI = () => {
     if (profLabel) profLabel.textContent = labelText;
 };
 
-window.playSound = (type = 'save', opts = {}) => {
+window.playAgcSound = (type = 'save', opts = {}) => {
     try {
         if (!opts.force && !window.isSoundEnabled()) return false;
         if (!opts.force && !isPanelSoundContextAllowed()) return false;
@@ -159,7 +159,7 @@ window.playSound = (type = 'save', opts = {}) => {
         const ctx = getOrCreatePanelAudioCtx();
         if (!ctx) return false;
 
-        const scheduleTone = (freq, startOffset, duration, wave = 'sine', peakGain = 0.08, endFreq = null) => {
+        const scheduleTone = (freq, startOffset, duration, wave = 'sine', peakGain = 0.14, endFreq = null) => {
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
             const t0 = ctx.currentTime + startOffset;
@@ -182,28 +182,65 @@ window.playSound = (type = 'save', opts = {}) => {
         };
 
         if (type === 'sale') {
-            // Campanita doble limpia (C6 -> E6)
-            scheduleTone(1046.5, 0.00, 0.22, 'sine', 0.085);
-            scheduleTone(1318.5, 0.095, 0.30, 'sine', 0.09);
-            scheduleTone(2093.0, 0.095, 0.18, 'triangle', 0.025);
+            // Doble campanita suave (C6 -> E6)
+            scheduleTone(1046.5, 0.00, 0.22, 'sine', 0.16);
+            scheduleTone(1318.5, 0.095, 0.30, 'sine', 0.18);
+            scheduleTone(2093.0, 0.095, 0.18, 'triangle', 0.045);
         } else if (type === 'renew') {
-            // Tono ascendente suave (E5 -> G#5 -> B5)
-            scheduleTone(659.25, 0.00, 0.15, 'sine', 0.075);
-            scheduleTone(830.61, 0.07, 0.17, 'sine', 0.08);
-            scheduleTone(987.77, 0.14, 0.24, 'sine', 0.085);
+            // Acorde / tono ascendente suave (E5 -> G#5 -> B5)
+            scheduleTone(659.25, 0.00, 0.15, 'sine', 0.14);
+            scheduleTone(830.61, 0.07, 0.17, 'sine', 0.16);
+            scheduleTone(987.77, 0.14, 0.24, 'sine', 0.18);
+        } else if (type === 'sweep') {
+            // Sonido clásico de escoba barriendo (ruido blanco filtrado bandpass + highpass, caída rápida ~180ms)
+            const duration = 0.185;
+            const sampleRate = ctx.sampleRate || 44100;
+            const frameCount = Math.max(1, Math.floor(sampleRate * duration));
+            const noiseBuffer = ctx.createBuffer(1, frameCount, sampleRate);
+            const channelData = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < frameCount; i++) {
+                channelData[i] = (Math.random() * 2 - 1);
+            }
+
+            const noiseSource = ctx.createBufferSource();
+            noiseSource.buffer = noiseBuffer;
+
+            const highpass = ctx.createBiquadFilter();
+            highpass.type = 'highpass';
+            highpass.frequency.setValueAtTime(480, ctx.currentTime);
+
+            const bandpass = ctx.createBiquadFilter();
+            bandpass.type = 'bandpass';
+            bandpass.Q.setValueAtTime(1.5, ctx.currentTime);
+            bandpass.frequency.setValueAtTime(2400, ctx.currentTime);
+            bandpass.frequency.exponentialRampToValueAtTime(680, ctx.currentTime + duration);
+
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.18, ctx.currentTime + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+
+            noiseSource.connect(highpass);
+            highpass.connect(bandpass);
+            bandpass.connect(gain);
+            gain.connect(ctx.destination);
+
+            noiseSource.start(ctx.currentTime);
+            noiseSource.stop(ctx.currentTime + duration + 0.01);
         } else if (type === 'alert') {
-            // Aviso breve y suave (E4 -> C#4)
-            scheduleTone(329.63, 0.00, 0.12, 'triangle', 0.075);
-            scheduleTone(277.18, 0.11, 0.16, 'triangle', 0.07);
+            // Tono grave breve y suave (D4 -> A3)
+            scheduleTone(293.66, 0.00, 0.12, 'triangle', 0.15);
+            scheduleTone(220.00, 0.11, 0.16, 'triangle', 0.14);
         } else {
-            // 'save': clic/pop corto y discreto
-            scheduleTone(520, 0.00, 0.06, 'sine', 0.06, 780);
+            // 'save': clic/pop muy sutil
+            scheduleTone(520, 0.00, 0.06, 'sine', 0.12, 780);
         }
         return true;
     } catch (_) {
         return false;
     }
 };
+window.playSound = window.playAgcSound;
 
 window.toggleSoundEnabled = () => {
     const nextEnabled = !window.isSoundEnabled();
@@ -212,7 +249,7 @@ window.toggleSoundEnabled = () => {
     } catch (_) { }
     window.updateSoundToggleUI();
     if (nextEnabled) {
-        window.playSound('save', { force: true });
+        window.playAgcSound('save', { force: true });
         window.showNotification("🔊 Sonidos del panel activados.");
     } else {
         window.showNotification("🔇 Sonidos del panel silenciados.");
@@ -230,7 +267,7 @@ window.showNotification = (msg) => {
     }
     const text = String(msg || '').trim();
     if (/^(⚠️|❌|🚨|Error\b)/i.test(text)) {
-        window.playSound('alert');
+        window.playAgcSound('alert');
     }
 };
 
@@ -1427,7 +1464,7 @@ window.saveWaMessage = async () => {
         currentUserData.waRenewMessage = valRenovacion;
         currentUserData.waPortalMessage = valPortal;
 
-        window.playSound('save');
+        window.playAgcSound('save');
         window.showNotification("✅ Configuración de WhatsApp guardada.");
         window.closeModals();
     } catch (e) {
@@ -2208,7 +2245,7 @@ window.saveProfile = async (triggerBtn = null) => {
         const priceInput = document.getElementById('clientPrice');
         if (priceInput) priceInput.placeholder = `Precio de Venta (${globalCurrency})`;
 
-        window.playSound('save');
+        window.playAgcSound('save');
         window.showNotification("✅ Perfil, alias y enlaces actualizados correctamente.");
         window.closeModals();
 
@@ -3197,7 +3234,7 @@ window.saveClientData = async () => {
         document.getElementById('actionButtonsContainer').innerHTML = `<button type="button" class="btn-primary" onclick="window.saveClientData()">Agregar Cliente</button>`;
         window.closeClientFormMobile?.();
         window.renderTable();
-        window.playSound('save');
+        window.playAgcSound('save');
 
         if (isNewClient) {
             window.promptStoreReference(checked[0]);
@@ -3255,6 +3292,7 @@ window.deleteClient = async (id) => {
     }).then(async (result) => {
         if (result.isConfirmed) {
             await deleteDoc(doc(db, "clients", id));
+            window.playAgcSound('sweep');
             loadUserClients();
             window.showNotification("🗑️ Cliente borrado");
         }
@@ -3383,7 +3421,7 @@ const aplicarRenovacionFirebase = async (id, strFirebase, nuevaFechaBonita, c) =
             date: strFirebase,
             renovations: nuevasRenovaciones
         });
-        window.playSound('renew');
+        window.playAgcSound('renew');
         window.showNotification("Servicio renovado ✅");
         loadUserClients();
 
@@ -7589,7 +7627,7 @@ window.updatePendingOrdersBellBadge = async () => {
             count = snap.size || 0;
         }
         if (_lastKnownPendingOrdersCount !== null && count > _lastKnownPendingOrdersCount) {
-            window.playSound('sale');
+            window.playAgcSound('sale');
         }
         _lastKnownPendingOrdersCount = count;
         window.setPendingOrdersBellBadgeState(count > 0, count);
@@ -7857,7 +7895,7 @@ window.confirmarRevisionPagoAuto = async (pedidoId) => {
             estado: "aprobado",
             ocrPagoRevisadoAt: new Date().toISOString()
         });
-        window.playSound('sale');
+        window.playAgcSound('sale');
         window.showNotification("✅ Pago confirmado y pedido movido de pendientes.");
         await window.openPedidosModal();
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
@@ -8234,7 +8272,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         }
 
         await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
-        window.playSound('sale');
+        window.playAgcSound('sale');
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
             window.updatePendingOrdersBellBadge();
         }
@@ -8441,7 +8479,7 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
 
             // 2. Desaparecemos el pedido
             await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
-            window.playSound('renew');
+            window.playAgcSound('renew');
             if (typeof window.updatePendingOrdersBellBadge === 'function') {
                 window.updatePendingOrdersBellBadge();
             }
