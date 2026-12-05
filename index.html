@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=11">
+    <link rel="stylesheet" href="style.css?v=12">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1093,70 +1093,30 @@
         </div>
 
         <div class="auth-landing-shell">
-            <!-- COLUMNA DE PRESENTACIÓN COMPACTA -->
-            <section class="auth-intro-panel" aria-label="Resumen de Panel AGC">
+            <!-- CABECERA HERO FLOTANTE -->
+            <header class="auth-intro-panel auth-hero-header" aria-label="Presentación de Panel AGC">
                 <div class="auth-intro-eyebrow-row">
                     <span class="auth-eyebrow-pill"><i class='bx bx-tv'></i> Para vendedores de streaming</span>
-                    <span class="auth-demo-pill"><i class='bx bx-time-five'></i> Demo breve: 3 horas</span>
+                    <span class="auth-demo-pill"><i class='bx bx-time-five'></i> Demo 3h</span>
                 </div>
 
-                <h2 class="auth-intro-title">Administra ventas, stock y clientes de streaming sin hojas desordenadas</h2>
+                <h2 class="auth-intro-title">
+                    Administra ventas, stock y clientes de streaming <span class="auth-title-gradient">sin hojas desordenadas</span>
+                </h2>
                 <p class="auth-intro-subtitle">
-                    Centraliza tu catálogo web, cuentas matrices, alertas de vencimiento, cobranza por WhatsApp y lectura OCR de comprobantes desde PC o celular.
+                    Centraliza tu catálogo web, cuentas matrices, alertas de vencimiento, cobranza por WhatsApp y validación OCR de pagos.
                 </p>
 
-                <div class="auth-features-grid">
-                    <article class="auth-feature-card">
-                        <div class="auth-feature-icon is-blue"><i class='bx bx-store-alt'></i></div>
-                        <div class="auth-feature-body">
-                            <h3>Tienda Web y Portal de Clientes</h3>
-                            <p>Catálogo público con tu marca, carrito y portal para consultar accesos y renovar servicios.</p>
-                        </div>
-                    </article>
-
-                    <article class="auth-feature-card">
-                        <div class="auth-feature-icon is-purple"><i class='bx bx-box'></i></div>
-                        <div class="auth-feature-body">
-                            <h3>Inventario, Reglas y Cuentas Matrices</h3>
-                            <p>Control de perfiles o cuentas completas, emparejamiento por producto y despacho ordenado.</p>
-                        </div>
-                    </article>
-
-                    <article class="auth-feature-card">
-                        <div class="auth-feature-icon is-orange"><i class='bx bx-line-chart'></i></div>
-                        <div class="auth-feature-body">
-                            <h3>Control de Vencimientos y Finanzas</h3>
-                            <p>Semáforo de días restantes, historial de renovaciones, egresos y metas mensuales claras.</p>
-                        </div>
-                    </article>
-
-                    <article class="auth-feature-card">
-                        <div class="auth-feature-icon is-green"><i class='bx bxl-whatsapp'></i></div>
-                        <div class="auth-feature-body">
-                            <h3>WhatsApp y Validación OCR</h3>
-                            <p>Verificación automática de comprobantes, recordatorios y envíos desde Plan PRO.</p>
-                        </div>
-                    </article>
-                </div>
-
-                <div class="auth-intro-actions">
-                    <button type="button" class="auth-cta-primary" onclick="window.focusAuthForm('login')">
-                        <i class='bx bx-log-in-circle'></i> Iniciar Sesión / Crear Cuenta
+                <!-- ACCESO RÁPIDO COMPACTO (SOLO CELULAR) -->
+                <div class="auth-mobile-quick-actions">
+                    <button type="button" class="auth-mobile-btn-login" onclick="window.focusAuthForm('login')">
+                        <i class='bx bx-log-in-circle'></i> Iniciar Sesión
                     </button>
-                    <button type="button" class="auth-cta-secondary" onclick="window.chooseDemoMode()">
+                    <button type="button" class="auth-mobile-btn-demo" onclick="window.chooseDemoMode()">
                         <i class='bx bx-play-circle'></i> Probar Demo (3h)
                     </button>
-                    <button type="button" class="auth-cta-outline" onclick="window.openPublicPlanesView()">
-                        <i class='bx bx-diamond'></i> Ver Planes
-                    </button>
                 </div>
-
-                <p class="auth-demo-scope-note">
-                    <i class='bx bx-info-circle'></i>
-                    <span>La demo es de <b>3 horas</b> para evaluar el panel (sin pruebas gratuitas de 30 días en Plan PRO).</span>
-                    <a href="javascript:void(0)" onclick="window.openPublicPlanesView()">Comparar licencias</a>
-                </p>
-            </section>
+            </header>
 
             <!-- TARJETA DE ACCESO -->
             <div class="auth-access-card" id="authAccessCard">
@@ -1198,14 +1158,13 @@
                     </div>
                     <button class="btn-primary" onclick="window.doLogin()">Ingresar</button>
 
-                    <!-- BOTÓN DEMO RÁPIDO -->
-                    <button type="button" class="btn-secondary" onclick="window.chooseDemoMode()"
-                        style="margin-top: 6px; border: 1px solid var(--mac-border); color: var(--mac-blue); background: var(--mac-gray); padding: 11px; width: 100%; border-radius: 12px; font-weight: bold; cursor: pointer;">
-                        <i class='bx bx-play-circle' style="font-size:18px; vertical-align:middle;"></i> Probar Demo (3 Horas) Sin Registro
+                    <!-- BOTÓN DEMO RÁPIDO CON ALTO CONTRASTE -->
+                    <button type="button" class="btn-auth-demo" onclick="window.chooseDemoMode()">
+                        <i class='bx bx-play-circle'></i>
+                        <span>Probar Demo Sin Registro (3h)</span>
                     </button>
 
                     <div class="auth-card-links">
-                        <span class="auth-link" onclick="window.showRegister()">¿No tienes cuenta? Regístrate</span>
                         <span class="auth-link" onclick="window.showReset()">¿Olvidaste tu contraseña?</span>
                     </div>
                 </div>
@@ -1251,31 +1210,75 @@
                                 class='bx bx-show'></i></button>
                     </div>
                     <button class="btn-primary" onclick="window.doRegister()">Crear Cuenta (Demo 3h)</button>
-                    <span class="auth-link" onclick="window.showLogin()">Ya tengo cuenta. Iniciar sesión</span>
                 </div>
 
                 <!-- Reset -->
                 <div id="resetForm" class="auth-form" style="display: none;">
                     <input type="email" id="resetEmail" placeholder="Correo Electrónico" required>
                     <button class="btn-primary" onclick="window.doResetPassword()">Enviar Link</button>
-                    <span class="auth-link" onclick="window.showLogin()">Volver</span>
+                    <span class="auth-link" onclick="window.showLogin()">Volver a Iniciar Sesión</span>
                 </div>
 
-                <div style="text-align: center; margin-top: 16px; font-size: 11px; color: var(--mac-text-secondary);">
+                <div class="auth-card-footer">
                     <p style="margin: 0;">© 2026 A.G.C. - Área de Gestión y Control</p>
                     <p style="margin: 4px 0 0 0;">
-                        <a href="javascript:void(0)" onclick="window.openTermsModal()"
-                            style="color: var(--mac-blue); text-decoration: underline;">
-                            Términos y Condiciones de Uso
-                        </a>
+                        <a href="javascript:void(0)" onclick="window.openTermsModal()">Términos de Uso</a>
                         &nbsp;·&nbsp;
-                        <a href="javascript:void(0)" onclick="window.openPublicPlanesView()"
-                            style="color: var(--mac-blue); text-decoration: underline;">
-                            Ver Planes
-                        </a>
+                        <a href="javascript:void(0)" onclick="window.openPublicPlanesView()">Planes y Precios</a>
                     </p>
                 </div>
             </div>
+
+            <!-- TARJETAS FLOTANTES DE FUNCIONES + ACCIONES -->
+            <section class="auth-features-section" aria-label="Funciones principales de Panel AGC">
+                <div class="auth-features-grid">
+                    <article class="auth-feature-card">
+                        <div class="auth-feature-icon is-blue"><i class='bx bx-store-alt'></i></div>
+                        <div class="auth-feature-body">
+                            <h3>Tienda Web y Portal de Clientes</h3>
+                            <p>Catálogo público con tu marca, carrito y portal para consultar accesos y renovar servicios.</p>
+                        </div>
+                    </article>
+
+                    <article class="auth-feature-card">
+                        <div class="auth-feature-icon is-purple"><i class='bx bx-box'></i></div>
+                        <div class="auth-feature-body">
+                            <h3>Inventario, Reglas y Cuentas Matrices</h3>
+                            <p>Control de perfiles o cuentas completas, emparejamiento por producto y despacho ordenado.</p>
+                        </div>
+                    </article>
+
+                    <article class="auth-feature-card">
+                        <div class="auth-feature-icon is-orange"><i class='bx bx-line-chart'></i></div>
+                        <div class="auth-feature-body">
+                            <h3>Control de Vencimientos y Finanzas</h3>
+                            <p>Semáforo de días restantes, historial de renovaciones, egresos y metas mensuales claras.</p>
+                        </div>
+                    </article>
+
+                    <article class="auth-feature-card">
+                        <div class="auth-feature-icon is-green"><i class='bx bxl-whatsapp'></i></div>
+                        <div class="auth-feature-body">
+                            <h3>WhatsApp y Validación OCR</h3>
+                            <p>Verificación automática de comprobantes, recordatorios y envíos desde Plan PRO.</p>
+                        </div>
+                    </article>
+                </div>
+
+                <div class="auth-intro-actions">
+                    <button type="button" class="auth-cta-primary" onclick="window.chooseDemoMode()">
+                        <i class='bx bx-play-circle'></i> Probar Demo Gratis (3h)
+                    </button>
+                    <button type="button" class="auth-cta-outline" onclick="window.openPublicPlanesView()">
+                        <i class='bx bx-diamond'></i> Ver Planes
+                    </button>
+                </div>
+
+                <p class="auth-demo-scope-note">
+                    <i class='bx bx-shield-quarter'></i>
+                    <span>Evaluación guiada de 3 horas · Plan PRO sin pruebas gratuitas de 30 días.</span>
+                </p>
+            </section>
         </div>
     </div>
 
