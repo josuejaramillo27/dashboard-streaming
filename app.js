@@ -309,9 +309,59 @@ if (!window._agcBottomNavResizeBound) {
         bottomNav.style.display = (appVisible && window.innerWidth <= 768) ? 'flex' : 'none';
     });
 }
-window.showLogin = () => { document.getElementById('loginForm').style.display = 'flex'; document.getElementById('registerForm').style.display = 'none'; document.getElementById('resetForm').style.display = 'none'; document.getElementById('authSubtitle').innerText = 'Iniciar Sesión'; }
-window.showRegister = () => { document.getElementById('loginForm').style.display = 'none'; document.getElementById('registerForm').style.display = 'flex'; document.getElementById('resetForm').style.display = 'none'; document.getElementById('authSubtitle').innerText = 'Crear Cuenta'; }
-window.showReset = () => { document.getElementById('loginForm').style.display = 'none'; document.getElementById('registerForm').style.display = 'none'; document.getElementById('resetForm').style.display = 'flex'; document.getElementById('authSubtitle').innerText = 'Recuperar Contraseña'; }
+window.showLogin = () => {
+    document.getElementById('loginForm').style.display = 'flex';
+    document.getElementById('registerForm').style.display = 'none';
+    document.getElementById('resetForm').style.display = 'none';
+    document.getElementById('authSubtitle').innerText = 'Iniciar Sesión';
+    document.getElementById('authTabLogin')?.classList.add('active');
+    document.getElementById('authTabRegister')?.classList.remove('active');
+};
+window.showRegister = () => {
+    document.getElementById('loginForm').style.display = 'none';
+    document.getElementById('registerForm').style.display = 'flex';
+    document.getElementById('resetForm').style.display = 'none';
+    document.getElementById('authSubtitle').innerText = 'Crear Cuenta (Demo 3h)';
+    document.getElementById('authTabLogin')?.classList.remove('active');
+    document.getElementById('authTabRegister')?.classList.add('active');
+};
+window.showReset = () => {
+    document.getElementById('loginForm').style.display = 'none';
+    document.getElementById('registerForm').style.display = 'none';
+    document.getElementById('resetForm').style.display = 'flex';
+    document.getElementById('authSubtitle').innerText = 'Recuperar Contraseña';
+    document.getElementById('authTabLogin')?.classList.remove('active');
+    document.getElementById('authTabRegister')?.classList.remove('active');
+};
+window.focusAuthForm = (mode = 'login') => {
+    if (mode === 'register') window.showRegister();
+    else window.showLogin();
+    const card = document.getElementById('authAccessCard');
+    if (card && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    const input = document.getElementById(mode === 'register' ? 'regName' : 'loginEmail');
+    if (input) setTimeout(() => input.focus({ preventScroll: true }), 220);
+};
+window.openPublicPlanesView = () => {
+    const url = new URL(window.location);
+    url.searchParams.set('planes', 'true');
+    window.history.pushState({ planes: true }, '', url);
+    if (typeof window.checkPlanesView === 'function') {
+        window.checkPlanesView();
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+window.closePublicPlanesView = () => {
+    const planesView = document.getElementById('planesPublicView');
+    if (planesView) planesView.style.display = 'none';
+    const url = new URL(window.location);
+    url.searchParams.delete('planes');
+    window.history.pushState({}, '', url);
+    showView('authView');
+    window.showLogin();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+};
 window.goToRegisterFromPlanes = () => {
     // 1. Ocultar la vista del catálogo de planes
     document.getElementById('planesPublicView').style.display = 'none';
@@ -11169,15 +11219,21 @@ window.checkDemo = () => {
 
 window.chooseDemoMode = async () => {
     const { value: planElegido } = await Swal.fire({
-        title: 'Selecciona la interfaz a probar',
+        title: 'Probar Demo (3 Horas)',
+        html: `
+            <p style="font-size:13px; color:var(--mac-text-secondary); margin:0 0 10px 0; line-height:1.45;">
+                Explora la interfaz sin registro en una sesión breve de <b>3 horas</b> (el Plan PRO no incluye prueba gratuita de 30 días).
+            </p>
+            <a href="javascript:void(0)" onclick="Swal.close(); window.openPublicPlanesView();" style="font-size:12.5px; font-weight:700; color:var(--mac-blue); text-decoration:underline;">Ver Planes y Licencias completas</a>
+        `,
         input: 'select',
         inputOptions: {
-            'basico': 'Plan Básico (Esencial)',
-            'pro': 'Plan PRO (Automatizado)'
+            'basico': 'Demo Plan Básico (3 horas)',
+            'pro': 'Demo Plan PRO (3 horas)'
         },
-        inputPlaceholder: 'Elige un plan',
+        inputPlaceholder: 'Elige una interfaz demo',
         showCancelButton: true,
-        confirmButtonText: 'Entrar al Panel',
+        confirmButtonText: 'Entrar a la Demo',
         cancelButtonText: 'Cancelar',
         confirmButtonColor: '#007AFF',
         background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
@@ -11280,6 +11336,21 @@ window.toggleMobileMenu = () => {
 
 // 2. EL CEREBRO: Escuchar el botón físico/gesto "Atrás" del celular
 window.addEventListener('popstate', () => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const planesView = document.getElementById('planesPublicView');
+    if (urlParams.get('planes')) {
+        if (typeof window.checkPlanesView === 'function') window.checkPlanesView();
+        return;
+    }
+    if (planesView && planesView.style.display === 'block') {
+        planesView.style.display = 'none';
+        if (!currentUser) {
+            showView('authView');
+            window.showLogin();
+        }
+        return;
+    }
+
     // Capa A: Si el menú lateral está abierto en celular, lo cerramos
     const sidebar = document.getElementById('mainSidebar');
     if (sidebar && sidebar.classList.contains('mobile-open')) {
