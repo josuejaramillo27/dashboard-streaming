@@ -14490,3 +14490,135 @@ window.triggerArcadeCompanion = (mode) => {
     window.initDashboardArcadeCompanion();
     return;
 };
+
+/* =========================================================
+   🎓 TOUR INTERACTIVO POR SECCIÓN (SOLO MODO DEMO) - DRIVER.JS
+   ========================================================= */
+window._demoToursShown = window._demoToursShown || {};
+window._demoTourDriver = null;
+
+const _tourVisible = (selector) => {
+    try {
+        const el = document.querySelector(selector);
+        return !!(el && el.getClientRects().length > 0);
+    } catch (_) { return false; }
+};
+
+const buildDemoTourSteps = (sectionId, isPro) => {
+    const S = (selector, title, description, side = 'bottom') => ({ selector, popover: { title, description, side, align: 'start' } });
+    const proTag = '<br><b style="color:#5e5ce6;">🔒 Requiere Plan PRO.</b>';
+    const defs = {
+        homeSection: isPro ? [
+            S('#clientForm', '👥 Clientes ilimitados', 'En Plan PRO puedes registrar clientes y cuentas completas <b>sin límites</b>, con vencimientos y costos.'),
+            S('#mainTable', '📋 Control de vencimientos', 'Semáforo de días restantes, renovaciones, recibos en imagen y envío de mensajes por WhatsApp.'),
+            S('#sidebarPedidosLink', '🔔 Ventas con alerta', 'El bot despacha ventas automáticamente 24/7 y la campana te avisa de pedidos por revisar.', 'right'),
+            S(null, '🤖 Agente IA 24/7', 'Tu <b>Agente de Ventas y Soporte IA</b> responde precios, stock y soporte en WhatsApp, y se pausa solo cuando respondes tú.')
+        ] : [
+            S('#clientForm', '👥 Hasta 100 clientes', 'En Plan Básico registras hasta <b>100 clientes</b> con plataforma, precio y fecha de vencimiento.'),
+            S('#mainTable', '📋 Tus clientes', 'Controla vencimientos, descarga <b>recibos en imagen</b> y envía <b>plantillas manuales</b> de WhatsApp con un clic.'),
+            S('#sidebarPedidosLink', '🛒 Ventas pendientes', 'Aquí llegan los pedidos de tu Tiendita Web para aprobarlos manualmente.', 'right'),
+            S(null, '🔒 Funciones del Plan PRO', 'Bot WhatsApp automático, Agente IA 24/7, Campañas Masivas y Pasarelas automáticas están disponibles al subir a <b>PRO</b>.')
+        ],
+        storeModal: isPro ? [
+            S('#storeModal', '🏪 Tiendita Web PRO', 'Catálogo con link único, combos, cupones y descuentos dinámicos para vender 24/7.', 'top'),
+            S('#storeLinkInput', '🔗 Tu link único', 'Compártelo en redes y estados; el cliente paga y el bot despacha desde tu inventario.'),
+            S(null, '💳 Pasarelas automáticas', 'Conecta <b>Mercado Pago y Binance Pay</b> en Mi Perfil para cobrar y entregar sin intervenir.')
+        ] : [
+            S('#storeModal', '🏪 Tiendita Web', 'Tu catálogo público con <b>link único</b> y Portal de Clientes incluido en el Plan Básico.', 'top'),
+            S('#storeLinkInput', '🔗 Tu link único', 'Compártelo con tus clientes para que te envíen su pedido y comprobante.'),
+            S(null, '🔒 Solo en PRO', 'Cobros con <b>pasarelas automáticas</b> (Mercado Pago / Binance) y entrega automática por bot.')
+        ],
+        inventoryModal: isPro ? [
+            S('#inventoryModal', '📦 Inventario inteligente', 'Stock libre por plataforma, reglas de despacho y emparejamiento por producto.', 'top'),
+            S(null, '🤖 Despacho automático', 'Con PRO, el bot toma cuentas libres del inventario y las entrega apenas se confirma el pago.')
+        ] : [
+            S('#inventoryModal', '📦 Inventario', 'Guarda perfiles y cuentas completas y asígnalas a tus clientes manualmente.', 'top'),
+            S(null, '🔒 Solo en PRO', 'La entrega <b>automática</b> desde inventario por el Bot de WhatsApp requiere Plan PRO.')
+        ],
+        pedidosModal: isPro ? [
+            S('#pedidosList', '🛒 Pedidos y OCR', 'Revisa comprobantes con <b>validación OCR</b>; los pagos verificados pueden aprobarse automáticamente.', 'top'),
+            S(null, '⚡ Ventas en vivo', 'Los pedidos reales aparecen aquí con alerta sonora y punto rojo en la campana.')
+        ] : [
+            S('#pedidosList', '🛒 Ventas pendientes', 'Aprueba pedidos de tu Tiendita revisando el comprobante y eligiendo cómo entregar.', 'top'),
+            S(null, '🔒 Solo en PRO', 'La aprobación y entrega <b>automáticas</b> por Bot requieren Plan PRO.')
+        ],
+        financeSection: [
+            S('#financeSection', '📈 Finanzas y Metas', 'Ingresos, inversión, utilidad neta y metas mensuales de tu negocio' + (isPro ? '.' : ' (incluido en Básico).'), 'top')
+        ],
+        accessManagerSection: [
+            S('#accessManagerSection', '🔑 Gestor de Accesos', 'Administra accesos y códigos de verificación por correo para tus clientes' + (isPro ? '.' : '.'), 'top')
+        ],
+        profileSection: isPro ? [
+            S('#tabPerfilMarca', '🎨 Tu marca', 'Logo, alias de tienda, métodos de pago y sonidos del panel.', 'top'),
+            S('.profile-tab-btn:nth-child(2)', '🤖 Bot, Agente IA y Campañas', 'Conecta tu WhatsApp por <b>QR</b>, activa el <b>Agente IA 24/7</b>, lanza <b>Campañas con Spintax</b> y programa <b>Estados y Grupos</b>.', 'bottom'),
+            S('#btnTabPasarelas', '💳 Pasarelas MP / Binance', 'Cobra y despacha automáticamente con tus credenciales.', 'bottom')
+        ] : [
+            S('#tabPerfilMarca', '🎨 Tu marca', 'Configura logo, alias de tu Tiendita y métodos de pago.', 'top'),
+            S('.profile-tab-btn:nth-child(2)', '🔒 Bot WhatsApp (PRO)', 'Bot automático, <b>Agente IA 24/7</b>, Campañas Masivas, Estados y Grupos requieren Plan PRO.', 'bottom')
+        ]
+    };
+    return (defs[sectionId] || []).map(st => {
+        const step = { popover: st.popover };
+        if (st.selector && _tourVisible(st.selector)) step.element = st.selector;
+        return step;
+    });
+};
+
+window.runDemoSectionTour = (sectionId) => {
+    try {
+        if (window.isDemoMode !== true) return false;
+        if (!sectionId || window._demoToursShown[sectionId]) return false;
+        const driverNs = window.driver && window.driver.js && window.driver.js.driver;
+        if (!driverNs) return false;
+        if (window._demoTourDriver && window._demoTourDriver.isActive && window._demoTourDriver.isActive()) return false;
+
+        const plan = String(currentUserData?.plan_actual || 'basico').toLowerCase();
+        const isPro = plan === 'pro' || plan === 'elite';
+        const steps = buildDemoTourSteps(sectionId, isPro);
+        if (steps.length === 0) return false;
+
+        window._demoToursShown[sectionId] = true;
+        const drv = driverNs({
+            showProgress: true,
+            allowClose: true,
+            nextBtnText: 'Siguiente &rarr;',
+            prevBtnText: '&larr; Atrás',
+            doneBtnText: '¡Entendido! 🚀',
+            popoverClass: 'driverjs-theme-dark',
+            steps
+        });
+        window._demoTourDriver = drv;
+        drv.drive();
+        return true;
+    } catch (errTour) {
+        console.warn('Tour demo no disponible:', errTour);
+        return false;
+    }
+};
+
+(() => {
+    const baseSwitch = window.switchDashboardSection;
+    if (typeof baseSwitch === 'function' && !baseSwitch._demoTourWrapped) {
+        const wrapped = function (sectionId, ...rest) {
+            const result = baseSwitch.call(this, sectionId, ...rest);
+            if (window.isDemoMode === true) {
+                setTimeout(() => window.runDemoSectionTour(sectionId), 500);
+            }
+            return result;
+        };
+        wrapped._demoTourWrapped = true;
+        window.switchDashboardSection = wrapped;
+    }
+
+    const baseStartDemo = window.startVisualDemo;
+    if (typeof baseStartDemo === 'function' && !baseStartDemo._demoTourWrapped) {
+        const wrappedStart = function (...args) {
+            window._demoToursShown = {};
+            const result = baseStartDemo.apply(this, args);
+            setTimeout(() => window.runDemoSectionTour('homeSection'), 900);
+            return result;
+        };
+        wrappedStart._demoTourWrapped = true;
+        window.startVisualDemo = wrappedStart;
+    }
+})();
