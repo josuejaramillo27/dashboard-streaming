@@ -3343,8 +3343,12 @@ body.dark-mode .auth-title-gradient {
     max-width: 580px;
 }
 
-.auth-mobile-quick-actions {
+.auth-text-mobile {
     display: none;
+}
+
+.auth-text-desktop {
+    display: inline;
 }
 
 .auth-features-grid {
@@ -3419,8 +3423,10 @@ body.dark-mode .auth-feature-card:hover {
 
 .auth-feature-body {
     min-width: 0;
+    text-align: left !important;
 }
 
+.login-container .auth-feature-body h3,
 .auth-feature-body h3 {
     margin: 0 0 4px 0;
     font-size: 13.5px;
@@ -3430,10 +3436,12 @@ body.dark-mode .auth-feature-card:hover {
     line-height: 1.25;
 }
 
+.login-container .auth-feature-body p,
 .auth-feature-body p {
     margin: 0;
     font-size: 12px;
     color: var(--mac-text-secondary);
+    text-align: left !important;
     line-height: 1.42;
 }
 
@@ -3493,19 +3501,27 @@ body.dark-mode .auth-cta-outline {
 .auth-demo-scope-note {
     margin: -2px 0 0 0;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 8px;
     font-size: 12px;
     color: var(--mac-text-secondary);
     opacity: 0.92;
-    line-height: 1.4;
+    line-height: 1.42;
+    text-align: left;
 }
 
 .auth-demo-scope-note i {
     color: var(--mac-green, #10B981);
     font-size: 15px;
     flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.auth-demo-scope-note span {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
 }
 
 .auth-demo-scope-note a {
@@ -3704,65 +3720,36 @@ body.dark-mode .btn-login-neutral:hover {
     }
 
     .auth-hero-header {
-        padding: 2px 2px 0 2px;
-        gap: 8px;
+        padding: 0 4px;
+        gap: 6px;
+        align-items: center;
+        text-align: center;
+    }
+
+    .auth-intro-eyebrow-row {
+        display: none;
+    }
+
+    .auth-text-desktop {
+        display: none;
+    }
+
+    .auth-text-mobile {
+        display: inline;
     }
 
     .auth-intro-title {
-        font-size: 20px;
+        font-size: 19px;
         line-height: 1.22;
+        text-align: center !important;
+        max-width: 330px;
     }
 
     .auth-intro-subtitle {
-        font-size: 12.5px;
-        line-height: 1.44;
-    }
-
-    .auth-mobile-quick-actions {
-        display: grid;
-        grid-template-columns: 1.25fr 0.9fr;
-        gap: 8px;
-        margin-top: 4px;
-        width: 100%;
-    }
-
-    .auth-mobile-quick-actions button {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        padding: 10px 10px !important;
-        border-radius: 12px !important;
-        font-size: 12px !important;
-        font-weight: 700 !important;
-        width: 100% !important;
-        margin: 0 !important;
-        box-sizing: border-box;
-        white-space: nowrap;
-    }
-
-    .auth-mobile-btn-demo {
-        background: linear-gradient(135deg, #0066FF 0%, #0EA5E9 100%) !important;
-        color: #ffffff !important;
-        border: none !important;
-        box-shadow: 0 6px 16px -4px rgba(0, 102, 255, 0.4);
-    }
-
-    .auth-mobile-btn-demo i {
-        color: #ffffff;
-        font-size: 16px;
-    }
-
-    .auth-mobile-btn-login {
-        background: var(--mac-surface) !important;
-        border: 1px solid var(--mac-border) !important;
-        color: var(--mac-text-main) !important;
-    }
-
-    body.dark-mode .auth-mobile-btn-login {
-        background: rgba(255, 255, 255, 0.09) !important;
-        border-color: rgba(255, 255, 255, 0.18) !important;
-        color: #F9FAFB !important;
+        font-size: 12px;
+        line-height: 1.38;
+        text-align: center;
+        max-width: 330px;
     }
 
     .auth-access-card {
@@ -3780,26 +3767,37 @@ body.dark-mode .btn-login-neutral:hover {
     }
 
     .auth-feature-card {
-        padding: 11px 12px;
+        padding: 12px 13px;
         border-radius: 14px;
+        text-align: left;
+    }
+
+    .login-container .auth-feature-body h3,
+    .login-container .auth-feature-body p {
+        text-align: left !important;
     }
 
     .auth-intro-actions {
         display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
+        grid-template-columns: 1fr;
+        gap: 9px;
     }
 
     .auth-intro-actions button {
         width: 100% !important;
-        padding: 10px 10px;
-        font-size: 12.5px;
+        min-height: 44px;
+        padding: 11px 14px;
+        font-size: 13px;
+        white-space: nowrap;
     }
-}
 
-@media (max-width: 390px) {
-    .auth-mobile-quick-actions {
-        grid-template-columns: 1fr;
+    .auth-demo-scope-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        text-align: left;
+        margin-top: 0;
+        font-size: 11.5px;
     }
 }
 
