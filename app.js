@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch, increment } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-storage.js";
 import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-messaging.js";
 import { analizarComprobantePago } from "./ocr-comprobantes.js?v=2";
@@ -2371,13 +2371,15 @@ window.openAccountModal = () => {
 window.renderAccTabs = (platforms, modalType) => {
     const containerId = modalType === 'accountModal' ? 'accTabsContainer' : 'viewAccTabsContainer';
     const container = document.getElementById(containerId);
+    if (!container) return;
     container.style.display = platforms.length > 1 ? 'flex' : 'none';
     container.innerHTML = '';
 
     platforms.forEach((plat, index) => {
         const tab = document.createElement('div');
         tab.className = `chrome-tab ${index === 0 ? 'active' : ''}`;
-        tab.innerText = plat; tab.title = plat;
+        tab.textContent = plat;
+        tab.dataset.platform = plat;
         tab.onclick = () => window.switchAccTab(plat, modalType);
         container.appendChild(tab);
     });
@@ -2393,7 +2395,10 @@ window.renderAccTabs = (platforms, modalType) => {
 window.switchAccTab = (platform, modalType) => {
     currentActiveTab = platform;
     const containerId = modalType === 'accountModal' ? 'accTabsContainer' : 'viewAccTabsContainer';
-    document.querySelectorAll(`#${containerId} .chrome-tab`).forEach(t => t.classList.toggle('active', t.innerText === platform));
+    document.querySelectorAll(`#${containerId} .chrome-tab`).forEach(t => {
+        const tabPlat = t.dataset.platform || t.textContent;
+        t.classList.toggle('active', tabPlat === platform);
+    });
 
     const data = multiAccData[platform] || window.getDefaultAccData();
 
@@ -5791,15 +5796,45 @@ const checkPublicStore = async () => {
                 storeViewEl.style.justifyContent = 'flex-start';
                 storeViewEl.style.paddingTop = '';
             }
-            // --- NUEVO: CONTADOR DE VISITAS ÚNICAS ---
+            // --- CONTADOR DE VISITAS ÚNICAS (MÁX. 1 VISITA POR DÍA POR VISITANTE, EXCLUYENDO AL DUEÑO) ---
             const viewerUid = localStorage.getItem('agc_owner_uid');
-            if (viewerUid !== data.uid) { // No cuenta si el dueño está mirando
-                const visitKey = 'visited_store_' + data.uid;
-                if (!sessionStorage.getItem(visitKey)) {
-                    sessionStorage.setItem(visitKey, 'true'); // Evita contar al mismo cliente si recarga la página
-                    const currentViews = data.storeViews || 0;
-                    await updateDoc(doc(db, "users", data.uid), { storeViews: currentViews + 1 });
-                    data.storeViews = currentViews + 1;
+            const isOwnerViewing = Boolean((viewerUid && viewerUid === data.uid) || (currentUser && currentUser.uid === data.uid));
+            if (!isOwnerViewing) {
+                const nowLocal = new Date();
+                const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+                const keyPrefix = `agc_store_visit_${data.uid}_`;
+                const dailyVisitKey = `${keyPrefix}${todayStr}`;
+
+                let alreadyCountedToday = false;
+                try {
+                    alreadyCountedToday = Boolean(localStorage.getItem(dailyVisitKey));
+                    if (!alreadyCountedToday) {
+                        // Limpiar llaves de días anteriores de esta misma tienda
+                        Object.keys(localStorage).forEach(k => {
+                            if (k.startsWith(keyPrefix) && k !== dailyVisitKey) {
+                                localStorage.removeItem(k);
+                            }
+                        });
+                        localStorage.setItem(dailyVisitKey, '1');
+                    }
+                } catch (_) {
+                    alreadyCountedToday = Boolean(sessionStorage.getItem(dailyVisitKey));
+                    if (!alreadyCountedToday) sessionStorage.setItem(dailyVisitKey, '1');
+                }
+
+                if (!alreadyCountedToday) {
+                    const currentViews = Number(data.storeViews) || 0;
+                    const updatedViews = currentViews + 1;
+                    data.storeViews = updatedViews;
+                    try {
+                        await updateDoc(doc(db, "users", data.uid), { storeViews: increment(1) });
+                    } catch (errInc) {
+                        try {
+                            await updateDoc(doc(db, "users", data.uid), { storeViews: updatedViews });
+                        } catch (errFallback) {
+                            console.warn("No se pudo persistir incremento de visitas:", errFallback);
+                        }
+                    }
                 }
             }
 
@@ -8706,38 +8741,126 @@ window.saveMasterAccount = async () => {
         }
 
         if (editingMasterId) {
-            // 1. Detectamos a los clientes afectados ANTES de guardar en la BD
+            // 0. Leer datos previos de esta Cuenta Matriz para comparar cambios reales y coincidencias exactas
+            const prevMatSnap = await getDoc(doc(db, "masterAccounts", editingMasterId));
+            const prevMat = prevMatSnap.exists() ? prevMatSnap.data() : {};
+            const prevEmail = String(prevMat.email || '').trim();
+            const prevPass = String(prevMat.pass || '').trim();
+            const prevPlat = String(prevMat.platform || platform || '').trim();
+
+            const normStr = (v) => String(v || '').trim().toLowerCase();
+            const targetPlatNorm = normStr(platform || prevPlat);
+            const prevEmailNorm = normStr(prevEmail);
+            const newEmailNorm = normStr(email);
+            const credentialsChangedOnMaster = (prevEmail !== email) || (prevPass !== pass);
+
+            // 1. Filtrar ÚNICAMENTE los clientes reales de ESTA matriz (excluyendo archivados y sin duplicados)
             const qCli = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
             const snapCli = await getDocs(qCli);
             let clientesAfectados = [];
+            const seenAffectedIds = new Set();
 
             snapCli.forEach(d => {
+                if (seenAffectedIds.has(d.id)) return;
                 const c = d.data();
-                let isAffected = false;
+                if (!c || c.archived === true) return;
+
+                let belongsToThisMaster = false;
+                let matchedMultiKey = null;
                 let platName = "";
                 let profileStr = "";
                 let pinStr = "";
+                let clientStoredEmail = "";
+                let clientStoredPass = "";
 
-                // Buscar en modelo antiguo
-                if (c.linkedMasterId === editingMasterId) {
-                    if (c.accountEmail !== email || c.accountPassword !== pass) {
-                        isAffected = true; platName = c.platform; profileStr = c.accountProfile; pinStr = c.accountPin;
-                    }
-                }
+                const hasMulti = Boolean(c.multiAccounts && typeof c.multiAccounts === 'object' && Object.keys(c.multiAccounts).length > 0);
 
-                // Buscar en modelo nuevo (multipestaña)
-                if (c.multiAccounts) {
-                    for (let platKey in c.multiAccounts) {
-                        if (c.multiAccounts[platKey].masterAccountId === editingMasterId) {
-                            if (c.multiAccounts[platKey].email !== email || c.multiAccounts[platKey].password !== pass) {
-                                isAffected = true; platName = platKey; profileStr = c.multiAccounts[platKey].profile; pinStr = c.multiAccounts[platKey].pin;
-                            }
+                // A. Vínculo explícito por masterAccountId en multiAccounts
+                if (hasMulti) {
+                    for (const platKey in c.multiAccounts) {
+                        const accObj = c.multiAccounts[platKey];
+                        if (accObj && accObj.masterAccountId === editingMasterId) {
+                            belongsToThisMaster = true;
+                            matchedMultiKey = platKey;
+                            platName = platKey;
+                            profileStr = accObj.profile || '';
+                            pinStr = accObj.pin || '';
+                            clientStoredEmail = String(accObj.email || '').trim();
+                            clientStoredPass = String(accObj.password || '').trim();
+                            break;
                         }
                     }
                 }
 
-                if (isAffected) {
-                    clientesAfectados.push({ id: d.id, data: c, name: c.name, phone: c.phone, platform: platName, profile: profileStr, pin: pinStr });
+                // B. Vínculo explícito por linkedMasterId en raíz
+                if (!belongsToThisMaster && c.linkedMasterId === editingMasterId) {
+                    belongsToThisMaster = true;
+                    if (hasMulti) {
+                        const matchingKey = Object.keys(c.multiAccounts).find(k => normStr(k) === targetPlatNorm) || Object.keys(c.multiAccounts)[0];
+                        const accObj = matchingKey ? c.multiAccounts[matchingKey] : null;
+                        matchedMultiKey = matchingKey || null;
+                        platName = matchingKey || c.platform || platform;
+                        profileStr = accObj?.profile || c.accountProfile || '';
+                        pinStr = accObj?.pin || c.accountPin || '';
+                        clientStoredEmail = String(accObj?.email ?? c.accountEmail ?? '').trim();
+                        clientStoredPass = String(accObj?.password ?? c.accountPassword ?? '').trim();
+                    } else {
+                        platName = c.platform || platform;
+                        profileStr = c.accountProfile || '';
+                        pinStr = c.accountPin || '';
+                        clientStoredEmail = String(c.accountEmail || '').trim();
+                        clientStoredPass = String(c.accountPassword || '').trim();
+                    }
+                }
+
+                // C. Fallback SOLO si el cliente NO tiene linkedMasterId apuntando a otra matriz:
+                //    coincidencia exacta de correo + plataforma de esta matriz
+                if (!belongsToThisMaster && !c.linkedMasterId && prevEmailNorm) {
+                    if (hasMulti) {
+                        for (const platKey in c.multiAccounts) {
+                            const accObj = c.multiAccounts[platKey];
+                            if (!accObj || accObj.masterAccountId) continue; // Ya pertenece a otra matriz distinta
+                            const accMailNorm = normStr(accObj.email);
+                            if (normStr(platKey) === targetPlatNorm && (accMailNorm === prevEmailNorm || accMailNorm === newEmailNorm)) {
+                                belongsToThisMaster = true;
+                                matchedMultiKey = platKey;
+                                platName = platKey;
+                                profileStr = accObj.profile || '';
+                                pinStr = accObj.pin || '';
+                                clientStoredEmail = String(accObj.email || '').trim();
+                                clientStoredPass = String(accObj.password || '').trim();
+                                break;
+                            }
+                        }
+                    } else {
+                        const clientPlatsNorm = String(c.platform || '').split(',').map(p => normStr(p)).filter(Boolean);
+                        const rootMailNorm = normStr(c.accountEmail);
+                        if (clientPlatsNorm.includes(targetPlatNorm) && (rootMailNorm === prevEmailNorm || rootMailNorm === newEmailNorm)) {
+                            belongsToThisMaster = true;
+                            platName = platform || prevPlat || c.platform;
+                            profileStr = c.accountProfile || '';
+                            pinStr = c.accountPin || '';
+                            clientStoredEmail = String(c.accountEmail || '').trim();
+                            clientStoredPass = String(c.accountPassword || '').trim();
+                        }
+                    }
+                }
+
+                if (!belongsToThisMaster) return;
+
+                const needsCredentialSync = credentialsChangedOnMaster || clientStoredEmail !== email || clientStoredPass !== pass;
+                if (needsCredentialSync) {
+                    seenAffectedIds.add(d.id);
+                    clientesAfectados.push({
+                        id: d.id,
+                        data: c,
+                        matchedMultiKey,
+                        name: c.name || 'Cliente',
+                        phone: c.phone || '',
+                        platform: platName || platform,
+                        profile: profileStr,
+                        pin: pinStr
+                    });
                 }
             });
 
@@ -8825,34 +8948,47 @@ window.saveMasterAccount = async () => {
             clientesAfectados.forEach(clientObj => {
                 const c = clientObj.data;
                 let rootUpdates = {};
-                let mAccounts = c.multiAccounts || {};
+                let mAccounts = c.multiAccounts ? JSON.parse(JSON.stringify(c.multiAccounts)) : null;
 
-                if (c.linkedMasterId === editingMasterId) {
+                if (c.linkedMasterId === editingMasterId || (!c.linkedMasterId && !mAccounts)) {
                     rootUpdates.accountEmail = email;
                     rootUpdates.accountPassword = pass;
+                    if (!c.linkedMasterId) rootUpdates.linkedMasterId = editingMasterId;
                 }
 
-                if (c.multiAccounts) {
+                if (mAccounts) {
+                    let touchedMulti = false;
                     for (let platKey in mAccounts) {
-                        if (mAccounts[platKey].masterAccountId === editingMasterId) {
+                        if (mAccounts[platKey].masterAccountId === editingMasterId || platKey === clientObj.matchedMultiKey) {
                             mAccounts[platKey].email = email;
                             mAccounts[platKey].password = pass;
+                            mAccounts[platKey].masterAccountId = editingMasterId;
+                            touchedMulti = true;
                         }
                     }
-                    rootUpdates.multiAccounts = mAccounts;
+                    if (touchedMulti) rootUpdates.multiAccounts = mAccounts;
                 }
 
-                updatePromises.push(updateDoc(doc(db, "clients", clientObj.id), rootUpdates));
+                if (Object.keys(rootUpdates).length > 0) {
+                    updatePromises.push(updateDoc(doc(db, "clients", clientObj.id), rootUpdates));
+                }
             });
 
             await Promise.all(updatePromises);
             window.showNotification("✅ Cuenta Matriz y clientes actualizados");
             if (typeof loadUserClients === 'function') loadUserClients();
 
-            // 4. LÓGICA DE NOTIFICACIÓN AL BOT (Solo enviará a los marcados con ✅)
+            // 4. LÓGICA DE NOTIFICACIÓN AL BOT (Solo enviará a los marcados con ✅ y sin teléfonos duplicados)
             if (clientesParaNotificar.length > 0) {
-                let clientesFormateados = clientesParaNotificar.map(c => {
-                    // Armamos el mensaje dinámicamente según los checks de opciones
+                const seenPhonePlat = new Set();
+                let clientesFormateados = [];
+                clientesParaNotificar.forEach(c => {
+                    const cleanDigits = String(c.phone || '').replace(/\D/g, '');
+                    if (!cleanDigits) return;
+                    const dedupKey = `${cleanDigits}::${String(c.platform || '').toLowerCase()}`;
+                    if (seenPhonePlat.has(dedupKey)) return;
+                    seenPhonePlat.add(dedupKey);
+
                     let mensajePersonalizado = `🔄 *¡Actualización de Seguridad!*\n\nHola *${c.name}*, los datos de tu acceso a *${c.platform}* han sido actualizados para garantizar la estabilidad de tu servicio.\n\nAquí tienes tus nuevas credenciales activas:\n`;
 
                     if (opcionesEnvio.correo) mensajePersonalizado += `\n📧 *Correo:* ${email}`;
@@ -8862,11 +8998,11 @@ window.saveMasterAccount = async () => {
 
                     mensajePersonalizado += `\n\n¡Sigue disfrutando del mejor entretenimiento! 🍿`;
 
-                    return {
+                    clientesFormateados.push({
                         phone: c.phone,
                         name: c.name,
                         mensaje: mensajePersonalizado
-                    };
+                    });
                 });
 
                 fetch('https://bot.panelagc.com/api/actualizar-credenciales', {
@@ -8916,14 +9052,23 @@ window.renderMasterAccounts = async () => {
     alertsContainer.style.display = 'none';
 
     try {
-        const qMat = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid));
-        const snapMat = await getDocs(qMat);
+        let masterDocsList = [];
+        let listaClientes = [];
 
-        const qCli = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
-        const snapCli = await getDocs(qCli);
-        const listaClientes = snapCli.docs.map(d => ({ id: d.id, ...d.data() }));
+        if (window.isDemoMode === true) {
+            masterDocsList = (window.demoMasterAccounts || []).map(m => ({ id: m.id, data: () => m }));
+            listaClientes = Array.isArray(clients) ? clients.filter(c => !c.archived) : [];
+        } else {
+            const qMat = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid));
+            const snapMat = await getDocs(qMat);
+            masterDocsList = snapMat.docs;
 
-        if (snapMat.empty) {
+            const qCli = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
+            const snapCli = await getDocs(qCli);
+            listaClientes = snapCli.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.archived);
+        }
+
+        if (masterDocsList.length === 0) {
             container.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); font-size:13px; padding:2px 0;">No tienes cuentas matrices creadas.</p>';
             return;
         }
@@ -8935,7 +9080,7 @@ window.renderMasterAccounts = async () => {
 
         let cuentasEncontradas = 0;
 
-        snapMat.forEach(docMat => {
+        masterDocsList.forEach(docMat => {
             const acc = docMat.data();
             const accId = docMat.id;
 
@@ -8992,7 +9137,8 @@ window.renderMasterAccounts = async () => {
                     infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>${acc.provider}${nombreProv}</strong> | <span style="color:var(--mac-orange);">Falta fecha</span></small>`;
                 }
             } else {
-                infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>Cuenta Propia</strong></small>`;
+                const vencPropia = acc.expiryDate ? ` | Vence: <strong>${acc.expiryDate}</strong>` : '';
+                infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>Cuenta Propia</strong>${vencPropia}</small>`;
             }
 
             const card = document.createElement('div');
@@ -9010,7 +9156,7 @@ window.renderMasterAccounts = async () => {
                     <div style="flex: 1 1 200px; min-width: 0; max-width: 100%;">
                         <div style="display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 5px;">
                             <span style="background: var(--mac-blue); color: white; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 20px; display: inline-block;">${acc.platform}</span>
-                            ${acc.isInvite ? `<span style="background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; display: inline-block;">📩 Por Invitación / Cupos</span>` : ''}
+                            ${acc.isInvite ? `<span style="background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; display: inline-block;">📩 Por Invitación / Cupos</span>` : `<span style="background: rgba(0, 122, 255, 0.1); color: var(--mac-blue); border: 1px solid rgba(0, 122, 255, 0.25); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; display: inline-block;">👥 Por Perfiles</span>`}
                         </div>
                         <h4 style="margin: 0; color: var(--mac-text-main); font-size: 16px; overflow-wrap: anywhere; word-break: break-word;">📧 ${acc.email} <span style="font-weight:normal; color:var(--mac-text-secondary); font-size:13px;">(Clave: ${acc.pass})</span></h4>
                         <div style="overflow-wrap: anywhere; word-break: break-word;">${infoVencimientoHTML}</div>
@@ -9019,9 +9165,12 @@ window.renderMasterAccounts = async () => {
                         <span style="color: ${cuposDisponibles > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; font-weight: bold; font-size: 14px;">Disponibles: ${cuposDisponibles}/${acc.maxProfiles}</span><br>
                         <span style="color: var(--mac-green); font-weight: 900; font-size: 13px;">Ganancia Neta: ${globalCurrency}${gananciaNeta.toFixed(2)}</span>
                         
-                        <div style="margin-top: 10px; display: flex; gap: 6px; justify-content: flex-end;">
-                            <button onclick="window.editMasterAccount('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${acc.maxProfiles}, ${acc.cost}, '${pProv}', '${pExp}', '${pPName}', ${Boolean(acc.isInvite)})" style="background: var(--mac-gray); border: 1px solid var(--mac-border); color: var(--mac-text-main); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;"><i class='bx bx-edit'></i></button>
-                            <button onclick="window.deleteMasterAccount('${accId}')" style="background: rgba(255, 59, 48, 0.1); border: 1px solid var(--mac-red); color: var(--mac-red); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;"><i class='bx bx-trash'></i></button>
+                        <div class="master-card-actions">
+                            <button type="button" class="btn-renew-master" onclick="window.renewMasterAccount('${accId}', '${pPlat}', '${pExp}')" title="Renovar fecha de vencimiento de esta matriz">
+                                <i class='bx bx-refresh'></i> Renovar
+                            </button>
+                            <button onclick="window.editMasterAccount('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${acc.maxProfiles}, ${acc.cost}, '${pProv}', '${pExp}', '${pPName}', ${Boolean(acc.isInvite)})" style="background: var(--mac-gray); border: 1px solid var(--mac-border); color: var(--mac-text-main); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Editar Cuenta Matriz"><i class='bx bx-edit'></i></button>
+                            <button onclick="window.deleteMasterAccount('${accId}')" style="background: rgba(255, 59, 48, 0.1); border: 1px solid var(--mac-red); color: var(--mac-red); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Eliminar Cuenta Matriz"><i class='bx bx-trash'></i></button>
                             ${!acc.isInvite ? `<button onclick="window.sendFreeProfilesToInventory('${accId}')" style="background: rgba(52, 199, 89, 0.1); border: 1px solid var(--mac-green); color: var(--mac-green); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Enviar perfiles libres al inventario"><i class='bx bx-archive-in'></i></button>` : ''}
                         </div>
                     </div>
@@ -9182,7 +9331,144 @@ window.renderMasterAccounts = async () => {
         }
 
     } catch (e) {
-        container.innerHTML = `<p style="text-align:center; color:var(--mac-orange);">Error cargando matrices: ${e.message}</p>`;
+        if (typeof isFirestorePermissionError === 'function' && isFirestorePermissionError(e)) {
+            container.innerHTML = buildPlanRequiredNoticeHtml("🔒 Aún no tienes un plan activo para ver cuentas matrices reales aquí. Activa tu Plan Básico o PRO para gestionar tus perfiles y cupos en vivo.");
+        } else {
+            container.innerHTML = `<p style="text-align:center; color:var(--mac-orange);">Error cargando matrices: ${e.message}</p>`;
+        }
+    }
+};
+
+// 6. RENOVACIÓN RÁPIDA DE CUENTAS MATRICES (+1 MES / MESES PERSONALIZADOS / +30 DÍAS)
+window.renewMasterAccount = async (masterId, platformHint = '', currentExpiryHint = '') => {
+    try {
+        let currentExpiryStr = currentExpiryHint || '';
+        let platformLabel = platformHint || 'Cuenta Matriz';
+
+        if (window.isDemoMode === true) {
+            const demoMat = (window.demoMasterAccounts || []).find(m => m.id === masterId);
+            if (demoMat) {
+                currentExpiryStr = demoMat.expiryDate || '';
+                platformLabel = demoMat.platform || platformLabel;
+            }
+        } else {
+            const snap = await getDoc(doc(db, "masterAccounts", masterId));
+            if (!snap.exists()) return window.showNotification("⚠️ Cuenta Matriz no encontrada.");
+            const mData = snap.data() || {};
+            currentExpiryStr = mData.expiryDate || '';
+            platformLabel = mData.platform || platformLabel;
+        }
+
+        let baseDate = new Date();
+        baseDate.setHours(0, 0, 0, 0);
+        if (currentExpiryStr && /^\d{4}-\d{2}-\d{2}$/.test(currentExpiryStr)) {
+            const [y, m, d] = currentExpiryStr.split('-').map(Number);
+            const parsed = new Date(y, m - 1, d);
+            if (!Number.isNaN(parsed.getTime())) baseDate = parsed;
+        }
+
+        const currentPretty = currentExpiryStr
+            ? baseDate.toLocaleDateString('es-ES')
+            : 'Sin fecha registrada (se contará desde hoy)';
+
+        window._matRenewMode = 'mes';
+        window._matRenewBase = baseDate;
+
+        window.updateMasterRenewPreview = () => {
+            const meses = Math.max(1, parseInt(document.getElementById('swal-mat-renew-months')?.value, 10) || 1);
+            const dMes = new Date(window._matRenewBase);
+            dMes.setMonth(dMes.getMonth() + meses);
+            const d30 = new Date(window._matRenewBase);
+            d30.setDate(d30.getDate() + 30 * meses);
+
+            const elMes = document.getElementById('mat-date-mes');
+            const el30 = document.getElementById('mat-date-30d');
+            if (elMes) elMes.textContent = dMes.toLocaleDateString('es-ES');
+            if (el30) el30.textContent = d30.toLocaleDateString('es-ES');
+        };
+
+        window.selectMasterRenewOpt = (mode) => {
+            window._matRenewMode = mode;
+            const cMes = document.getElementById('optMatMes');
+            const c30 = document.getElementById('optMat30d');
+            if (!cMes || !c30) return;
+            if (mode === 'mes') {
+                cMes.style.border = '2px solid var(--mac-blue)';
+                cMes.style.background = 'rgba(0, 122, 255, 0.14)';
+                c30.style.border = '1px solid var(--mac-border)';
+                c30.style.background = 'var(--mac-bg)';
+            } else {
+                c30.style.border = '2px solid var(--mac-blue)';
+                c30.style.background = 'rgba(0, 122, 255, 0.14)';
+                cMes.style.border = '1px solid var(--mac-border)';
+                cMes.style.background = 'var(--mac-bg)';
+            }
+        };
+
+        const initMes = new Date(baseDate); initMes.setMonth(initMes.getMonth() + 1);
+        const init30 = new Date(baseDate); init30.setDate(init30.getDate() + 30);
+
+        const { value: renewCfg } = await Swal.fire({
+            title: `🔄 Renovar Matriz (${platformLabel})`,
+            html: `
+                <p style="color: var(--mac-text-secondary); font-size: 13px; margin: 0 0 14px 0;">
+                    Vencimiento actual: <strong style="color: var(--mac-text-main);">${currentPretty}</strong>
+                </p>
+                <div style="display:flex; align-items:center; justify-content:center; gap: 10px; margin-bottom: 16px;">
+                    <label style="font-size: 13.5px; font-weight: 700; color: var(--mac-text-main);">Extender por:</label>
+                    <input type="number" id="swal-mat-renew-months" value="1" min="1" max="99" oninput="window.updateMasterRenewPreview()" style="width: 64px; text-align: center; font-size: 17px; font-weight: 800; padding: 7px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-blue); outline: none;">
+                    <label style="font-size: 13.5px; font-weight: 700; color: var(--mac-text-main);">mes(es)</label>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: left;">
+                    <div id="optMatMes" onclick="window.selectMasterRenewOpt('mes')" style="cursor: pointer; padding: 12px; border-radius: 10px; border: 2px solid var(--mac-blue); background: rgba(0, 122, 255, 0.14); transition: 0.2s;">
+                        <strong style="font-size: 13px; color: var(--mac-text-main); display: block;">📅 Mes a Mes</strong>
+                        <small style="color: var(--mac-text-secondary); font-size: 11px;">De fecha a fecha</small>
+                        <div id="mat-date-mes" style="margin-top: 6px; font-weight: 800; color: var(--mac-blue); font-size: 14px;">${initMes.toLocaleDateString('es-ES')}</div>
+                    </div>
+                    <div id="optMat30d" onclick="window.selectMasterRenewOpt('30d')" style="cursor: pointer; padding: 12px; border-radius: 10px; border: 1px solid var(--mac-border); background: var(--mac-bg); transition: 0.2s;">
+                        <strong style="font-size: 13px; color: var(--mac-text-main); display: block;">⏱️ +30 Días</strong>
+                        <small style="color: var(--mac-text-secondary); font-size: 11px;">30 días × mes</small>
+                        <div id="mat-date-30d" style="margin-top: 6px; font-weight: 800; color: var(--mac-green); font-size: 14px;">${init30.toLocaleDateString('es-ES')}</div>
+                    </div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: 'Confirmar Renovación',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#007AFF',
+            background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+            color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
+            preConfirm: () => {
+                const meses = Math.max(1, parseInt(document.getElementById('swal-mat-renew-months')?.value, 10) || 1);
+                return { meses, mode: window._matRenewMode || 'mes' };
+            }
+        });
+
+        if (!renewCfg) return;
+
+        const targetDate = new Date(baseDate);
+        if (renewCfg.mode === 'mes') {
+            targetDate.setMonth(targetDate.getMonth() + renewCfg.meses);
+        } else {
+            targetDate.setDate(targetDate.getDate() + 30 * renewCfg.meses);
+        }
+        const newExpiryISO = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+        const newPretty = targetDate.toLocaleDateString('es-ES');
+
+        if (window.isDemoMode === true) {
+            const idx = (window.demoMasterAccounts || []).findIndex(m => m.id === masterId);
+            if (idx !== -1) window.demoMasterAccounts[idx].expiryDate = newExpiryISO;
+        } else {
+            await updateDoc(doc(db, "masterAccounts", masterId), { expiryDate: newExpiryISO });
+        }
+
+        window.masterAlertShown = false;
+        if (typeof window.playAgcSound === 'function') window.playAgcSound('renew');
+        await window.renderMasterAccounts();
+        window.showNotification(`✅ Matriz ${platformLabel} renovada hasta ${newPretty}`);
+    } catch (err) {
+        console.error("Error renovando cuenta matriz:", err);
+        window.showNotification("❌ Error al renovar matriz: " + err.message);
     }
 };
 
@@ -9274,24 +9560,40 @@ window.openLinkModal = async (clientId, clientPlatform) => {
         const c = clients.find(x => x.id === clientId);
         if (!c) return window.showNotification("Cliente no encontrado.");
 
-        // 2. Obtenemos las Cuentas Matrices disponibles
-        const qMat = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid));
-        const snapMat = await getDocs(qMat);
-
+        // 2. Obtenemos las Cuentas Matrices disponibles (con soporte Modo Demo)
         let masterDataMap = {};
         let matricesPorPlataforma = {};
 
-        snapMat.forEach(doc => {
-            const mat = doc.data();
-            masterDataMap[doc.id] = mat;
-            // Agrupamos las matrices por plataforma
-            const platKey = mat.platform.toLowerCase();
-            if (!matricesPorPlataforma[platKey]) matricesPorPlataforma[platKey] = [];
-            matricesPorPlataforma[platKey].push({ id: doc.id, ...mat });
-        });
+        if (window.isDemoMode === true) {
+            (window.demoMasterAccounts || []).forEach(mat => {
+                masterDataMap[mat.id] = mat;
+                const platKey = (mat.platform || '').toLowerCase();
+                if (!matricesPorPlataforma[platKey]) matricesPorPlataforma[platKey] = [];
+                matricesPorPlataforma[platKey].push({ ...mat });
+            });
+        } else {
+            const qMat = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid));
+            const snapMat = await getDocs(qMat);
+            snapMat.forEach(docSnap => {
+                const mat = docSnap.data();
+                masterDataMap[docSnap.id] = mat;
+                const platKey = (mat.platform || '').toLowerCase();
+                if (!matricesPorPlataforma[platKey]) matricesPorPlataforma[platKey] = [];
+                matricesPorPlataforma[platKey].push({ id: docSnap.id, ...mat });
+            });
+        }
+
+        window.onSwalLinkMatrixChange = (idx) => {
+            const sel = document.getElementById(`swal-matriz-${idx}`);
+            const inp = document.getElementById(`swal-perfil-${idx}`);
+            if (!sel || !inp) return;
+            const mId = sel.value;
+            const isInviteMat = Boolean(mId && masterDataMap[mId]?.isInvite);
+            inp.style.display = (!mId || isInviteMat) ? 'none' : 'block';
+        };
 
         // 3. Crear el HTML dinámico para cada plataforma que tenga el cliente
-        const plataformas = clientPlatform.split(',').map(p => p.trim());
+        const plataformas = clientPlatform.split(',').map(p => p.trim()).filter(Boolean);
         let htmlContenido = `<p style="font-size: 13px; color: var(--mac-text-secondary); text-align: left; margin-bottom: 15px;">Este cliente tiene <b>${plataformas.length}</b> plataforma(s). Puedes vincular cada una a su respectiva Cuenta Matriz.</p>`;
 
         let hasAnyMatrix = false;
@@ -9320,14 +9622,17 @@ window.openLinkModal = async (clientId, clientPlatform) => {
                 let optionsHTML = '<option value="">-- No vincular esta plataforma --</option>';
                 matricesDisponibles.forEach(mat => {
                     const selected = matrizActual === mat.id ? 'selected' : '';
-                    optionsHTML += `<option value="${mat.id}" ${selected}>${mat.platform} - ${mat.email}</option>`;
+                    const tagTipo = mat.isInvite ? ' [Invitación]' : '';
+                    optionsHTML += `<option value="${mat.id}" ${selected}>${mat.platform} - ${mat.email}${tagTipo}</option>`;
                 });
 
+                const hideProfileInitially = !matrizActual || Boolean(masterDataMap[matrizActual]?.isInvite);
+
                 htmlContenido += `
-                    <select id="swal-matriz-${index}" data-plat="${plat}" style="width: 100%; padding: 10px; margin-bottom: 8px; border-radius: 6px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); outline:none;">
+                    <select id="swal-matriz-${index}" data-plat="${plat}" onchange="window.onSwalLinkMatrixChange(${index})" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); outline:none; box-sizing: border-box;">
                         ${optionsHTML}
                     </select>
-                    <input id="swal-perfil-${index}" value="${perfilActual}" placeholder="N° de Perfil (Ej: 3, J3)" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); box-sizing: border-box; outline:none;">
+                    <input id="swal-perfil-${index}" value="${perfilActual}" placeholder="N° de Perfil (Ej: 3, J3)" style="display: ${hideProfileInitially ? 'none' : 'block'}; margin-top: 8px; width: 100%; padding: 10px; border-radius: 6px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); box-sizing: border-box; outline:none;">
                 `;
             } else {
                 htmlContenido += `<p style="margin: 0; font-size: 12px; color: var(--mac-orange);">⚠️ No tienes cuentas matrices creadas para ${plat}.</p>`;
@@ -9379,6 +9684,7 @@ window.openLinkModal = async (clientId, clientPlatform) => {
         });
 
         if (formValues && formValues.length > 0) {
+            if (window.checkDemo && window.checkDemo()) return;
             let multiAccounts = c.multiAccounts || {};
 
             if (!c.multiAccounts) {
@@ -11790,10 +12096,51 @@ window.startVisualDemo = (plan) => {
     };
     globalCurrency = 'S/';
 
+    window.demoMasterAccounts = [
+        {
+            id: 'mat_demo_1',
+            userId: 'demo_user',
+            platform: 'Netflix',
+            email: 'matriz.netflix@demo.com',
+            pass: 'DemoNF2026',
+            maxProfiles: 5,
+            cost: 35,
+            provider: 'Proveedor Externo',
+            providerName: 'Mayorista Streaming',
+            expiryDate: formatDemoDate(14),
+            isInvite: false
+        },
+        {
+            id: 'mat_demo_2',
+            userId: 'demo_user',
+            platform: 'Spotify Premium',
+            email: 'familia.spotify@demo.com',
+            pass: 'N/A',
+            maxProfiles: 6,
+            cost: 22,
+            provider: 'Cuenta Propia',
+            providerName: '',
+            expiryDate: formatDemoDate(20),
+            isInvite: true
+        }
+    ];
+
     clients = [
-        { id: 'c1', name: 'Juan Pérez', platform: 'Netflix', phone: '+51999888777', date: formatDemoDate(15), cost: 10, price: 15, accountUnits: 1, renovations: 2, portalCode: 'DM12', statusCat: 'active' },
-        { id: 'c2', name: 'Lucía Paredes', platform: 'Spotify Premium', phone: '+51988777555', date: formatDemoDate(2), cost: 7, price: 12, accountUnits: 1, renovations: 1, portalCode: 'DM45', statusCat: 'warning' },
-        { id: 'c3', name: 'María Gómez', platform: 'Disney+', phone: '+51999888666', date: formatDemoDate(-2), cost: 8, price: 12, accountUnits: 1, renovations: 0, portalCode: 'DM89', statusCat: 'expired' }
+        {
+            id: 'c1', name: 'Juan Pérez', platform: 'Netflix', phone: '+51999888777', date: formatDemoDate(15), cost: 7, price: 15, accountUnits: 1, renovations: 2, portalCode: 'DM12', statusCat: 'active',
+            linkedMasterId: 'mat_demo_1', accountEmail: 'matriz.netflix@demo.com', accountPassword: 'DemoNF2026', accountProfile: '1', accountPin: '1234',
+            multiAccounts: { 'Netflix': { email: 'matriz.netflix@demo.com', password: 'DemoNF2026', profile: '1', pin: '1234', saleType: 'Perfil', units: 1, months: 1, masterAccountId: 'mat_demo_1' } }
+        },
+        {
+            id: 'c2', name: 'Lucía Paredes', platform: 'Spotify Premium', phone: '+51988777555', date: formatDemoDate(2), cost: 3.67, price: 12, accountUnits: 1, renovations: 1, portalCode: 'DM45', statusCat: 'warning',
+            linkedMasterId: 'mat_demo_2', accountEmail: 'lucia.cliente@gmail.com', accountPassword: 'N/A', accountProfile: 'Invitación', accountPin: '',
+            multiAccounts: { 'Spotify Premium': { email: 'lucia.cliente@gmail.com', password: 'N/A', profile: 'Invitación', pin: '', saleType: 'Perfil', units: 1, months: 1, masterAccountId: 'mat_demo_2' } }
+        },
+        {
+            id: 'c3', name: 'María Gómez', platform: 'Disney+', phone: '+51999888666', date: formatDemoDate(-2), cost: 8, price: 12, accountUnits: 1, renovations: 0, portalCode: 'DM89', statusCat: 'expired',
+            linkedMasterId: null, accountEmail: 'maria@disney.com', accountPassword: 'demo123', accountProfile: '2', accountPin: '2026',
+            multiAccounts: { 'Disney+': { email: 'maria@disney.com', password: 'demo123', profile: '2', pin: '2026', saleType: 'Perfil', units: 1, months: 1, masterAccountId: null } }
+        }
     ];
 
     // Interceptar silenciosamente las funciones de guardado para que no rompan
@@ -11801,7 +12148,8 @@ window.startVisualDemo = (plan) => {
         'saveClientData', 'deleteClient', 'renewClient', 'saveWaMessage',
         'saveProfile', 'addStoreItem', 'deleteStoreItem', 'addInventoryAccount',
         'deleteInventoryAccount', 'saveStoreSettings', 'saveMasterAccount',
-        'deleteMasterAccount', 'submitCheckout', 'toggleStoreActive'
+        'deleteMasterAccount', 'sendFreeProfilesToInventory', 'corregirVisitasTienda',
+        'submitCheckout', 'toggleStoreActive'
     ];
 
     funcToBlock.forEach(fn => {
@@ -13270,12 +13618,16 @@ window.startEdit = async (id) => {
     document.getElementById('clientCost').value = c.cost !== undefined && c.cost !== null ? c.cost : '';
     document.getElementById('clientPrice').value = c.price !== undefined && c.price !== null ? c.price : '';
 
+    const clientPlats = Array.from(new Set([
+        ...(c.platform || '').split(',').map(p => p.trim()).filter(Boolean),
+        ...Object.keys(c.multiAccounts || {}).map(p => p.trim()).filter(Boolean)
+    ]));
+
     if (c.multiAccounts && Object.keys(c.multiAccounts).length > 0) {
         multiAccData = JSON.parse(JSON.stringify(c.multiAccounts));
     } else {
-        const platforms = (c.platform || '').split(', ').filter(Boolean);
         multiAccData = {};
-        platforms.forEach(p => {
+        clientPlats.forEach(p => {
             multiAccData[p] = {
                 email: c.accountEmail || '',
                 password: c.accountPassword || '',
@@ -13305,11 +13657,33 @@ window.startEdit = async (id) => {
         btn.style.color = "white";
     }
 
+    const dropdownEl = document.getElementById('checkboxDropdown');
+    if (dropdownEl) {
+        const existingValues = new Set(Array.from(dropdownEl.querySelectorAll('input')).map(cb => cb.value));
+        clientPlats.forEach(plat => {
+            if (!existingValues.has(plat)) {
+                const lbl = document.createElement('label');
+                lbl.innerHTML = `<input type="checkbox" value="${plat}"> ${plat}`;
+                const inputNew = lbl.querySelector('input');
+                inputNew.addEventListener('change', () => {
+                    const checkedNow = Array.from(dropdownEl.querySelectorAll('input:checked')).map(cb => cb.value);
+                    const selTxt = document.getElementById('selectText');
+                    if (selTxt) {
+                        if (checkedNow.length) { selTxt.textContent = checkedNow.join(', '); selTxt.classList.add('has-selection'); }
+                        else { selTxt.textContent = 'Plataforma(s)...'; selTxt.classList.remove('has-selection'); }
+                    }
+                    if (typeof window.updateProviderDropdown === 'function') window.updateProviderDropdown();
+                });
+                dropdownEl.appendChild(lbl);
+                existingValues.add(plat);
+            }
+        });
+    }
+
     const cbs = document.querySelectorAll('#checkboxDropdown input');
-    cbs.forEach(cb => cb.checked = false);
-    (c.platform || '').split(', ').forEach(p => { cbs.forEach(cb => { if (cb.value === p) cb.checked = true; }); });
-    document.getElementById('selectText').textContent = c.platform || 'Plataforma(s)...';
-    document.getElementById('selectText').classList.add('has-selection');
+    cbs.forEach(cb => cb.checked = clientPlats.includes(cb.value));
+    document.getElementById('selectText').textContent = clientPlats.join(', ') || 'Plataforma(s)...';
+    document.getElementById('selectText').classList.toggle('has-selection', clientPlats.length > 0);
     document.getElementById('actionButtonsContainer').innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><button type="button" class="btn-primary" onclick="window.saveClientData()">Guardar</button><button type="button" class="btn-secondary" onclick="window.cancelEdit()">Cancelar</button></div>`;
 
     // --- Llenar los proveedores en las cajitas generadas ---
