@@ -1,5 +1,5 @@
 // sw.js - Service Worker Mejorado con Network-First y Exclusión de Autenticación
-const CACHE_NAME = 'agc-cache-v34';
+const CACHE_NAME = 'agc-cache-v35';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',

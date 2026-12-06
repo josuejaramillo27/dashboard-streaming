@@ -7989,36 +7989,200 @@ body {
     margin-top: 8px;
 }
 
-/* Vinculación de múltiples correos por plataforma (#codeEmailBindingsCard) */
+/* Vinculación compacta de múltiples correos por plataforma (#codeEmailBindingsCard) */
 .code-email-bindings-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
 }
 
-.code-email-binding-item {
+.code-binding-compact-row {
     background: var(--mac-bg);
     border: 1px solid var(--mac-border);
-    border-radius: 14px;
-    padding: 13px 14px;
+    border-radius: 12px;
+    padding: 10px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-sizing: border-box;
+    min-width: 0;
+    transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.code-binding-compact-row:hover {
+    border-color: rgba(0, 122, 255, 0.35);
+}
+
+.code-binding-compact-info {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 5px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.code-binding-compact-primary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+
+.code-binding-email-text {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.code-binding-email-text .bx {
+    color: var(--mac-blue);
+    margin: 0;
+    font-size: 15px;
+    flex-shrink: 0;
+}
+
+.code-binding-pwd-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+.code-binding-pwd-badge .bx {
+    margin: 0;
+    font-size: 12.5px;
+}
+
+.code-binding-pwd-badge.is-custom {
+    background: rgba(52, 199, 89, 0.13);
+    color: var(--mac-green, #34C759);
+    border: 1px solid rgba(52, 199, 89, 0.32);
+}
+
+.code-binding-pwd-badge.is-shared {
+    background: rgba(142, 142, 147, 0.14);
+    color: var(--mac-text-secondary);
+    border: 1px solid var(--mac-border);
+}
+
+.code-binding-tags-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.code-binding-mini-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(0, 122, 255, 0.1);
+    color: var(--mac-blue);
+    border: 1px solid rgba(0, 122, 255, 0.24);
+    line-height: 1.3;
+}
+
+.code-binding-mini-tag .bx {
+    margin: 0;
+    font-size: 12px;
+}
+
+.code-binding-mini-tag.is-all {
+    background: rgba(52, 199, 89, 0.12);
+    color: var(--mac-green, #34C759);
+    border-color: rgba(52, 199, 89, 0.3);
+}
+
+.code-binding-mini-tag.is-more {
+    background: var(--mac-surface);
+    color: var(--mac-text-secondary);
+    border-color: var(--mac-border);
+}
+
+.code-binding-compact-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.code-binding-btn-edit,
+.code-binding-btn-del {
+    width: auto !important;
+    margin: 0 !important;
+    padding: 6px 11px !important;
+    border-radius: 8px !important;
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    line-height: 1.2;
+}
+
+.code-binding-btn-edit {
+    background: rgba(0, 122, 255, 0.1) !important;
+    color: var(--mac-blue) !important;
+    border: 1px solid rgba(0, 122, 255, 0.3) !important;
+}
+
+.code-binding-btn-edit:hover {
+    background: rgba(0, 122, 255, 0.18) !important;
+}
+
+.code-binding-btn-edit .bx,
+.code-binding-btn-del .bx {
+    margin: 0;
+    font-size: 14px;
+}
+
+/* Panel desplegable limpio al pulsar Editar o Agregar Correo */
+.code-binding-editor-panel {
+    background: var(--mac-bg);
+    border: 1.5px solid var(--mac-blue);
+    border-radius: 14px;
+    padding: 14px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 8px 24px -12px rgba(0, 122, 255, 0.25);
     box-sizing: border-box;
     min-width: 0;
 }
 
-.code-email-binding-top {
+.code-binding-editor-header {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-width: 0;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--mac-border);
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--mac-blue);
 }
 
-.code-email-binding-top .imap-input {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin: 0 !important;
+.code-binding-editor-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
 }
 
 .code-email-binding-chips-wrap {
@@ -8036,7 +8200,7 @@ body {
 .code-email-binding-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 7px;
+    gap: 6px;
 }
 
 .code-plat-chip {
@@ -8045,7 +8209,7 @@ body {
     gap: 5px;
     width: auto !important;
     margin: 0 !important;
-    padding: 6px 11px !important;
+    padding: 5px 10px !important;
     border-radius: 999px !important;
     font-size: 12px !important;
     font-weight: 700 !important;
@@ -8077,6 +8241,119 @@ body {
     background: rgba(52, 199, 89, 0.15) !important;
     border-color: var(--mac-green, #34C759) !important;
     color: var(--mac-green, #34C759) !important;
+}
+
+/* Bloque rápido para revisar o crear la regla asociada a cada plataforma seleccionada */
+.code-binding-rules-bridge {
+    background: var(--mac-surface);
+    border: 1px dashed var(--mac-border);
+    border-radius: 10px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.code-binding-rules-bridge-title {
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--mac-text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.code-binding-rules-bridge-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.code-binding-rule-link-btn {
+    width: auto !important;
+    margin: 0 !important;
+    padding: 4px 10px !important;
+    border-radius: 8px !important;
+    font-size: 11.5px !important;
+    font-weight: 700 !important;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    border: 1px solid var(--mac-border) !important;
+    background: var(--mac-bg) !important;
+    color: var(--mac-text-main) !important;
+}
+
+.code-binding-rule-link-btn.has-rule {
+    border-color: rgba(52, 199, 89, 0.38) !important;
+    color: var(--mac-green, #34C759) !important;
+}
+
+.code-binding-rule-link-btn.needs-rule {
+    border-color: rgba(255, 149, 0, 0.45) !important;
+    color: var(--mac-orange, #FF9500) !important;
+}
+
+.code-binding-rule-link-btn .bx {
+    margin: 0;
+    font-size: 13.5px;
+}
+
+.code-binding-editor-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+}
+
+.code-binding-editor-actions button {
+    width: auto !important;
+    margin: 0 !important;
+    min-height: 38px;
+    padding: 8px 15px !important;
+    font-size: 12.5px !important;
+    border-radius: 10px !important;
+}
+
+.code-rule-editor-card.rule-focus-pulse {
+    border-color: var(--mac-blue) !important;
+    box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.25);
+    transition: box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+@media (max-width: 768px) {
+    .code-binding-compact-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 9px;
+    }
+
+    .code-binding-compact-actions {
+        width: 100%;
+        justify-content: flex-end;
+        border-top: 1px solid var(--mac-border);
+        padding-top: 8px;
+    }
+
+    .code-binding-btn-edit,
+    .code-binding-btn-del {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+
+    .code-binding-editor-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .code-binding-editor-actions {
+        width: 100%;
+    }
+
+    .code-binding-editor-actions button {
+        flex: 1 1 auto;
+    }
 }
 
 .code-binding-footnote {

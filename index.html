@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=24">
+    <link rel="stylesheet" href="style.css?v=25">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -2383,12 +2383,12 @@
                             </div>
                         </div>
 
-                        <!-- 3. VINCULACIÓN DE MÚLTIPLES CORREOS A PLATAFORMAS -->
+                        <!-- 3. VINCULACIÓN DE MÚLTIPLES CORREOS A PLATAFORMAS (COMPACTO + CLAVE 16 DÍGITOS) -->
                         <div class="imap-engine-card" id="codeEmailBindingsCard">
                             <div class="imap-card-header">
                                 <div>
                                     <h4 class="imap-card-title"><i class='bx bx-at'></i> Vinculación de Correos por Plataforma</h4>
-                                    <p class="imap-card-subtitle">Registra uno o varios correos de tus cuentas (Prime Video, Disney+, Netflix, etc.) y elige en qué plataforma(s) están autorizados para consultar códigos.</p>
+                                    <p class="imap-card-subtitle">Agrega los correos de tus cuentas con su clave de aplicación de 16 dígitos (propia u opcional usando el buzón general) y elige a qué plataforma(s) de tu perfil aplican.</p>
                                 </div>
                                 <div class="imap-rules-toolbar">
                                     <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeEmailBinding()">
@@ -2401,7 +2401,7 @@
 
                             <p class="code-binding-footnote">
                                 <i class='bx bx-info-circle'></i>
-                                <span>Si vinculas correos aquí, al consultar en <b>?codigos=</b> o en el <b>Portal Web</b> solo se aceptarán correos autorizados para esa plataforma (reconoce automáticamente variantes con puntos en Gmail) y se leerán desde tu buzón receptor IMAP.</span>
+                                <span>Cada correo puede tener su <b>propia clave de 16 dígitos</b> o dejarla vacía para leer desde el <b>Buzón Receptor IMAP</b> general. Solo se restringirá una plataforma si tiene correos vinculados (reconoce automáticamente puntos y variantes en Gmail como <code>tu.correo@gmail.com</code>).</span>
                             </p>
                         </div>
 
@@ -4847,7 +4847,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=36"></script>
+    <script type="module" src="app.js?v=37"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

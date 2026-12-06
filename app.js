@@ -12169,15 +12169,17 @@ window.startVisualDemo = (plan) => {
         codeEmailBindings: [
             {
                 id: 'demo_bind_prime',
-                email: 'tucorreo.prime@gmail.com',
+                email: 'tucorreo@gmail.com',
+                appPassword: 'demo xxxx xxxx xxxx',
                 allPlatforms: false,
                 platforms: ['Prime Video', 'Disney+']
             },
             {
                 id: 'demo_bind_all',
-                email: 'cuentas.streaming@gmail.com',
+                email: 'tu.correo@gmail.com',
+                appPassword: '',
                 allPlatforms: true,
-                platforms: []
+                platforms: ['__all__']
             }
         ],
         codeRules: [
@@ -15958,6 +15960,9 @@ const DEFAULT_BLOCKED_CODE_PHRASES = 'cambiar contraseña, restablecer, password
 
 let _tempCodeRules = [];
 let _tempCodeEmailBindings = [];
+let _editingBindingIndex = -1;
+let _editingBindingBackup = null;
+let _editingBindingIsNew = false;
 let _publicCodesSellerData = null;
 let _selectedPublicRuleId = '';
 
@@ -15968,8 +15973,8 @@ const escapeCodeUiHtml = (raw) => String(raw ?? '')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-// Normalización inteligente de correos (incluye puntos y alias + en Gmail/Googlemail)
-const normalizeEmailForBindingComparison = (emailRaw) => {
+// Normalización exacta de correos: minúsculas + trim, y en @gmail.com/@googlemail.com ignora puntos y sufijos +...
+const normalizeEmailForMatch = (emailRaw) => {
     const clean = String(emailRaw || '').trim().toLowerCase();
     if (!clean || !clean.includes('@')) return clean;
     const atIdx = clean.lastIndexOf('@');
@@ -15981,60 +15986,85 @@ const normalizeEmailForBindingComparison = (emailRaw) => {
     }
     return `${local}@${domain}`;
 };
+window.normalizeEmailForMatch = normalizeEmailForMatch;
 
-const normalizePlatformForBinding = (platRaw) => String(platRaw || '')
-    .replace(/\s*\(.*?\)\s*/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-
-const platformsMatchForBinding = (platA, platB) => {
-    const a = normalizePlatformForBinding(platA);
-    const b = normalizePlatformForBinding(platB);
-    if (!a || !b) return false;
-    return a === b || a.includes(b) || b.includes(a);
+const canonicalPlatformKey = (platRaw) => {
+    const s = String(platRaw || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s*\(.*?\)\s*/g, ' ')
+        .replace(/[+]/g, ' plus ')
+        .replace(/[^a-zA-Z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+    if (!s) return '';
+    if (/\b(prime|amazon)\b/.test(s)) return 'prime_video';
+    if (/\bnetflix\b/.test(s)) return 'netflix';
+    if (/\bdisney\b/.test(s)) return 'disney_plus';
+    if (/\b(hbo|max)\b/.test(s)) return 'hbo_max';
+    if (/\bspotify\b/.test(s)) return 'spotify';
+    if (/\byoutube\b/.test(s)) return 'youtube';
+    if (/\bcrunchyroll\b/.test(s)) return 'crunchyroll';
+    if (/\bparamount\b/.test(s)) return 'paramount';
+    if (/\bapple\b/.test(s)) return 'apple_tv';
+    if (/\b(chatgpt|openai)\b/.test(s)) return 'chatgpt';
+    if (/\bcanva\b/.test(s)) return 'canva';
+    if (/\bcapcut\b/.test(s)) return 'capcut';
+    if (/\b(directv|dgo)\b/.test(s)) return 'directv';
+    return s;
 };
 
-// Verifica si el correo consultado está autorizado en codeEmailBindings para esa plataforma
+const platformsMatchForBinding = (platA, platB) => {
+    const keyA = canonicalPlatformKey(platA);
+    const keyB = canonicalPlatformKey(platB);
+    if (!keyA || !keyB) return false;
+    return keyA === keyB || keyA.includes(keyB) || keyB.includes(keyA);
+};
+
+const isBindingAllPlatforms = (b) => {
+    if (!b) return false;
+    if (b.allPlatforms === true) return true;
+    const plats = Array.isArray(b.platforms) ? b.platforms : [];
+    return plats.some(p => ['__all__', '*', 'all', 'todas', 'todas las plataformas'].includes(String(p || '').trim().toLowerCase()));
+};
+
+const doesBindingAuthorizePlatform = (b, targetPlatform = '') => {
+    if (!b || !String(b.email || '').trim().includes('@')) return false;
+    if (isBindingAllPlatforms(b)) return true;
+    const rawPlats = (Array.isArray(b.platforms) ? b.platforms : [])
+        .map(p => String(p || '').trim())
+        .filter(p => p && p !== '__all__' && p !== '*');
+    if (rawPlats.length === 0) return false;
+    const cleanTarget = String(targetPlatform || '').trim();
+    if (!cleanTarget) return true;
+    return rawPlats.some(bp => platformsMatchForBinding(bp, cleanTarget));
+};
+
+// Verifica si existen vinculaciones para la plataforma elegida; solo bloquea si hay vinculaciones para esa plataforma y ninguna coincide
 const validateEmailAgainstSellerBindings = (sellerObj, targetEmail, targetPlatform = '') => {
     const rawBindings = Array.isArray(sellerObj?.codeEmailBindings) ? sellerObj.codeEmailBindings : [];
-    const activeBindings = rawBindings.filter(b => b && String(b.email || '').trim().includes('@') && (
-        b.allPlatforms === true ||
-        (Array.isArray(b.platforms) && b.platforms.some(p => String(p || '').trim() !== ''))
-    ));
+    const bindingsForPlatform = rawBindings.filter(b => doesBindingAuthorizePlatform(b, targetPlatform));
 
-    // Si el vendedor no configuró correos vinculados, permitir consulta libre en su buzón receptor
-    if (activeBindings.length === 0) {
-        return { allowed: true };
+    // Si NO hay vinculaciones configuradas para esta plataforma (ni "__all__"), permitir consulta libre en el buzón receptor
+    if (bindingsForPlatform.length === 0) {
+        return { allowed: true, binding: null };
     }
 
-    const targetNorm = normalizeEmailForBindingComparison(targetEmail);
-    const matchedForEmail = activeBindings.filter(b => normalizeEmailForBindingComparison(b.email) === targetNorm);
+    const cleanRawInput = String(targetEmail || '').trim().toLowerCase();
+    const targetNorm = normalizeEmailForMatch(targetEmail);
 
-    if (matchedForEmail.length === 0) {
+    const exactMatch = bindingsForPlatform.find(b => String(b.email || '').trim().toLowerCase() === cleanRawInput);
+    const matchedBinding = exactMatch || bindingsForPlatform.find(b => normalizeEmailForMatch(b.email) === targetNorm);
+
+    if (!matchedBinding) {
         return {
             allowed: false,
-            message: `⚠️ El correo "${String(targetEmail || '').trim()}" no está registrado como cuenta autorizada de este proveedor.`
+            message: `⚠️ El correo "${String(targetEmail || '').trim()}" no está vinculado a ${targetPlatform || 'esta plataforma'}. Verifica el correo de tu cuenta o selecciona la plataforma correcta.`
         };
     }
 
-    const cleanPlat = String(targetPlatform || '').trim();
-    const matchedForPlatform = matchedForEmail.find(b => {
-        if (b.allPlatforms === true) return true;
-        const plats = Array.isArray(b.platforms) ? b.platforms : [];
-        if (plats.includes('*')) return true;
-        if (!cleanPlat) return plats.length > 0;
-        return plats.some(bp => platformsMatchForBinding(bp, cleanPlat));
-    });
-
-    if (!matchedForPlatform) {
-        return {
-            allowed: false,
-            message: `⚠️ Este correo no está vinculado a ${cleanPlat || 'la plataforma seleccionada'}. Elige la plataforma correcta o consulta con tu proveedor.`
-        };
-    }
-
-    return { allowed: true, binding: matchedForPlatform };
+    return { allowed: true, binding: matchedBinding };
 };
 
 // Solo reglas guardadas por el distribuidor (sin plantillas base impuestas)
@@ -16084,6 +16114,9 @@ const getUserPlatformOptions = () => {
     (Array.isArray(currentUserData?.storeCatalog) ? currentUserData.storeCatalog : []).forEach(item => {
         if (item && item.type !== 'Combo') pushName(item.platform);
     });
+    (Array.isArray(_tempCodeRules) && _tempCodeRules.length > 0 ? _tempCodeRules : (currentUserData?.codeRules || [])).forEach(r => {
+        if (r && r.plataforma) pushName(r.plataforma);
+    });
     return names;
 };
 
@@ -16107,24 +16140,58 @@ window.initImapEnginePanel = () => {
 };
 
 window.initCodeEmailBindingsEditor = () => {
+    const isDemo = window.isDemoMode === true;
     const saved = Array.isArray(currentUserData?.codeEmailBindings)
         ? JSON.parse(JSON.stringify(currentUserData.codeEmailBindings))
         : [];
+
+    _editingBindingIndex = -1;
+    _editingBindingBackup = null;
+    _editingBindingIsNew = false;
 
     _tempCodeEmailBindings = saved.map((b, idx) => {
         const rawPlats = Array.isArray(b?.platforms)
             ? b.platforms.map(p => String(p || '').trim()).filter(Boolean)
             : [];
-        const isAll = b?.allPlatforms === true || rawPlats.includes('*');
+        const isAll = isBindingAllPlatforms(b);
         return {
             id: String(b?.id || `bind_${Date.now()}_${idx}`),
             email: String(b?.email || '').trim(),
+            appPassword: isDemo ? (b?.appPassword ? 'demo xxxx xxxx xxxx' : '') : String(b?.appPassword || '').trim(),
             allPlatforms: isAll,
-            platforms: isAll ? [] : rawPlats.filter(p => p !== '*')
+            platforms: isAll ? [] : rawPlats.filter(p => p !== '*' && p !== '__all__')
         };
     });
 
     window.renderCodeEmailBindingsEditor();
+};
+
+const serializeCleanEmailBindings = (list) => {
+    return (Array.isArray(list) ? list : [])
+        .filter(b => String(b?.email || '').trim().includes('@') && (
+            b.allPlatforms === true ||
+            (Array.isArray(b.platforms) && b.platforms.some(p => String(p || '').trim() !== ''))
+        ))
+        .map((b, i) => ({
+            id: String(b.id || `bind_${Date.now()}_${i}`).trim(),
+            email: String(b.email || '').trim().toLowerCase(),
+            appPassword: String(b.appPassword || '').trim(),
+            allPlatforms: Boolean(b.allPlatforms),
+            platforms: b.allPlatforms
+                ? ['__all__']
+                : Array.from(new Set((b.platforms || []).map(p => String(p || '').trim()).filter(p => p && p !== '*' && p !== '__all__')))
+        }));
+};
+
+const persistEmailBindingsQuietly = async () => {
+    if (window.isDemoMode === true || !currentUser || !currentUser.uid) return;
+    try {
+        const cleanEmailBindings = serializeCleanEmailBindings(_tempCodeEmailBindings);
+        await updateDoc(doc(db, "users", currentUser.uid), { codeEmailBindings: cleanEmailBindings });
+        if (currentUserData) currentUserData.codeEmailBindings = cleanEmailBindings;
+    } catch (err) {
+        console.error("Error guardando vinculación de correos:", err);
+    }
 };
 
 window.renderCodeEmailBindingsEditor = () => {
@@ -16132,40 +16199,125 @@ window.renderCodeEmailBindingsEditor = () => {
     if (!container) return;
 
     if (!Array.isArray(_tempCodeEmailBindings) || _tempCodeEmailBindings.length === 0) {
-        container.innerHTML = `<p class="code-rule-locked-hint" style="text-align:center; margin:0;">Sin correos específicos restringidos (se consultará cualquier correo válido en tu buzón receptor). Pulsa <b>+ Agregar Correo</b> para vincular correos a plataformas.</p>`;
+        container.innerHTML = `<p class="code-rule-locked-hint" style="text-align:center; margin:0;">No hay correos vinculados aún (las plataformas sin correos vinculados consultan directamente en tu Buzón Receptor general). Pulsa <b>+ Agregar Correo</b> para registrar cuentas.</p>`;
         return;
     }
 
     const basePlatforms = getUserPlatformOptions();
 
     container.innerHTML = _tempCodeEmailBindings.map((binding, idx) => {
+        const isEditing = _editingBindingIndex === idx;
+
+        if (!isEditing) {
+            const hasOwnPwd = String(binding.appPassword || '').trim() !== '';
+            const cleanNoSpaces = String(binding.appPassword || '').replace(/\s+/g, '');
+            const last4 = cleanNoSpaces.length >= 4 ? cleanNoSpaces.slice(-4) : '••••';
+            const pwdBadgeHtml = hasOwnPwd
+                ? `<span class="code-binding-pwd-badge is-custom"><i class='bx bx-key'></i> Clave 16 díg. (••••${escapeCodeUiHtml(last4)})</span>`
+                : `<span class="code-binding-pwd-badge is-shared"><i class='bx bx-inbox'></i> Usa buzón general</span>`;
+
+            let tagsHtml = '';
+            if (binding.allPlatforms) {
+                tagsHtml = `<span class="code-binding-mini-tag is-all"><i class='bx bx-globe'></i> Todas las plataformas</span>`;
+            } else {
+                const plats = Array.isArray(binding.platforms) ? binding.platforms : [];
+                const visible = plats.slice(0, 4);
+                const hiddenCount = Math.max(0, plats.length - visible.length);
+                tagsHtml = visible.map(p => `<span class="code-binding-mini-tag"><i class='${getPlatformIconClass(p)}'></i> ${escapeCodeUiHtml(p)}</span>`).join('') +
+                    (hiddenCount > 0 ? `<span class="code-binding-mini-tag is-more">+${hiddenCount} más</span>` : '');
+            }
+
+            return `
+            <div class="code-binding-compact-row">
+                <div class="code-binding-compact-info">
+                    <div class="code-binding-compact-primary">
+                        <span class="code-binding-email-text"><i class='bx bx-envelope'></i> ${escapeCodeUiHtml(binding.email || 'Correo sin definir')}</span>
+                        ${pwdBadgeHtml}
+                    </div>
+                    <div class="code-binding-tags-inline">${tagsHtml}</div>
+                </div>
+                <div class="code-binding-compact-actions">
+                    <button type="button" class="action-btn code-binding-btn-edit" onclick="window.openCodeEmailBindingEditor(${idx})">
+                        <i class='bx bx-edit-alt'></i> Editar
+                    </button>
+                    <button type="button" class="action-btn btn-del code-binding-btn-del" onclick="window.deleteCodeEmailBinding(${idx})">
+                        <i class='bx bx-trash'></i> Borrar
+                    </button>
+                </div>
+            </div>`;
+        }
+
+        // MODO EDICIÓN EXPANDIDO LIMPIO
         const allOptions = [...basePlatforms];
         (Array.isArray(binding.platforms) ? binding.platforms : []).forEach(savedPlat => {
-            if (savedPlat && !allOptions.some(o => o.toLowerCase() === savedPlat.toLowerCase())) {
+            if (savedPlat && !allOptions.some(o => platformsMatchForBinding(o, savedPlat))) {
                 allOptions.push(savedPlat);
             }
         });
 
         const chipsHtml = allOptions.map(plat => {
-            const isSelected = !binding.allPlatforms && (binding.platforms || []).some(p => p.toLowerCase() === plat.toLowerCase());
+            const isSelected = !binding.allPlatforms && (binding.platforms || []).some(p => platformsMatchForBinding(p, plat));
             const safePlatJs = String(plat).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
             return `<button type="button" class="code-plat-chip ${isSelected ? 'is-active' : ''}" onclick="window.toggleCodeEmailBindingPlatform(${idx}, '${safePlatJs}')"><i class='${getPlatformIconClass(plat)}'></i> ${escapeCodeUiHtml(plat)}</button>`;
         }).join('');
 
-        return `
-        <div class="code-email-binding-item">
-            <div class="code-email-binding-top">
-                <input type="text" inputmode="email" class="imap-input" value="${escapeCodeUiHtml(binding.email)}"
-                    placeholder="Ej: cuenta.prime1@gmail.com"
-                    autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                    data-lpignore="true" data-form-type="other"
-                    oninput="window.updateCodeEmailBindingMail(${idx}, this.value)">
-                <button type="button" class="action-btn btn-del" style="padding: 8px 11px; font-size: 15px; width: auto; margin: 0; flex-shrink: 0;" title="Eliminar correo vinculado" onclick="window.removeCodeEmailBinding(${idx})">
-                    <i class='bx bx-trash'></i>
-                </button>
+        // Puente directo para revisar o crear la regla de extracción de cada plataforma elegida
+        const bridgePlatforms = binding.allPlatforms
+            ? Array.from(new Set((_tempCodeRules || []).map(r => r.plataforma).filter(Boolean).concat(allOptions.slice(0, 4))))
+            : (Array.isArray(binding.platforms) ? binding.platforms : []);
+
+        const rulesBridgeHtml = bridgePlatforms.length > 0 ? `
+            <div class="code-binding-rules-bridge">
+                <span class="code-binding-rules-bridge-title">🔗 Reglas de extracción asociadas (clic para revisar o crear):</span>
+                <div class="code-binding-rules-bridge-list">
+                    ${bridgePlatforms.map(plat => {
+                        const existingRule = (_tempCodeRules || []).find(r => platformsMatchForBinding(r.plataforma, plat));
+                        const safePlatJs = String(plat).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                        return existingRule
+                            ? `<button type="button" class="code-binding-rule-link-btn has-rule" onclick="window.focusOrCreateRuleForPlatform('${safePlatJs}')"><i class='bx bx-check-circle'></i> Revisar regla: ${escapeCodeUiHtml(existingRule.plataforma)}</button>`
+                            : `<button type="button" class="code-binding-rule-link-btn needs-rule" onclick="window.focusOrCreateRuleForPlatform('${safePlatJs}')"><i class='bx bx-plus-circle'></i> Crear regla: ${escapeCodeUiHtml(plat)}</button>`;
+                    }).join('')}
+                </div>
             </div>
+        ` : '';
+
+        const pwdInputId = `bindAppPassInput_${idx}`;
+
+        return `
+        <div class="code-binding-editor-panel">
+            <div class="code-binding-editor-header">
+                <span><i class='bx ${_editingBindingIsNew ? 'bx-plus-circle' : 'bx-edit-alt'}'></i> ${_editingBindingIsNew ? 'Nuevo correo vinculado' : 'Editando correo vinculado'}</span>
+            </div>
+
+            <div class="code-binding-editor-grid">
+                <div class="imap-field">
+                    <label for="bindEmailInput_${idx}">Correo electrónico de la cuenta:</label>
+                    <input type="text" inputmode="email" id="bindEmailInput_${idx}" name="agc_bind_mail_${idx}" class="imap-input"
+                        value="${escapeCodeUiHtml(binding.email)}" placeholder="tucorreo@gmail.com"
+                        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                        data-lpignore="true" data-form-type="other"
+                        oninput="window.updateCodeEmailBindingMail(${idx}, this.value)">
+                </div>
+
+                <div class="imap-field">
+                    <label for="${pwdInputId}" class="imap-label-with-help">
+                        <span>Clave de aplicación 16 dígitos (propia u opcional):</span>
+                        <button type="button" class="imap-help-btn" onclick="window.showImapHelpModal('gmail16')" title="¿Cómo obtengo los 16 dígitos?">?</button>
+                    </label>
+                    <div class="pwd-wrapper" style="margin: 0;">
+                        <input type="text" id="${pwdInputId}" name="agc_bind_secret_${idx}"
+                            class="imap-input masked-secret-input" value="${escapeCodeUiHtml(binding.appPassword || '')}"
+                            placeholder="Vacío = usa Buzón Receptor general"
+                            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                            data-lpignore="true" data-form-type="other" style="margin: 0;"
+                            oninput="window.updateCodeEmailBindingPass(${idx}, this.value)">
+                        <button type="button" class="pwd-toggle" onclick="window.togglePassword('${pwdInputId}', this)" aria-label="Mostrar clave de 16 dígitos"><i class='bx bx-show'></i></button>
+                    </div>
+                </div>
+            </div>
+
             <div class="code-email-binding-chips-wrap">
-                <span class="code-email-binding-chips-label">Plataformas autorizadas para este correo:</span>
+                <span class="code-email-binding-chips-label">Marca a qué plataforma(s) de tu perfil aplica este correo:</span>
                 <div class="code-email-binding-chips">
                     <button type="button" class="code-plat-chip is-all ${binding.allPlatforms ? 'is-active' : ''}" onclick="window.toggleCodeEmailBindingAll(${idx})">
                         <i class='bx bx-globe'></i> Todas las plataformas
@@ -16173,23 +16325,103 @@ window.renderCodeEmailBindingsEditor = () => {
                     ${chipsHtml}
                 </div>
             </div>
+
+            ${rulesBridgeHtml}
+
+            <div class="code-binding-editor-actions">
+                <button type="button" class="btn-secondary" onclick="window.cancelCodeEmailBindingEdit(${idx})">Cancelar</button>
+                <button type="button" class="btn-primary" onclick="window.saveCodeEmailBindingRow(${idx})"><i class='bx bx-check'></i> Guardar Correo</button>
+            </div>
         </div>`;
     }).join('');
 };
 
 window.addNewCodeEmailBinding = () => {
-    _tempCodeEmailBindings.push({
+    if (_editingBindingIndex >= 0 && _tempCodeEmailBindings[_editingBindingIndex]) {
+        const cur = _tempCodeEmailBindings[_editingBindingIndex];
+        if (!String(cur.email || '').trim()) {
+            document.getElementById(`bindEmailInput_${_editingBindingIndex}`)?.focus();
+            return;
+        }
+    }
+    const newItem = {
         id: 'bind_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         email: '',
+        appPassword: '',
         allPlatforms: true,
         platforms: []
-    });
+    };
+    _tempCodeEmailBindings.push(newItem);
+    _editingBindingIndex = _tempCodeEmailBindings.length - 1;
+    _editingBindingBackup = null;
+    _editingBindingIsNew = true;
     window.renderCodeEmailBindingsEditor();
+    setTimeout(() => document.getElementById(`bindEmailInput_${_editingBindingIndex}`)?.focus(), 40);
+};
+
+window.openCodeEmailBindingEditor = (index) => {
+    if (index < 0 || index >= _tempCodeEmailBindings.length) return;
+    if (_editingBindingIndex >= 0 && _editingBindingIndex !== index) {
+        if (_editingBindingIsNew && !String(_tempCodeEmailBindings[_editingBindingIndex]?.email || '').trim()) {
+            _tempCodeEmailBindings.splice(_editingBindingIndex, 1);
+            if (index > _editingBindingIndex) index--;
+        } else if (_editingBindingBackup && _tempCodeEmailBindings[_editingBindingIndex]) {
+            _tempCodeEmailBindings[_editingBindingIndex] = JSON.parse(JSON.stringify(_editingBindingBackup));
+        }
+    }
+    _editingBindingIndex = index;
+    _editingBindingBackup = JSON.parse(JSON.stringify(_tempCodeEmailBindings[index]));
+    _editingBindingIsNew = false;
+    window.renderCodeEmailBindingsEditor();
+};
+
+window.cancelCodeEmailBindingEdit = (index) => {
+    if (index < 0 || index >= _tempCodeEmailBindings.length) return;
+    if (_editingBindingIsNew) {
+        _tempCodeEmailBindings.splice(index, 1);
+    } else if (_editingBindingBackup) {
+        _tempCodeEmailBindings[index] = JSON.parse(JSON.stringify(_editingBindingBackup));
+    }
+    _editingBindingIndex = -1;
+    _editingBindingBackup = null;
+    _editingBindingIsNew = false;
+    window.renderCodeEmailBindingsEditor();
+};
+
+window.saveCodeEmailBindingRow = async (index) => {
+    const item = _tempCodeEmailBindings[index];
+    if (!item) return;
+
+    const cleanMail = String(item.email || '').trim().toLowerCase();
+    if (!cleanMail || !cleanMail.includes('@')) {
+        document.getElementById(`bindEmailInput_${index}`)?.focus();
+        return window.showNotification("⚠️ Escribe un correo electrónico válido (ej: tucorreo@gmail.com).");
+    }
+    if (!item.allPlatforms && (!Array.isArray(item.platforms) || item.platforms.length === 0)) {
+        return window.showNotification("⚠️ Marca al menos una plataforma o elige 'Todas las plataformas'.");
+    }
+
+    item.email = cleanMail;
+    item.appPassword = String(item.appPassword || '').trim();
+    _editingBindingIndex = -1;
+    _editingBindingBackup = null;
+    _editingBindingIsNew = false;
+    window.renderCodeEmailBindingsEditor();
+
+    if (window.checkDemo && window.checkDemo()) return;
+    await persistEmailBindingsQuietly();
+    if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
+    window.showNotification("✅ Correo vinculado guardado.");
 };
 
 window.updateCodeEmailBindingMail = (index, value) => {
     if (!_tempCodeEmailBindings[index]) return;
     _tempCodeEmailBindings[index].email = String(value || '');
+};
+
+window.updateCodeEmailBindingPass = (index, value) => {
+    if (!_tempCodeEmailBindings[index]) return;
+    _tempCodeEmailBindings[index].appPassword = String(value || '');
 };
 
 window.toggleCodeEmailBindingAll = (index) => {
@@ -16214,7 +16446,7 @@ window.toggleCodeEmailBindingPlatform = (index, platName) => {
         item.allPlatforms = false;
         item.platforms = [platName];
     } else {
-        const existingIdx = item.platforms.findIndex(p => p.toLowerCase() === String(platName).toLowerCase());
+        const existingIdx = item.platforms.findIndex(p => platformsMatchForBinding(p, platName));
         if (existingIdx >= 0) {
             item.platforms.splice(existingIdx, 1);
         } else {
@@ -16224,10 +16456,67 @@ window.toggleCodeEmailBindingPlatform = (index, platName) => {
     window.renderCodeEmailBindingsEditor();
 };
 
-window.removeCodeEmailBinding = (index) => {
+window.deleteCodeEmailBinding = async (index) => {
     if (index < 0 || index >= _tempCodeEmailBindings.length) return;
+    const targetMail = _tempCodeEmailBindings[index]?.email || 'este correo';
+    const res = await Swal.fire({
+        title: '¿Eliminar correo vinculado?',
+        text: `Se quitará "${targetMail}" de la vinculación de códigos.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, borrar',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#FF3B30',
+        background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+        color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+    });
+    if (!res.isConfirmed) return;
+
     _tempCodeEmailBindings.splice(index, 1);
+    if (_editingBindingIndex === index) {
+        _editingBindingIndex = -1;
+        _editingBindingBackup = null;
+        _editingBindingIsNew = false;
+    } else if (_editingBindingIndex > index) {
+        _editingBindingIndex--;
+    }
     window.renderCodeEmailBindingsEditor();
+
+    if (window.checkDemo && window.checkDemo()) return;
+    await persistEmailBindingsQuietly();
+    if (typeof window.playAgcSound === 'function') window.playAgcSound('sweep');
+    window.showNotification("🗑️ Correo vinculado eliminado.");
+};
+
+window.removeCodeEmailBinding = window.deleteCodeEmailBinding;
+
+window.focusOrCreateRuleForPlatform = (platName) => {
+    if (!platName) return;
+    let ruleIdx = (_tempCodeRules || []).findIndex(r => platformsMatchForBinding(r.plataforma, platName));
+    if (ruleIdx < 0) {
+        const meta = getPlatformBrandMeta(platName);
+        _tempCodeRules.push({
+            id: 'rule_' + Date.now(),
+            enabled: true,
+            nombre: `${platName} - Código de Verificación`,
+            plataforma: platName,
+            remitenteFiltro: meta.sender || '',
+            frasesObligatorias: '',
+            frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
+            longitudCodigo: '6'
+        });
+        ruleIdx = _tempCodeRules.length - 1;
+        window.renderCodeRulesEditor();
+        window.renderCodeEmailBindingsEditor();
+    }
+    setTimeout(() => {
+        const cardEl = document.getElementById(`codeRuleCard_${ruleIdx}`);
+        if (cardEl) {
+            cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            cardEl.classList.add('rule-focus-pulse');
+            setTimeout(() => cardEl.classList.remove('rule-focus-pulse'), 1800);
+        }
+    }, 60);
 };
 
 window.initCodeRulesEditor = () => {
@@ -16315,7 +16604,7 @@ window.renderCodeRulesEditor = () => {
             <div class="code-rule-locked-hint">👆 Selecciona primero la plataforma. Solo aparecen las plataformas que tienes registradas en tu perfil.</div>`;
 
         return `
-        <div class="code-rule-editor-card ${rule.enabled ? '' : 'is-disabled'}">
+        <div id="codeRuleCard_${idx}" class="code-rule-editor-card ${rule.enabled ? '' : 'is-disabled'}">
             <div class="code-rule-editor-top">
                 <div class="code-rule-badge-title">
                     <span class="code-rule-logo-badge" style="--plat-color: ${color};"><i class='${getPlatformIconClass(rule.plataforma)}'></i></span>
@@ -16456,12 +16745,10 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
         return window.showNotification("⚠️ Marca al menos una plataforma (o 'Todas las plataformas') en cada correo vinculado.");
     }
 
-    const cleanEmailBindings = nonEmptyBindings.map((b, i) => ({
-        id: String(b.id || `bind_${Date.now()}_${i}`).trim(),
-        email: String(b.email || '').trim().toLowerCase(),
-        allPlatforms: Boolean(b.allPlatforms),
-        platforms: b.allPlatforms ? ['*'] : Array.from(new Set((b.platforms || []).map(p => String(p || '').trim()).filter(Boolean)))
-    }));
+    const cleanEmailBindings = serializeCleanEmailBindings(nonEmptyBindings);
+    _editingBindingIndex = -1;
+    _editingBindingBackup = null;
+    _editingBindingIsNew = false;
 
     if ((_tempCodeRules || []).some(r => !String(r.plataforma || '').trim())) {
         return window.showNotification("⚠️ Selecciona la plataforma en todas las reglas (o elimina la regla vacía).");
@@ -16504,6 +16791,7 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
         currentUserData.codeRules = cleanRules;
 
         if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
+        window.renderCodeEmailBindingsEditor();
         window.showNotification("✅ Motor de Códigos IMAP, correos vinculados y reglas guardados.");
     } catch (err) {
         console.error("Error guardando Motor de Códigos IMAP:", err);
@@ -16695,10 +16983,23 @@ window.submitPublicCodeLookup = async () => {
         return window.showNotification("⚠️ Selecciona una plataforma/regla.");
     }
 
-    const enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
-    const chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId);
+    let enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
+    let chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId);
 
-    const bindingCheck = validateEmailAgainstSellerBindings(_publicCodesSellerData, targetEmail, chosenRule?.plataforma || '');
+    let bindingCheck = validateEmailAgainstSellerBindings(_publicCodesSellerData, targetEmail, chosenRule?.plataforma || '');
+    if (!bindingCheck.allowed && _publicCodesSellerData?.uid) {
+        // Refrescar datos del vendedor en caso de que acaba de guardar cambios en otra pestaña
+        try {
+            const freshSnap = await getDoc(doc(db, "users", _publicCodesSellerData.uid));
+            if (freshSnap.exists()) {
+                _publicCodesSellerData = { uid: _publicCodesSellerData.uid, ...freshSnap.data() };
+                enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
+                chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId) || chosenRule;
+                bindingCheck = validateEmailAgainstSellerBindings(_publicCodesSellerData, targetEmail, chosenRule?.plataforma || '');
+            }
+        } catch (_) { }
+    }
+
     if (!bindingCheck.allowed) {
         const resBoxWarn = document.getElementById('publicCodesResultsBox');
         if (resBoxWarn) {
@@ -16790,11 +17091,8 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
     const allEnabledRules = getEffectiveSellerCodeRules(seller).filter(r => r && r.enabled !== false);
     const cleanPlat = String(platName || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
 
-    // Priorizar reglas que coincidan con la plataforma de esa tarjeta; si no hay coincidencia exacta, mostrar todas las habilitadas
-    const matchingPlatRules = allEnabledRules.filter(r => {
-        const rp = String(r.plataforma || '').trim().toLowerCase();
-        return rp && cleanPlat && (rp.includes(cleanPlat) || cleanPlat.includes(rp));
-    });
+    // Priorizar reglas que coincidan con la plataforma de esa tarjeta (incluyendo sinónimos como Amazon Prime / Prime Video)
+    const matchingPlatRules = allEnabledRules.filter(r => platName && platformsMatchForBinding(r.plataforma, platName));
     const rulesToOffer = matchingPlatRules.length > 0 ? matchingPlatRules : allEnabledRules;
     window._portalSelectedRuleId = rulesToOffer[0]?.id || '';
 
@@ -16837,7 +17135,7 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
         width: 520,
         background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
         color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
-        preConfirm: () => {
+        preConfirm: async () => {
             const mailVal = document.getElementById('swal-portal-code-email')?.value?.trim() || '';
             if (!mailVal || !mailVal.includes('@')) {
                 Swal.showValidationMessage('Ingresa un correo válido de la cuenta.');
@@ -16845,7 +17143,16 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
             }
             const chosenPortalRule = rulesToOffer.find(r => r.id === window._portalSelectedRuleId);
             const platToCheck = chosenPortalRule?.plataforma || platName || '';
-            const bindRes = validateEmailAgainstSellerBindings(seller, mailVal, platToCheck);
+            let bindRes = validateEmailAgainstSellerBindings(seller, mailVal, platToCheck);
+            if (!bindRes.allowed && seller?.uid) {
+                try {
+                    const freshSnap = await getDoc(doc(db, "users", seller.uid));
+                    if (freshSnap.exists()) {
+                        Object.assign(seller, freshSnap.data());
+                        bindRes = validateEmailAgainstSellerBindings(seller, mailVal, platToCheck);
+                    }
+                } catch (_) { }
+            }
             if (!bindRes.allowed) {
                 Swal.showValidationMessage(bindRes.message);
                 return false;
