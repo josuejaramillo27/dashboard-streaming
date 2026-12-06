@@ -17561,8 +17561,8 @@ window.buildCodeLookupResultHtml = (data) => {
             if (olderLinkUrl) {
                 return `
                     <div class="code-older-match-item is-link-item">
-                        <div style="min-width:0; flex:1 1 auto;">
-                            <div class="code-older-match-link">${escapeCodeUiHtml(olderLinkUrl)}</div>
+                        <div style="min-width:0; width:100%; flex:1 1 auto;">
+                            <div class="code-older-match-link" title="${escapeCodeUiHtml(olderLinkUrl)}">${escapeCodeUiHtml(olderLinkUrl)}</div>
                             <small style="color:var(--mac-text-secondary); font-size:11px;">⏰ ${escapeCodeUiHtml(formatArrivalTimeBadge(m.emailDate))}</small>
                         </div>
                         <div class="code-older-link-btns">
@@ -17610,7 +17610,7 @@ window.buildCodeLookupResultHtml = (data) => {
 
     const mainResultContentHtml = latestLinkUrl
         ? `
-            <div class="code-result-link-box">${escapeCodeUiHtml(latestLinkUrl)}</div>
+            <div class="code-result-link-box" title="${escapeCodeUiHtml(latestLinkUrl)}">${escapeCodeUiHtml(latestLinkUrl)}</div>
             <div class="code-result-link-actions">
                 <a href="${escapeCodeUiHtml(latestLinkUrl)}" target="_blank" rel="noopener noreferrer" class="code-btn-open-link">
                     <i class='bx bx-link-external'></i> Abrir enlace

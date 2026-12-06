@@ -8769,11 +8769,21 @@ body.dark-mode .auth-feature-icon.is-platinum {
 }
 
 /* =========================================================
-   MOTOR DE CÓDIGOS IMAP: RESULTADO DE ENLACE COMPLETO (URL)
+   MOTOR DE CÓDIGOS IMAP: RESULTADO DE ENLACE COMPACTO (1 LÍNEA)
    ========================================================= */
+.public-codes-results-box,
+.code-result-hero {
+    min-width: 0;
+    max-width: 100%;
+}
+
 .code-result-link-box {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     margin: 10px 0 14px 0;
-    padding: 12px 14px;
+    padding: 11px 14px;
     border-radius: 12px;
     background: var(--mac-bg);
     border: 1px solid var(--mac-border);
@@ -8781,12 +8791,12 @@ body.dark-mode .auth-feature-icon.is-platinum {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 12.5px;
     font-weight: 600;
-    line-height: 1.48;
+    line-height: 1.4;
     text-align: left;
-    word-break: break-all;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     user-select: all;
-    max-width: 100%;
     box-sizing: border-box;
 }
 
@@ -8841,15 +8851,21 @@ body.dark-mode .auth-feature-icon.is-platinum {
 }
 
 .code-older-match-link {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 11.5px;
     font-weight: 600;
     color: var(--mac-blue, #007AFF);
-    line-height: 1.42;
-    word-break: break-all;
-    overflow-wrap: anywhere;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     user-select: all;
     margin-bottom: 3px;
+    box-sizing: border-box;
 }
 
 .code-older-link-btns {
