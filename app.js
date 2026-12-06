@@ -92,7 +92,7 @@ window.isSoundEnabled = () => {
 const isPanelSoundContextAllowed = () => {
     try {
         if (!document.body.classList.contains('logged-in')) return false;
-        const publicIds = ['publicStoreView', 'clientPortalView', 'publicPlanesView', 'publicReferencesView'];
+        const publicIds = ['publicStoreView', 'clientPortalView', 'publicPlanesView', 'publicReferencesView', 'publicCodesView'];
         for (const id of publicIds) {
             const el = document.getElementById(id);
             if (el && el.style.display && el.style.display !== 'none') return false;
@@ -299,11 +299,19 @@ window.getPortalUrl = (userData = currentUserData, uid = currentUser?.uid) => {
     return `${baseUrl}?portal=${alias}`;
 };
 
+window.getCodesUrl = (userData = currentUserData, uid = currentUser?.uid) => {
+    const baseUrl = window.location.origin + window.location.pathname;
+    const alias = window.getAliasOrUid(userData, uid);
+    return `${baseUrl}?codigos=${alias}`;
+};
+
 window.syncDynamicLinksUI = () => {
     const storeInput = document.getElementById('storeLinkInput');
     if (storeInput) storeInput.value = window.getStoreUrl();
     const portalInput = document.getElementById('globalPortalUrlInput');
     if (portalInput) portalInput.value = window.getPortalUrl();
+    const codesInput = document.getElementById('publicCodesUrlInput');
+    if (codesInput) codesInput.value = window.getCodesUrl();
 };
 
 window.updateAliasPreviewUI = (rawVal) => {
@@ -871,13 +879,14 @@ window.doLogout = async () => {
 onAuthStateChanged(auth, async (user) => {
     // 🛑 Candado de Tienda, Portal y Planes (Evita que el Login se superponga)
     const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('planes') || urlParams.get('tienda') || urlParams.get('portal') || urlParams.get('store') || urlParams.get('consulta')) {
+    if (urlParams.get('planes') || urlParams.get('tienda') || urlParams.get('portal') || urlParams.get('store') || urlParams.get('consulta') || urlParams.get('codigos')) {
         if (document.getElementById('authView')) document.getElementById('authView').style.display = 'none';
 
         // Ejecutar las vistas correspondientes si existen
         if (typeof window.checkPlanesView === 'function') window.checkPlanesView();
         if (typeof window.checkClientPortal === 'function') window.checkClientPortal();
         if (typeof window.checkExternalQueryPortal === 'function') window.checkExternalQueryPortal();
+        if (typeof window.checkPublicCodesView === 'function') window.checkPublicCodesView();
         return;
     }
 
@@ -1543,6 +1552,18 @@ window.openProfileModal = () => {
     }
     if (document.getElementById('imapPasswordInput')) {
         document.getElementById('imapPasswordInput').value = currentUserData.imapPassword || '';
+    }
+    if (document.getElementById('imapWindowMinutesInput')) {
+        document.getElementById('imapWindowMinutesInput').value = String(currentUserData.imapWindowMinutes || 15);
+    }
+    if (document.getElementById('imapHostInput')) {
+        document.getElementById('imapHostInput').value = currentUserData.imapHost || '';
+    }
+    if (document.getElementById('publicCodesUrlInput')) {
+        document.getElementById('publicCodesUrlInput').value = window.getCodesUrl();
+    }
+    if (typeof window.initCodeRulesEditor === 'function') {
+        window.initCodeRulesEditor();
     }
     // 2. Carga los chips de servicios y pagos
     if (typeof window.renderCustomServicesChips === 'function') window.renderCustomServicesChips();
@@ -10266,6 +10287,7 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
     if (!clientsArray || clientsArray.length === 0) return;
 
     window._portalPlatformRulesMap = {};
+    window._activePortalSellerData = storeUserData || null;
 
     const parsePortalDate = (rawDate) => {
         if (!rawDate) return null;
@@ -10480,14 +10502,19 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
                 String(c.platform || '').trim().toLowerCase() === platName.trim().toLowerCase() ||
                 String(c.platform || '').trim().toLowerCase() === cleanPlatSearch
             );
+            const hasSellerImapEngine = Boolean(
+                storeUserData &&
+                storeUserData.uid &&
+                storeUserData.imapEmail &&
+                storeUserData.imapPassword
+            );
+
             let requestCodeBtnHtml = '';
-            if (connInfo && connInfo.email && connInfo.token) {
-                const isFullAccount = connInfo.permission === 'Modificación y Alertas';
+            if (hasSellerImapEngine || (connInfo && connInfo.email && connInfo.token)) {
+                const isFullAccount = connInfo ? (connInfo.permission === 'Modificación y Alertas') : String(acc?.saleType || '').toLowerCase().includes('completa');
                 const accessLevel = isFullAccount ? 'Cuenta Completa' : 'Perfil';
-                const safeConnMail = String(connInfo.email).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                const safeConnToken = String(connInfo.token).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                 requestCodeBtnHtml = `
-                    <button type="button" onclick="window.requestAccessCode('${safeConnMail}', '${safeConnToken}', '${accessLevel}', '${safeEmailArg || '-'}', '${safePlatArg}')" class="btn-primary portal-btn-code">
+                    <button type="button" onclick="window.openPortalCodeSelectorModal('${safeEmailArg || '-'}', '${safePlatArg}', '${accessLevel}')" class="btn-primary portal-btn-code">
                         <i class='bx bx-mobile-landscape'></i> Solicitar Código
                     </button>`;
             }
@@ -12091,7 +12118,9 @@ window.startVisualDemo = (plan) => {
             { id: 'item2', platform: 'Combo Premium', price: 25, pricingOptions: [{ label: '1 Mes', price: 25 }], category: 'Combos', desc: 'Netflix + Disney', imgUrl: '', type: 'Combo', status: 'disponible', autoStock: false }
         ],
         storeCategories: ['Streaming', 'Combos'],
-        customServices: ['Netflix', 'Disney+', 'HBO Max', 'Spotify Premium'],
+        customServices: ['Netflix', 'Disney+', 'HBO Max', 'Spotify Premium', 'Prime Video'],
+        imapEmail: 'codigos@demo-store.com',
+        imapWindowMinutes: 15,
         financialGoal: 1500
     };
     globalCurrency = 'S/';
@@ -12146,7 +12175,7 @@ window.startVisualDemo = (plan) => {
     // Interceptar silenciosamente las funciones de guardado para que no rompan
     const funcToBlock = [
         'saveClientData', 'deleteClient', 'renewClient', 'saveWaMessage',
-        'saveProfile', 'addStoreItem', 'deleteStoreItem', 'addInventoryAccount',
+        'saveProfile', 'saveImapCodeEngine', 'addStoreItem', 'deleteStoreItem', 'addInventoryAccount',
         'deleteInventoryAccount', 'saveStoreSettings', 'saveMasterAccount',
         'deleteMasterAccount', 'sendFreeProfilesToInventory', 'corregirVisitasTienda',
         'submitCheckout', 'toggleStoreActive'
@@ -14322,22 +14351,15 @@ window.requestAccessCode = async (masterEmail, appToken, accessLevel, targetEmai
 
         if (data.status === 'success') {
             Swal.fire({
-                icon: 'success',
-                title: 'Código Recibido',
-                html: `
-                    <div style="background: var(--mac-gray); border-radius: 12px; padding: 20px; margin: 15px 0; text-align: center;">
-                        <p style="font-size: 13px; color: var(--mac-text-secondary); margin: 0 0 10px 0; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">Código de Verificación</p>
-                        <div style="font-size: 38px; font-weight: 900; color: var(--mac-text-main); letter-spacing: 6px;">${data.code}</div>
-                    </div>
-                    <div style="background: transparent; padding: 15px; max-height: 140px; overflow-y: auto; text-align: left; font-size: 12px; color: var(--mac-text-secondary); white-space: pre-wrap; line-height: 1.5;">${data.fullText}</div>
-                    <p style="font-size: 11px; color: var(--mac-text-secondary); opacity: 0.7; margin-top: 15px;">Remitente: ${data.sender}</p>
-                `,
+                title: '✅ Código de Verificación',
+                html: typeof window.buildCodeLookupResultHtml === 'function'
+                    ? window.buildCodeLookupResultHtml(data)
+                    : `<div style="font-size:36px;font-weight:900;">${data.code}</div>`,
                 confirmButtonText: 'Cerrar',
                 confirmButtonColor: 'var(--mac-blue)',
-                width: 450,
-                customClass: {
-                    htmlContainer: 'swal-html-clean'
-                }
+                width: 480,
+                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
             });
         } else {
             Swal.fire('Atención', data.message, 'warning');
@@ -15819,3 +15841,605 @@ window.confirmImportExcel = async () => {
         }
     }
 };
+
+/* =========================================================
+   🛡️ MOTOR PERSONALIZABLE DE CÓDIGOS IMAP + VISTA ?codigos=
+   ========================================================= */
+const DEFAULT_BLOCKED_CODE_PHRASES = 'cambiar contraseña, restablecer, password reset, cambiar correo, actualizar email, passwort';
+
+window.getDefaultCodeRules = () => ([
+    {
+        id: 'rule_prime_login',
+        enabled: true,
+        nombre: 'Prime Video - Inicio de Sesión',
+        plataforma: 'Prime Video',
+        remitenteFiltro: 'amazon',
+        frasesObligatorias: 'Alguien que conoce tu contraseña quiere acceder\nintento de inicio de sesión\nsign-in attempt\nJemand, der Ihr Passwort kennt',
+        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
+        longitudCodigo: '6'
+    },
+    {
+        id: 'rule_netflix_hogar',
+        enabled: true,
+        nombre: 'Netflix - Código Temporal / Hogar',
+        plataforma: 'Netflix',
+        remitenteFiltro: 'netflix.com',
+        frasesObligatorias: 'código de acceso temporal\nactualizar tu Hogar con Netflix\ntemporary access code\nNetflix Household',
+        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
+        longitudCodigo: '4'
+    },
+    {
+        id: 'rule_disney_login',
+        enabled: true,
+        nombre: 'Disney+ - Código Único de Acceso',
+        plataforma: 'Disney+',
+        remitenteFiltro: 'disney',
+        frasesObligatorias: 'código de acceso único\none-time passcode\nEinmalcode',
+        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
+        longitudCodigo: '6'
+    }
+]);
+
+let _tempCodeRules = [];
+let _publicCodesSellerData = null;
+let _selectedPublicRuleId = '';
+
+const escapeCodeUiHtml = (raw) => String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const getEffectiveSellerCodeRules = (sellerObj) => {
+    if (Array.isArray(sellerObj?.codeRules) && sellerObj.codeRules.length > 0) {
+        return sellerObj.codeRules;
+    }
+    return window.getDefaultCodeRules();
+};
+
+const getPlatformIconClass = (platRaw) => {
+    const p = String(platRaw || '').toLowerCase();
+    if (p.includes('prime') || p.includes('amazon')) return 'bx bxl-amazon';
+    if (p.includes('spotify')) return 'bx bxl-spotify';
+    if (p.includes('youtube')) return 'bx bxl-youtube';
+    return 'bx bx-tv';
+};
+
+window.initCodeRulesEditor = () => {
+    const saved = Array.isArray(currentUserData?.codeRules) && currentUserData.codeRules.length > 0
+        ? JSON.parse(JSON.stringify(currentUserData.codeRules))
+        : window.getDefaultCodeRules();
+
+    _tempCodeRules = saved.map((r, idx) => ({
+        id: r.id || `rule_${Date.now()}_${idx}`,
+        enabled: r.enabled !== false,
+        nombre: String(r.nombre || 'Regla de Verificación'),
+        plataforma: String(r.plataforma || 'Streaming'),
+        remitenteFiltro: String(r.remitenteFiltro || ''),
+        frasesObligatorias: Array.isArray(r.frasesObligatorias) ? r.frasesObligatorias.join('\n') : String(r.frasesObligatorias ?? ''),
+        frasesBloqueadas: Array.isArray(r.frasesBloqueadas) ? r.frasesBloqueadas.join(', ') : String(r.frasesBloqueadas ?? DEFAULT_BLOCKED_CODE_PHRASES),
+        longitudCodigo: ['4', '6', '8', 'auto'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto'
+    }));
+
+    window.renderCodeRulesEditor();
+};
+
+window.renderCodeRulesEditor = () => {
+    const container = document.getElementById('codeRulesListContainer');
+    if (!container) return;
+
+    if (!Array.isArray(_tempCodeRules) || _tempCodeRules.length === 0) {
+        container.innerHTML = `<p style="text-align:center; font-size:12.5px; color:var(--mac-text-secondary); padding:14px;">No hay reglas creadas. Pulsa "+ Nueva Regla" o "Plantillas Base".</p>`;
+        return;
+    }
+
+    container.innerHTML = _tempCodeRules.map((rule, idx) => `
+        <div class="code-rule-editor-card ${rule.enabled ? '' : 'is-disabled'}">
+            <div class="code-rule-editor-top">
+                <div class="code-rule-badge-title">
+                    <i class='${getPlatformIconClass(rule.plataforma)}' style="color: var(--mac-blue); font-size: 18px;"></i>
+                    <span>Regla #${idx + 1}: ${escapeCodeUiHtml(rule.nombre || rule.plataforma || 'Sin título')}</span>
+                </div>
+                <div class="code-rule-editor-actions">
+                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:var(--mac-text-main); cursor:pointer;">
+                        <span>Habilitada</span>
+                        <input type="checkbox" ${rule.enabled ? 'checked' : ''} onchange="window.updateCodeRuleField(${idx}, 'enabled', this.checked); window.renderCodeRulesEditor();">
+                    </label>
+                    <button type="button" class="action-btn btn-del" style="padding: 5px 9px; font-size: 14px; width: auto; margin: 0;" title="Eliminar regla" onclick="window.removeCodeRuleItem(${idx})">
+                        <i class='bx bx-trash'></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="code-rule-grid-4">
+                <div class="imap-field">
+                    <label>Nombre visible al cliente:</label>
+                    <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.nombre)}"
+                        placeholder="Ej: Prime Video - Inicio de Sesión"
+                        oninput="window.updateCodeRuleField(${idx}, 'nombre', this.value)">
+                </div>
+                <div class="imap-field">
+                    <label>Plataforma:</label>
+                    <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.plataforma)}"
+                        placeholder="Ej: Prime Video"
+                        oninput="window.updateCodeRuleField(${idx}, 'plataforma', this.value)">
+                </div>
+                <div class="imap-field">
+                    <label>Filtro Remitente (Opcional):</label>
+                    <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.remitenteFiltro)}"
+                        placeholder="Ej: amazon.com"
+                        oninput="window.updateCodeRuleField(${idx}, 'remitenteFiltro', this.value)">
+                </div>
+                <div class="imap-field">
+                    <label>Dígitos Código:</label>
+                    <select class="imap-input" onchange="window.updateCodeRuleField(${idx}, 'longitudCodigo', this.value)">
+                        <option value="4" ${rule.longitudCodigo === '4' ? 'selected' : ''}>4 dígitos</option>
+                        <option value="6" ${rule.longitudCodigo === '6' ? 'selected' : ''}>6 dígitos</option>
+                        <option value="8" ${rule.longitudCodigo === '8' ? 'selected' : ''}>8 dígitos</option>
+                        <option value="auto" ${rule.longitudCodigo === 'auto' ? 'selected' : ''}>Auto (4 a 8)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="code-rule-grid-2">
+                <div class="imap-field">
+                    <label style="color: var(--mac-green, #34C759);">✅ Frases Obligatorias (1 por línea · Multi-idioma):</label>
+                    <textarea class="imap-textarea" rows="3"
+                        placeholder="Ej: Alguien que conoce tu contraseña quiere acceder&#10;Jemand, der Ihr Passwort kennt"
+                        oninput="window.updateCodeRuleField(${idx}, 'frasesObligatorias', this.value)">${escapeCodeUiHtml(rule.frasesObligatorias)}</textarea>
+                    <span class="code-rule-hint">Si el correo NO contiene ninguna de estas frases exactas, se ignora por completo.</span>
+                </div>
+                <div class="imap-field">
+                    <label style="color: var(--mac-red, #FF3B30);">🚫 Frases Bloqueadas (Anti-Robo · separadas por coma):</label>
+                    <textarea class="imap-textarea" rows="3"
+                        placeholder="cambiar contraseña, restablecer, password reset, cambiar correo, passwort"
+                        oninput="window.updateCodeRuleField(${idx}, 'frasesBloqueadas', this.value)">${escapeCodeUiHtml(rule.frasesBloqueadas)}</textarea>
+                    <span class="code-rule-hint">Si aparece alguna de estas palabras en asunto o cuerpo, bloquea la entrega.</span>
+                </div>
+            </div>
+        </div>
+    `).join('');
+};
+
+window.updateCodeRuleField = (index, field, value) => {
+    if (!_tempCodeRules[index]) return;
+    _tempCodeRules[index][field] = value;
+};
+
+window.addNewCodeRule = () => {
+    _tempCodeRules.push({
+        id: 'rule_' + Date.now(),
+        enabled: true,
+        nombre: 'Nueva Regla - Inicio de Sesión',
+        plataforma: 'Prime Video',
+        remitenteFiltro: '',
+        frasesObligatorias: 'Alguien que conoce tu contraseña quiere acceder',
+        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
+        longitudCodigo: '6'
+    });
+    window.renderCodeRulesEditor();
+};
+
+window.removeCodeRuleItem = (index) => {
+    if (index < 0 || index >= _tempCodeRules.length) return;
+    _tempCodeRules.splice(index, 1);
+    window.renderCodeRulesEditor();
+};
+
+window.restoreDefaultCodeRules = () => {
+    _tempCodeRules = window.getDefaultCodeRules();
+    window.renderCodeRulesEditor();
+    window.showNotification("🔄 Plantillas base restauradas (recuerda Guardar).");
+};
+
+window.copyPublicCodesUrl = () => {
+    const url = document.getElementById('publicCodesUrlInput')?.value || window.getCodesUrl();
+    window.copyToClipboard(url, "Enlace Externo de Códigos");
+};
+
+window.openPublicCodesPreview = () => {
+    const url = document.getElementById('publicCodesUrlInput')?.value || window.getCodesUrl();
+    window.open(url, '_blank');
+};
+
+window.saveImapCodeEngine = async (triggerBtn = null) => {
+    if (window.checkDemo && window.checkDemo()) return;
+    if (!currentUser || !currentUser.uid) return window.showNotification("⚠️ Inicia sesión primero.");
+
+    const imapEmail = document.getElementById('imapEmailInput')?.value?.trim() || '';
+    const imapPassword = document.getElementById('imapPasswordInput')?.value?.trim() || '';
+    const imapWindowMinutes = Math.min(30, Math.max(5, parseInt(document.getElementById('imapWindowMinutesInput')?.value, 10) || 15));
+    const imapHost = document.getElementById('imapHostInput')?.value?.trim() || '';
+
+    const cleanRules = (_tempCodeRules || [])
+        .map((r, i) => ({
+            id: String(r.id || `rule_${Date.now()}_${i}`).trim(),
+            enabled: r.enabled !== false,
+            nombre: String(r.nombre || r.plataforma || 'Regla de Verificación').trim(),
+            plataforma: String(r.plataforma || 'Streaming').trim(),
+            remitenteFiltro: String(r.remitenteFiltro || '').trim(),
+            frasesObligatorias: String(r.frasesObligatorias || '').trim(),
+            frasesBloqueadas: String(r.frasesBloqueadas || DEFAULT_BLOCKED_CODE_PHRASES).trim(),
+            longitudCodigo: ['4', '6', '8', 'auto'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto'
+        }))
+        .filter(r => r.nombre || r.plataforma);
+
+    const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.innerText = "Guardando... ⏳";
+    }
+
+    try {
+        await updateDoc(doc(db, "users", currentUser.uid), {
+            imapEmail,
+            imapPassword,
+            imapWindowMinutes,
+            imapHost,
+            codeRules: cleanRules
+        });
+
+        currentUserData.imapEmail = imapEmail;
+        currentUserData.imapPassword = imapPassword;
+        currentUserData.imapWindowMinutes = imapWindowMinutes;
+        currentUserData.imapHost = imapHost;
+        currentUserData.codeRules = cleanRules;
+
+        if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
+        window.showNotification("✅ Motor de Códigos IMAP y reglas actualizados.");
+    } catch (err) {
+        console.error("Error guardando Motor de Códigos IMAP:", err);
+        window.showNotification("❌ Error al guardar: " + err.message);
+    } finally {
+        if (triggerBtn) {
+            triggerBtn.disabled = false;
+            triggerBtn.innerHTML = origHtml || `<i class='bx bx-save'></i> Guardar Motor de Códigos IMAP`;
+        }
+    }
+};
+
+// --- FORMATEADOR VISUAL DE RESULTADO DE CÓDIGO (CON HORA EXACTA, BOTÓN COPIAR E HISTORIAL RECIENTE) ---
+const formatArrivalTimeBadge = (isoDateStr) => {
+    if (!isoDateStr) return 'Reciente';
+    const d = new Date(isoDateStr);
+    if (Number.isNaN(d.getTime())) return 'Reciente';
+    const timeStr = d.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const diffMins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+    const relStr = diffMins === 0 ? 'hace instantes' : `hace ${diffMins} min`;
+    return `${timeStr} (${relStr})`;
+};
+
+window.buildCodeLookupResultHtml = (data) => {
+    const matches = Array.isArray(data?.matches) && data.matches.length > 0
+        ? data.matches
+        : [{
+            code: data.code || '-',
+            emailDate: data.emailDate || null,
+            snippet: data.fullText || '',
+            sender: data.sender || ''
+        }];
+
+    const latest = matches[0];
+    const safeMainCodeJs = String(latest.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const timeBadge = formatArrivalTimeBadge(latest.emailDate);
+
+    const olderList = matches.slice(1);
+    let olderHtml = '';
+    if (olderList.length > 0) {
+        const itemsHtml = olderList.map(m => {
+            const safeOlderJs = String(m.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            return `
+                <div class="code-older-match-item">
+                    <div>
+                        <div class="code-older-match-code">${escapeCodeUiHtml(m.code)}</div>
+                        <small style="color:var(--mac-text-secondary); font-size:11px;">⏰ ${escapeCodeUiHtml(formatArrivalTimeBadge(m.emailDate))}</small>
+                    </div>
+                    <button type="button" class="btn-secondary imap-btn-inline" style="min-height:34px; padding:6px 12px !important;" onclick="window.copyToClipboard('${safeOlderJs}', 'Código anterior')">
+                        <i class='bx bx-copy'></i> Copiar
+                    </button>
+                </div>
+            `;
+        }).join('');
+
+        olderHtml = `
+            <div class="code-older-matches-box">
+                <div class="code-older-matches-title">🕘 Mensajes válidos anteriores (${olderList.length})</div>
+                ${itemsHtml}
+            </div>
+        `;
+    }
+
+    return `
+        <div class="code-result-hero">
+            <div class="code-result-meta-top">
+                <i class='bx bx-time-five'></i> Recibido: ${escapeCodeUiHtml(timeBadge)}
+            </div>
+            <div style="font-size:11.5px; font-weight:700; color:var(--mac-text-secondary); text-transform:uppercase; letter-spacing:0.06em;">
+                ${escapeCodeUiHtml(data.ruleName || 'Código de Verificación')}
+            </div>
+            <div class="code-result-digits">${escapeCodeUiHtml(latest.code)}</div>
+            <button type="button" class="code-btn-copy-instant" onclick="window.copyToClipboard('${safeMainCodeJs}', 'Código de verificación')">
+                <i class='bx bx-copy'></i> Copiar Código al Instante
+            </button>
+            ${latest.snippet ? `<div class="code-result-snippet">${escapeCodeUiHtml(latest.snippet)}</div>` : ''}
+            ${latest.sender ? `<div style="margin-top:8px; font-size:11px; color:var(--mac-text-secondary); opacity:0.8;">Remitente verificado: ${escapeCodeUiHtml(latest.sender)}</div>` : ''}
+        </div>
+        ${olderHtml}
+    `;
+};
+
+// --- VISTA PÚBLICA EXTERNA (?codigos=ALIAS_O_UID) ---
+window.selectPublicCodeRule = (ruleId) => {
+    _selectedPublicRuleId = ruleId;
+    document.querySelectorAll('#publicCodesRulesGrid .code-rule-pick-card').forEach(card => {
+        card.classList.toggle('is-selected', card.dataset.ruleId === ruleId);
+    });
+};
+
+window.checkPublicCodesView = async () => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const codigosParam = urlParams.get('codigos');
+    if (!codigosParam) return;
+
+    ['authView', 'appView', 'adminView', 'publicStoreView', 'clientPortalView', 'planesPublicView'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+    document.body.classList.remove('logged-in');
+
+    const viewEl = document.getElementById('publicCodesView');
+    if (!viewEl) return;
+    viewEl.style.display = 'block';
+
+    const gridEl = document.getElementById('publicCodesRulesGrid');
+    if (gridEl) gridEl.innerHTML = `<p style="font-size:12.5px; color:var(--mac-text-secondary);">Cargando servicios disponibles...</p>`;
+
+    try {
+        const seller = await window.resolveUserByAliasOrUid(codigosParam);
+        if (!seller || !seller.uid) {
+            if (gridEl) gridEl.innerHTML = `<p style="color:var(--mac-red); font-size:13px;">❌ Enlace no encontrado. Verifica la dirección con tu vendedor.</p>`;
+            return;
+        }
+
+        _publicCodesSellerData = seller;
+        document.title = `${seller.name || 'Códigos'} - Verificación`;
+
+        const logoEl = document.getElementById('publicCodesLogo');
+        if (logoEl && seller.logoUrl) {
+            logoEl.src = seller.logoUrl;
+            logoEl.style.display = 'block';
+        }
+        const nameEl = document.getElementById('publicCodesStoreName');
+        if (nameEl) nameEl.textContent = seller.name || 'Centro de Códigos';
+
+        const waBtn = document.getElementById('publicCodesSupportWaBtn');
+        if (waBtn && seller.phone) {
+            const cleanWa = String(seller.phone).replace(/[^\d]/g, '');
+            if (cleanWa) {
+                waBtn.href = `https://wa.me/${cleanWa}?text=${encodeURIComponent('Hola, necesito ayuda para consultar mi código de verificación.')}`;
+                waBtn.style.display = 'inline-flex';
+            }
+        }
+
+        const enabledRules = getEffectiveSellerCodeRules(seller).filter(r => r && r.enabled !== false);
+        if (enabledRules.length === 0) {
+            if (gridEl) gridEl.innerHTML = `<p style="color:var(--mac-orange); font-size:13px;">Este vendedor aún no tiene reglas públicas habilitadas.</p>`;
+            return;
+        }
+
+        _selectedPublicRuleId = enabledRules[0].id;
+        if (gridEl) {
+            gridEl.innerHTML = enabledRules.map((r, i) => {
+                const lenLabel = r.longitudCodigo === 'auto' ? 'Código automático' : `Código de ${r.longitudCodigo} dígitos`;
+                const safeIdJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                return `
+                    <div class="code-rule-pick-card ${i === 0 ? 'is-selected' : ''}" data-rule-id="${escapeCodeUiHtml(r.id)}" onclick="window.selectPublicCodeRule('${safeIdJs}')">
+                        <div class="code-rule-pick-icon"><i class='${getPlatformIconClass(r.plataforma)}'></i></div>
+                        <div class="code-rule-pick-body">
+                            <span class="code-rule-pick-name">${escapeCodeUiHtml(r.nombre || r.plataforma)}</span>
+                            <span class="code-rule-pick-plat">${escapeCodeUiHtml(r.plataforma)} · ${escapeCodeUiHtml(lenLabel)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (err) {
+        console.error("Error cargando vista pública de códigos:", err);
+        if (gridEl) gridEl.innerHTML = `<p style="color:var(--mac-red); font-size:13px;">Error de conexión al cargar el centro de códigos.</p>`;
+    }
+};
+
+window.submitPublicCodeLookup = async () => {
+    if (!_publicCodesSellerData?.uid) {
+        return window.showNotification("⚠️ Centro de códigos no válido.");
+    }
+    const emailInput = document.getElementById('publicCodesTargetEmail');
+    const targetEmail = emailInput ? emailInput.value.trim() : '';
+    if (!targetEmail || !targetEmail.includes('@')) {
+        emailInput?.focus();
+        return window.showNotification("⚠️ Escribe el correo válido de la cuenta (ej. usuario@dominio.com).");
+    }
+    if (!_selectedPublicRuleId) {
+        return window.showNotification("⚠️ Selecciona una plataforma/regla.");
+    }
+
+    const btn = document.getElementById('btnPublicCodesSearch');
+    const resBox = document.getElementById('publicCodesResultsBox');
+    const origHtml = btn ? btn.innerHTML : '';
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<i class='bx bx-loader-alt bx-spin'></i> Buscando correo reciente...`;
+    }
+    if (resBox) {
+        resBox.style.display = 'none';
+        resBox.innerHTML = '';
+    }
+
+    try {
+        const enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
+        const chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId);
+
+        const response = await fetch('https://bot.panelagc.com/api/get-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                vendedorId: _publicCodesSellerData.uid,
+                ruleId: _selectedPublicRuleId,
+                platformName: chosenRule?.plataforma || '',
+                targetEmail
+            })
+        });
+        const data = await response.json();
+
+        if (resBox) {
+            resBox.style.display = 'flex';
+            if (data.status === 'success') {
+                resBox.innerHTML = window.buildCodeLookupResultHtml(data);
+            } else {
+                resBox.innerHTML = `
+                    <div style="background: var(--mac-surface); border: 1px solid rgba(255, 149, 0, 0.4); border-radius: 16px; padding: 18px; text-align: center;">
+                        <i class='bx bx-info-circle' style="font-size: 28px; color: var(--mac-orange); display: block; margin-bottom: 6px;"></i>
+                        <strong style="font-size: 14px; color: var(--mac-text-main); display: block; margin-bottom: 4px;">Aún no se detectó el código</strong>
+                        <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-secondary); line-height: 1.45;">${escapeCodeUiHtml(data.message || 'Solicita el código en la app, espera 10 segundos y vuelve a consultar.')}</p>
+                    </div>
+                `;
+            }
+        }
+    } catch (err) {
+        console.error("Error consultando /api/get-code:", err);
+        window.showNotification("❌ No se pudo conectar con el servidor de códigos.");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml || `<i class='bx bx-search-alt-2'></i> Consultar Código Ahora`;
+        }
+    }
+};
+
+// --- SELECTOR INTEGRADO DENTRO DEL PORTAL DE CLIENTES (?portal=...) ---
+window._portalSelectedRuleId = '';
+window.selectModalPortalCodeRule = (ruleId) => {
+    window._portalSelectedRuleId = ruleId;
+    document.querySelectorAll('#swalPortalRulesGrid .code-rule-pick-card').forEach(el => {
+        el.classList.toggle('is-selected', el.dataset.ruleId === ruleId);
+    });
+};
+
+window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', accessLevel = 'Perfil') => {
+    const seller = window._activePortalSellerData;
+    if (!seller || !seller.uid) {
+        return window.showNotification("⚠️ No se encontraron datos del vendedor en el portal.");
+    }
+
+    const allEnabledRules = getEffectiveSellerCodeRules(seller).filter(r => r && r.enabled !== false);
+    const cleanPlat = String(platName || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+
+    // Priorizar reglas que coincidan con la plataforma de esa tarjeta; si no hay coincidencia exacta, mostrar todas las habilitadas
+    const matchingPlatRules = allEnabledRules.filter(r => {
+        const rp = String(r.plataforma || '').trim().toLowerCase();
+        return rp && cleanPlat && (rp.includes(cleanPlat) || cleanPlat.includes(rp));
+    });
+    const rulesToOffer = matchingPlatRules.length > 0 ? matchingPlatRules : allEnabledRules;
+    window._portalSelectedRuleId = rulesToOffer[0]?.id || '';
+
+    const rulesCardsHtml = rulesToOffer.length > 0
+        ? `<div id="swalPortalRulesGrid" class="code-rule-pick-grid" style="margin-top:8px;">
+            ${rulesToOffer.map((r, idx) => {
+                const safeRId = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                return `
+                    <div class="code-rule-pick-card ${idx === 0 ? 'is-selected' : ''}" data-rule-id="${escapeCodeUiHtml(r.id)}" onclick="window.selectModalPortalCodeRule('${safeRId}')">
+                        <div class="code-rule-pick-icon"><i class='${getPlatformIconClass(r.plataforma)}'></i></div>
+                        <div class="code-rule-pick-body">
+                            <span class="code-rule-pick-name">${escapeCodeUiHtml(r.nombre || r.plataforma)}</span>
+                            <span class="code-rule-pick-plat">${escapeCodeUiHtml(r.plataforma)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('')}
+           </div>`
+        : '';
+
+    const initialMail = (defaultEmail && defaultEmail !== '-') ? defaultEmail : '';
+
+    const { value: formData } = await Swal.fire({
+        title: '🔎 Solicitar Código de Acceso',
+        html: `
+            <div style="text-align: left; display: flex; flex-direction: column; gap: 12px;">
+                <div>
+                    <label style="font-size: 12px; font-weight: 700; color: var(--mac-text-main); display: block; margin-bottom: 5px;">Correo de la cuenta:</label>
+                    <input id="swal-portal-code-email" type="email" class="imap-input" value="${escapeCodeUiHtml(initialMail)}" placeholder="cuenta@dominio.com">
+                </div>
+                ${rulesCardsHtml ? `<div><label style="font-size: 12px; font-weight: 700; color: var(--mac-text-main); display: block;">Tipo de código:</label>${rulesCardsHtml}</div>` : ''}
+            </div>
+        `,
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonText: 'Buscar Código',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#007AFF',
+        width: 520,
+        background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+        color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
+        preConfirm: () => {
+            const mailVal = document.getElementById('swal-portal-code-email')?.value?.trim() || '';
+            if (!mailVal) {
+                Swal.showValidationMessage('Ingresa el correo de la cuenta.');
+                return false;
+            }
+            return { targetEmail: mailVal, ruleId: window._portalSelectedRuleId || '' };
+        }
+    });
+
+    if (!formData) return;
+
+    Swal.fire({
+        title: 'Buscando código...',
+        html: `Verificando correos recientes para <b>${escapeCodeUiHtml(formData.targetEmail)}</b>...`,
+        allowOutsideClick: false,
+        background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+        color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
+        didOpen: () => { Swal.showLoading(); }
+    });
+
+    try {
+        const response = await fetch('https://bot.panelagc.com/api/get-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                vendedorId: seller.uid,
+                ruleId: formData.ruleId,
+                platformName: platName,
+                saleType: accessLevel,
+                targetEmail: formData.targetEmail
+            })
+        });
+        const data = await response.json();
+
+        if (data.status === 'success') {
+            Swal.fire({
+                title: '✅ Código Recibido',
+                html: window.buildCodeLookupResultHtml(data),
+                confirmButtonText: 'Listo',
+                confirmButtonColor: '#007AFF',
+                width: 500,
+                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+            });
+        } else {
+            Swal.fire({
+                icon: 'warning',
+                title: 'Aún no disponible',
+                text: data.message || 'No se encontró un código reciente válido.',
+                confirmButtonColor: '#007AFF',
+                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+            });
+        }
+    } catch (err) {
+        Swal.fire('Error', 'No se pudo conectar con el servidor de códigos IMAP.', 'error');
+    }
+};
+
+window.checkPublicCodesView();

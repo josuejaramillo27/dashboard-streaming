@@ -7116,6 +7116,536 @@ body {
     }
 }
 
+/* =========================================================
+   MOTOR DE CÓDIGOS IMAP (#tabMotorCodigos) & VISTA ?codigos=
+   ========================================================= */
+.imap-engine-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.imap-engine-card {
+    background: var(--mac-surface);
+    border: 1px solid var(--mac-border);
+    border-radius: 16px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
+.imap-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--mac-border);
+}
+
+.imap-card-title {
+    margin: 0 0 4px 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.imap-card-title .bx {
+    color: var(--mac-blue);
+    font-size: 18px;
+}
+
+.imap-card-subtitle {
+    margin: 0;
+    font-size: 12px;
+    color: var(--mac-text-secondary);
+    line-height: 1.45;
+}
+
+.imap-link-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+}
+
+.imap-link-actions,
+.imap-rules-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.imap-btn-inline {
+    width: auto !important;
+    min-height: 42px;
+    margin: 0 !important;
+    padding: 9px 14px !important;
+    border-radius: 10px !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+
+.imap-creds-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.imap-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    text-align: left;
+}
+
+.imap-field label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--mac-text-main);
+}
+
+.imap-input,
+.imap-textarea {
+    width: 100%;
+    max-width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--mac-border);
+    background: var(--mac-bg);
+    color: var(--mac-text-main);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.42;
+    box-sizing: border-box;
+    outline: none;
+    margin: 0;
+}
+
+.imap-textarea {
+    min-height: 76px;
+    resize: vertical;
+}
+
+.imap-input:focus,
+.imap-textarea:focus {
+    border-color: var(--mac-blue);
+    box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.14);
+}
+
+.code-rules-list-container {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.code-rule-editor-card {
+    background: var(--mac-bg);
+    border: 1px solid var(--mac-border);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-sizing: border-box;
+}
+
+.code-rule-editor-card.is-disabled {
+    opacity: 0.66;
+}
+
+.code-rule-editor-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--mac-border);
+}
+
+.code-rule-badge-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+    min-width: 0;
+}
+
+.code-rule-editor-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.code-rule-grid-4 {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr 1fr 0.8fr;
+    gap: 10px;
+}
+
+.code-rule-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.code-rule-hint {
+    font-size: 11px;
+    color: var(--mac-text-secondary);
+    line-height: 1.35;
+}
+
+.imap-save-btn {
+    width: 100%;
+    min-height: 46px;
+    padding: 13px 16px;
+    font-size: 14.5px;
+    font-weight: 800;
+    border-radius: 12px;
+    margin-top: 4px;
+}
+
+/* --- VISTA PÚBLICA ?codigos=ALIAS_O_UID & SELECTOR EN PORTAL --- */
+.public-codes-container {
+    max-width: 620px !important;
+    margin: 24px auto !important;
+    padding: 56px 18px 34px 18px !important;
+    box-sizing: border-box;
+}
+
+.public-codes-theme-btn {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+    z-index: 20;
+    background: var(--mac-surface);
+    color: var(--mac-text-main);
+    font-size: 12px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-weight: 700;
+    border: 1px solid var(--mac-border);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto !important;
+    margin: 0 !important;
+}
+
+.public-codes-header {
+    text-align: center;
+    margin-bottom: 20px;
+}
+
+.public-codes-logo {
+    height: 60px;
+    width: auto;
+    max-width: 180px;
+    border-radius: 14px;
+    object-fit: contain;
+    margin: 0 auto 10px auto;
+}
+
+.public-codes-store-name {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+}
+
+.public-codes-subtitle {
+    margin: 6px auto 0 auto;
+    font-size: 13px;
+    color: var(--mac-text-secondary);
+    max-width: 460px;
+    line-height: 1.45;
+}
+
+.public-codes-card {
+    background: var(--mac-surface);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid var(--mac-border);
+    border-radius: 20px;
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    box-shadow: var(--glass-shadow);
+    box-sizing: border-box;
+}
+
+.public-codes-email-input {
+    font-size: 15px !important;
+    font-weight: 600;
+}
+
+.code-rule-pick-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 2px;
+}
+
+.code-rule-pick-card {
+    padding: 12px 13px;
+    border-radius: 13px;
+    border: 1.5px solid var(--mac-border);
+    background: var(--mac-bg);
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    transition: border-color 0.18s ease, background 0.18s ease, transform 0.15s ease;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+.code-rule-pick-card:hover {
+    border-color: rgba(0, 122, 255, 0.45);
+    transform: translateY(-1px);
+}
+
+.code-rule-pick-card.is-selected {
+    border-color: var(--mac-blue);
+    background: rgba(0, 122, 255, 0.1);
+    box-shadow: 0 4px 14px rgba(0, 122, 255, 0.14);
+}
+
+.code-rule-pick-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: rgba(0, 122, 255, 0.12);
+    color: var(--mac-blue);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    flex-shrink: 0;
+}
+
+.code-rule-pick-icon .bx {
+    margin: 0;
+}
+
+.code-rule-pick-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.code-rule-pick-name {
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+    line-height: 1.28;
+    overflow-wrap: anywhere;
+}
+
+.code-rule-pick-plat {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--mac-text-secondary);
+}
+
+.public-codes-submit-btn {
+    width: 100%;
+    min-height: 48px;
+    font-size: 15px;
+    font-weight: 800;
+    border-radius: 14px;
+    margin: 2px 0 0 0 !important;
+}
+
+.public-codes-results-box {
+    margin-top: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.code-result-hero {
+    background: var(--mac-surface);
+    border: 1.5px solid rgba(52, 199, 89, 0.42);
+    border-radius: 18px;
+    padding: 20px;
+    text-align: center;
+    box-shadow: 0 12px 28px -10px rgba(52, 199, 89, 0.18);
+    box-sizing: border-box;
+}
+
+.code-result-meta-top {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: rgba(52, 199, 89, 0.12);
+    color: var(--mac-green, #34C759);
+    font-size: 11.5px;
+    font-weight: 800;
+    margin-bottom: 10px;
+}
+
+.code-result-digits {
+    font-size: 40px;
+    font-weight: 900;
+    letter-spacing: 7px;
+    color: var(--mac-text-main);
+    margin: 6px 0 14px 0;
+    font-variant-numeric: tabular-nums;
+    user-select: all;
+    overflow-wrap: anywhere;
+}
+
+.code-btn-copy-instant {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: auto !important;
+    min-height: 44px;
+    padding: 10px 22px !important;
+    border-radius: 12px !important;
+    font-size: 14px !important;
+    font-weight: 800 !important;
+    background: linear-gradient(135deg, #34C759 0%, #10B981 100%) !important;
+    color: #ffffff !important;
+    border: none !important;
+    cursor: pointer;
+    margin: 0 auto !important;
+    box-shadow: 0 8px 20px -6px rgba(16, 185, 129, 0.5);
+}
+
+.code-result-snippet {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--mac-bg);
+    border: 1px solid var(--mac-border);
+    text-align: left;
+    font-size: 12px;
+    color: var(--mac-text-secondary);
+    line-height: 1.48;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 135px;
+    overflow-y: auto;
+}
+
+.code-older-matches-box {
+    background: var(--mac-surface);
+    border: 1px solid var(--mac-border);
+    border-radius: 14px;
+    padding: 12px 14px;
+    text-align: left;
+}
+
+.code-older-matches-title {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--mac-text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 8px;
+}
+
+.code-older-match-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--mac-bg);
+    border: 1px solid var(--mac-border);
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+
+.code-older-match-code {
+    font-size: 16px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    color: var(--mac-text-main);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+    .imap-engine-card {
+        padding: 16px;
+    }
+
+    .imap-link-row,
+    .imap-creds-grid,
+    .code-rule-grid-4,
+    .code-rule-grid-2,
+    .code-rule-pick-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .imap-link-actions,
+    .imap-rules-toolbar {
+        width: 100%;
+    }
+
+    .imap-link-actions button,
+    .imap-rules-toolbar button {
+        flex: 1 1 auto;
+    }
+
+    .public-codes-container {
+        margin: 0 auto !important;
+        padding: 54px 14px 28px 14px !important;
+    }
+
+    .public-codes-card {
+        padding: 16px;
+        border-radius: 18px;
+    }
+
+    .public-codes-email-input,
+    .imap-input {
+        font-size: 16px !important;
+    }
+
+    .code-result-digits {
+        font-size: 32px;
+        letter-spacing: 5px;
+    }
+
+    .code-btn-copy-instant {
+        width: 100% !important;
+    }
+}
+
+
 
 
 
