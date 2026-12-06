@@ -1234,7 +1234,6 @@ window.navigateMobileSection = (sectionId, menuElement) => {
         window.loadFinanceData();
     } else if (sectionId === 'accessManagerSection') {
         if (typeof window.initImapEnginePanel === 'function') window.initImapEnginePanel();
-        if (typeof window.loadExternalSubUsers === 'function') window.loadExternalSubUsers();
     } else if (sectionId === 'profileSection' && typeof window.openProfileModal === 'function') {
         window.openProfileModal();
     }
@@ -12167,6 +12166,20 @@ window.startVisualDemo = (plan) => {
         customServices: ['Netflix', 'Disney+', 'HBO Max', 'Spotify Premium', 'Prime Video'],
         imapEmail: '',
         imapWindowMinutes: 15,
+        codeEmailBindings: [
+            {
+                id: 'demo_bind_prime',
+                email: 'tucorreo.prime@gmail.com',
+                allPlatforms: false,
+                platforms: ['Prime Video', 'Disney+']
+            },
+            {
+                id: 'demo_bind_all',
+                email: 'cuentas.streaming@gmail.com',
+                allPlatforms: true,
+                platforms: []
+            }
+        ],
         codeRules: [
             {
                 id: 'demo_rule_prime',
@@ -14893,8 +14906,9 @@ window.logoutExternalUser = () => {
 window.switchAccessTab = (tabId, element) => {
     document.querySelectorAll('.access-tab-content').forEach(el => el.style.display = 'none');
     document.querySelectorAll('.access-tab-btn').forEach(el => el.classList.remove('active'));
-    document.getElementById(tabId).style.display = 'block';
-    element.classList.add('active');
+    const targetEl = document.getElementById(tabId);
+    if (targetEl) targetEl.style.display = 'block';
+    if (element) element.classList.add('active');
 };
 
 /* =========================================================
@@ -15036,7 +15050,7 @@ const buildDemoTourSteps = (sectionId, planMode = 'basico') => {
             S('#financeSection', '📈 Finanzas y Metas', 'Ingresos, inversión, utilidad neta y metas mensuales de tu negocio' + (isPro ? '.' : ' (incluido en Básico).'), 'top')
         ],
         accessManagerSection: [
-            S('#accessManagerSection', '🔑 Motor de Códigos IMAP', 'Configura reglas seguras de códigos de verificación por correo y sub-usuarios (incluido en Básico, PRO y VIP).', 'top')
+            S('#accessManagerSection', '🔑 Motor de Códigos IMAP', 'Vincula múltiples correos por plataforma y configura reglas seguras de códigos de verificación (incluido en Básico, PRO y VIP).', 'top')
         ],
         profileSection: isPro ? [
             S('#tabPerfilMarca', '🎨 Tu marca', 'Logo, alias de tienda, métodos de pago y sonidos del panel.', 'top'),
@@ -15943,6 +15957,7 @@ window.confirmImportExcel = async () => {
 const DEFAULT_BLOCKED_CODE_PHRASES = 'cambiar contraseña, restablecer, password reset, cambiar correo, actualizar email, passwort';
 
 let _tempCodeRules = [];
+let _tempCodeEmailBindings = [];
 let _publicCodesSellerData = null;
 let _selectedPublicRuleId = '';
 
@@ -15952,6 +15967,75 @@ const escapeCodeUiHtml = (raw) => String(raw ?? '')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+
+// Normalización inteligente de correos (incluye puntos y alias + en Gmail/Googlemail)
+const normalizeEmailForBindingComparison = (emailRaw) => {
+    const clean = String(emailRaw || '').trim().toLowerCase();
+    if (!clean || !clean.includes('@')) return clean;
+    const atIdx = clean.lastIndexOf('@');
+    let local = clean.slice(0, atIdx).trim();
+    let domain = clean.slice(atIdx + 1).trim();
+    if (domain === 'googlemail.com') domain = 'gmail.com';
+    if (domain === 'gmail.com') {
+        local = local.split('+')[0].replace(/\./g, '');
+    }
+    return `${local}@${domain}`;
+};
+
+const normalizePlatformForBinding = (platRaw) => String(platRaw || '')
+    .replace(/\s*\(.*?\)\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const platformsMatchForBinding = (platA, platB) => {
+    const a = normalizePlatformForBinding(platA);
+    const b = normalizePlatformForBinding(platB);
+    if (!a || !b) return false;
+    return a === b || a.includes(b) || b.includes(a);
+};
+
+// Verifica si el correo consultado está autorizado en codeEmailBindings para esa plataforma
+const validateEmailAgainstSellerBindings = (sellerObj, targetEmail, targetPlatform = '') => {
+    const rawBindings = Array.isArray(sellerObj?.codeEmailBindings) ? sellerObj.codeEmailBindings : [];
+    const activeBindings = rawBindings.filter(b => b && String(b.email || '').trim().includes('@') && (
+        b.allPlatforms === true ||
+        (Array.isArray(b.platforms) && b.platforms.some(p => String(p || '').trim() !== ''))
+    ));
+
+    // Si el vendedor no configuró correos vinculados, permitir consulta libre en su buzón receptor
+    if (activeBindings.length === 0) {
+        return { allowed: true };
+    }
+
+    const targetNorm = normalizeEmailForBindingComparison(targetEmail);
+    const matchedForEmail = activeBindings.filter(b => normalizeEmailForBindingComparison(b.email) === targetNorm);
+
+    if (matchedForEmail.length === 0) {
+        return {
+            allowed: false,
+            message: `⚠️ El correo "${String(targetEmail || '').trim()}" no está registrado como cuenta autorizada de este proveedor.`
+        };
+    }
+
+    const cleanPlat = String(targetPlatform || '').trim();
+    const matchedForPlatform = matchedForEmail.find(b => {
+        if (b.allPlatforms === true) return true;
+        const plats = Array.isArray(b.platforms) ? b.platforms : [];
+        if (plats.includes('*')) return true;
+        if (!cleanPlat) return plats.length > 0;
+        return plats.some(bp => platformsMatchForBinding(bp, cleanPlat));
+    });
+
+    if (!matchedForPlatform) {
+        return {
+            allowed: false,
+            message: `⚠️ Este correo no está vinculado a ${cleanPlat || 'la plataforma seleccionada'}. Elige la plataforma correcta o consulta con tu proveedor.`
+        };
+    }
+
+    return { allowed: true, binding: matchedForPlatform };
+};
 
 // Solo reglas guardadas por el distribuidor (sin plantillas base impuestas)
 const getEffectiveSellerCodeRules = (sellerObj) => {
@@ -16018,7 +16102,132 @@ window.initImapEnginePanel = () => {
     setVal('imapHostInput', isDemo ? '' : (currentUserData.imapHost || ''));
     setVal('publicCodesUrlInput', window.getCodesUrl());
 
+    window.initCodeEmailBindingsEditor();
     window.initCodeRulesEditor();
+};
+
+window.initCodeEmailBindingsEditor = () => {
+    const saved = Array.isArray(currentUserData?.codeEmailBindings)
+        ? JSON.parse(JSON.stringify(currentUserData.codeEmailBindings))
+        : [];
+
+    _tempCodeEmailBindings = saved.map((b, idx) => {
+        const rawPlats = Array.isArray(b?.platforms)
+            ? b.platforms.map(p => String(p || '').trim()).filter(Boolean)
+            : [];
+        const isAll = b?.allPlatforms === true || rawPlats.includes('*');
+        return {
+            id: String(b?.id || `bind_${Date.now()}_${idx}`),
+            email: String(b?.email || '').trim(),
+            allPlatforms: isAll,
+            platforms: isAll ? [] : rawPlats.filter(p => p !== '*')
+        };
+    });
+
+    window.renderCodeEmailBindingsEditor();
+};
+
+window.renderCodeEmailBindingsEditor = () => {
+    const container = document.getElementById('codeEmailBindingsListContainer');
+    if (!container) return;
+
+    if (!Array.isArray(_tempCodeEmailBindings) || _tempCodeEmailBindings.length === 0) {
+        container.innerHTML = `<p class="code-rule-locked-hint" style="text-align:center; margin:0;">Sin correos específicos restringidos (se consultará cualquier correo válido en tu buzón receptor). Pulsa <b>+ Agregar Correo</b> para vincular correos a plataformas.</p>`;
+        return;
+    }
+
+    const basePlatforms = getUserPlatformOptions();
+
+    container.innerHTML = _tempCodeEmailBindings.map((binding, idx) => {
+        const allOptions = [...basePlatforms];
+        (Array.isArray(binding.platforms) ? binding.platforms : []).forEach(savedPlat => {
+            if (savedPlat && !allOptions.some(o => o.toLowerCase() === savedPlat.toLowerCase())) {
+                allOptions.push(savedPlat);
+            }
+        });
+
+        const chipsHtml = allOptions.map(plat => {
+            const isSelected = !binding.allPlatforms && (binding.platforms || []).some(p => p.toLowerCase() === plat.toLowerCase());
+            const safePlatJs = String(plat).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            return `<button type="button" class="code-plat-chip ${isSelected ? 'is-active' : ''}" onclick="window.toggleCodeEmailBindingPlatform(${idx}, '${safePlatJs}')"><i class='${getPlatformIconClass(plat)}'></i> ${escapeCodeUiHtml(plat)}</button>`;
+        }).join('');
+
+        return `
+        <div class="code-email-binding-item">
+            <div class="code-email-binding-top">
+                <input type="text" inputmode="email" class="imap-input" value="${escapeCodeUiHtml(binding.email)}"
+                    placeholder="Ej: cuenta.prime1@gmail.com"
+                    autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                    data-lpignore="true" data-form-type="other"
+                    oninput="window.updateCodeEmailBindingMail(${idx}, this.value)">
+                <button type="button" class="action-btn btn-del" style="padding: 8px 11px; font-size: 15px; width: auto; margin: 0; flex-shrink: 0;" title="Eliminar correo vinculado" onclick="window.removeCodeEmailBinding(${idx})">
+                    <i class='bx bx-trash'></i>
+                </button>
+            </div>
+            <div class="code-email-binding-chips-wrap">
+                <span class="code-email-binding-chips-label">Plataformas autorizadas para este correo:</span>
+                <div class="code-email-binding-chips">
+                    <button type="button" class="code-plat-chip is-all ${binding.allPlatforms ? 'is-active' : ''}" onclick="window.toggleCodeEmailBindingAll(${idx})">
+                        <i class='bx bx-globe'></i> Todas las plataformas
+                    </button>
+                    ${chipsHtml}
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+};
+
+window.addNewCodeEmailBinding = () => {
+    _tempCodeEmailBindings.push({
+        id: 'bind_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        email: '',
+        allPlatforms: true,
+        platforms: []
+    });
+    window.renderCodeEmailBindingsEditor();
+};
+
+window.updateCodeEmailBindingMail = (index, value) => {
+    if (!_tempCodeEmailBindings[index]) return;
+    _tempCodeEmailBindings[index].email = String(value || '');
+};
+
+window.toggleCodeEmailBindingAll = (index) => {
+    const item = _tempCodeEmailBindings[index];
+    if (!item) return;
+    item.allPlatforms = !item.allPlatforms;
+    if (item.allPlatforms) {
+        item.platforms = [];
+    } else if (!Array.isArray(item.platforms) || item.platforms.length === 0) {
+        const opts = getUserPlatformOptions();
+        if (opts[0]) item.platforms = [opts[0]];
+    }
+    window.renderCodeEmailBindingsEditor();
+};
+
+window.toggleCodeEmailBindingPlatform = (index, platName) => {
+    const item = _tempCodeEmailBindings[index];
+    if (!item || !platName) return;
+    if (!Array.isArray(item.platforms)) item.platforms = [];
+
+    if (item.allPlatforms) {
+        item.allPlatforms = false;
+        item.platforms = [platName];
+    } else {
+        const existingIdx = item.platforms.findIndex(p => p.toLowerCase() === String(platName).toLowerCase());
+        if (existingIdx >= 0) {
+            item.platforms.splice(existingIdx, 1);
+        } else {
+            item.platforms.push(platName);
+        }
+    }
+    window.renderCodeEmailBindingsEditor();
+};
+
+window.removeCodeEmailBinding = (index) => {
+    if (index < 0 || index >= _tempCodeEmailBindings.length) return;
+    _tempCodeEmailBindings.splice(index, 1);
+    window.renderCodeEmailBindingsEditor();
 };
 
 window.initCodeRulesEditor = () => {
@@ -16239,6 +16448,21 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
     const imapWindowMinutes = Math.min(30, Math.max(5, parseInt(document.getElementById('imapWindowMinutesInput')?.value, 10) || 15));
     const imapHost = document.getElementById('imapHostInput')?.value?.trim() || '';
 
+    const nonEmptyBindings = (_tempCodeEmailBindings || []).filter(b => String(b?.email || '').trim() !== '');
+    if (nonEmptyBindings.some(b => !String(b.email || '').trim().includes('@'))) {
+        return window.showNotification("⚠️ Escribe un correo válido (con @) en cada vinculación agregada.");
+    }
+    if (nonEmptyBindings.some(b => !b.allPlatforms && (!Array.isArray(b.platforms) || b.platforms.length === 0))) {
+        return window.showNotification("⚠️ Marca al menos una plataforma (o 'Todas las plataformas') en cada correo vinculado.");
+    }
+
+    const cleanEmailBindings = nonEmptyBindings.map((b, i) => ({
+        id: String(b.id || `bind_${Date.now()}_${i}`).trim(),
+        email: String(b.email || '').trim().toLowerCase(),
+        allPlatforms: Boolean(b.allPlatforms),
+        platforms: b.allPlatforms ? ['*'] : Array.from(new Set((b.platforms || []).map(p => String(p || '').trim()).filter(Boolean)))
+    }));
+
     if ((_tempCodeRules || []).some(r => !String(r.plataforma || '').trim())) {
         return window.showNotification("⚠️ Selecciona la plataforma en todas las reglas (o elimina la regla vacía).");
     }
@@ -16268,6 +16492,7 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
             imapPassword,
             imapWindowMinutes,
             imapHost,
+            codeEmailBindings: cleanEmailBindings,
             codeRules: cleanRules
         });
 
@@ -16275,10 +16500,11 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
         currentUserData.imapPassword = imapPassword;
         currentUserData.imapWindowMinutes = imapWindowMinutes;
         currentUserData.imapHost = imapHost;
+        currentUserData.codeEmailBindings = cleanEmailBindings;
         currentUserData.codeRules = cleanRules;
 
         if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
-        window.showNotification("✅ Motor de Códigos IMAP y reglas actualizados.");
+        window.showNotification("✅ Motor de Códigos IMAP, correos vinculados y reglas guardados.");
     } catch (err) {
         console.error("Error guardando Motor de Códigos IMAP:", err);
         window.showNotification("❌ Error al guardar: " + err.message);
@@ -16341,6 +16567,17 @@ window.buildCodeLookupResultHtml = (data) => {
         `;
     }
 
+    const hasTechDetails = Boolean(latest.snippet || latest.sender);
+    const techDetailsHtml = hasTechDetails ? `
+        <details class="code-tech-details">
+            <summary class="code-tech-summary"><i class='bx bx-chevron-right'></i> Ver detalle del correo (opcional)</summary>
+            <div class="code-tech-body">
+                ${latest.snippet ? `<div class="code-result-snippet" style="margin-top:0;">${escapeCodeUiHtml(latest.snippet)}</div>` : ''}
+                ${latest.sender ? `<div style="margin-top:6px; font-size:11px; color:var(--mac-text-secondary); opacity:0.85;">Remitente: ${escapeCodeUiHtml(latest.sender)}</div>` : ''}
+            </div>
+        </details>
+    ` : '';
+
     return `
         <div class="code-result-hero">
             <div class="code-result-meta-top">
@@ -16353,8 +16590,7 @@ window.buildCodeLookupResultHtml = (data) => {
             <button type="button" class="code-btn-copy-instant" onclick="window.copyToClipboard('${safeMainCodeJs}', 'Código de verificación')">
                 <i class='bx bx-copy'></i> Copiar Código al Instante
             </button>
-            ${latest.snippet ? `<div class="code-result-snippet">${escapeCodeUiHtml(latest.snippet)}</div>` : ''}
-            ${latest.sender ? `<div style="margin-top:8px; font-size:11px; color:var(--mac-text-secondary); opacity:0.8;">Remitente verificado: ${escapeCodeUiHtml(latest.sender)}</div>` : ''}
+            ${techDetailsHtml}
         </div>
         ${olderHtml}
     `;
@@ -16459,6 +16695,27 @@ window.submitPublicCodeLookup = async () => {
         return window.showNotification("⚠️ Selecciona una plataforma/regla.");
     }
 
+    const enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
+    const chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId);
+
+    const bindingCheck = validateEmailAgainstSellerBindings(_publicCodesSellerData, targetEmail, chosenRule?.plataforma || '');
+    if (!bindingCheck.allowed) {
+        const resBoxWarn = document.getElementById('publicCodesResultsBox');
+        if (resBoxWarn) {
+            const layoutEl = document.querySelector('#publicCodesView .public-codes-layout');
+            if (layoutEl) layoutEl.classList.add('has-results');
+            resBoxWarn.style.display = 'flex';
+            resBoxWarn.innerHTML = `
+                <div style="background: var(--mac-surface); border: 1px solid rgba(255, 59, 48, 0.4); border-radius: 16px; padding: 18px; text-align: center;">
+                    <i class='bx bx-shield-x' style="font-size: 28px; color: var(--mac-red); display: block; margin-bottom: 6px;"></i>
+                    <strong style="font-size: 14px; color: var(--mac-text-main); display: block; margin-bottom: 4px;">Correo no vinculado a esta plataforma</strong>
+                    <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-secondary); line-height: 1.45;">${escapeCodeUiHtml(bindingCheck.message)}</p>
+                </div>
+            `;
+        }
+        return;
+    }
+
     const btn = document.getElementById('btnPublicCodesSearch');
     const resBox = document.getElementById('publicCodesResultsBox');
     const origHtml = btn ? btn.innerHTML : '';
@@ -16473,9 +16730,6 @@ window.submitPublicCodeLookup = async () => {
     }
 
     try {
-        const enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
-        const chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId);
-
         const response = await fetch('https://bot.panelagc.com/api/get-code', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -16585,8 +16839,15 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
         color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
         preConfirm: () => {
             const mailVal = document.getElementById('swal-portal-code-email')?.value?.trim() || '';
-            if (!mailVal) {
-                Swal.showValidationMessage('Ingresa el correo de la cuenta.');
+            if (!mailVal || !mailVal.includes('@')) {
+                Swal.showValidationMessage('Ingresa un correo válido de la cuenta.');
+                return false;
+            }
+            const chosenPortalRule = rulesToOffer.find(r => r.id === window._portalSelectedRuleId);
+            const platToCheck = chosenPortalRule?.plataforma || platName || '';
+            const bindRes = validateEmailAgainstSellerBindings(seller, mailVal, platToCheck);
+            if (!bindRes.allowed) {
+                Swal.showValidationMessage(bindRes.message);
                 return false;
             }
             return { targetEmail: mailVal, ruleId: window._portalSelectedRuleId || '' };
