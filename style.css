@@ -8278,6 +8278,55 @@ body {
     gap: 10px;
 }
 
+.code-mailbox-editor-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 1.15fr 0.9fr;
+    gap: 10px;
+}
+
+.imap-window-global-row {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--mac-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.imap-window-global-row label {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--mac-text-main);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+}
+
+.imap-window-global-row label .bx {
+    color: var(--mac-blue);
+    margin: 0;
+}
+
+.imap-window-select {
+    width: auto !important;
+    min-width: 240px;
+    max-width: 100%;
+    margin: 0 !important;
+}
+
+.code-binding-pwd-badge.is-domain {
+    background: rgba(94, 92, 230, 0.14);
+    color: #5e5ce6;
+    border: 1px solid rgba(94, 92, 230, 0.35);
+}
+
+body.dark-mode .code-binding-pwd-badge.is-domain {
+    color: #9f9df8;
+}
+
 .code-email-binding-chips-wrap {
     display: flex;
     flex-direction: column;
@@ -8436,8 +8485,20 @@ body {
         justify-content: center;
     }
 
-    .code-binding-editor-grid {
+    .code-binding-editor-grid,
+    .code-mailbox-editor-grid {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .imap-window-global-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+    }
+
+    .imap-window-select {
+        width: 100% !important;
+        min-width: 0;
     }
 
     .code-binding-editor-actions {
