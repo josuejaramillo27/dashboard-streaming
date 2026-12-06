@@ -8768,3 +8768,123 @@ body.dark-mode .auth-feature-icon.is-platinum {
     }
 }
 
+/* =========================================================
+   MOTOR DE CÓDIGOS IMAP: RESULTADO DE ENLACE COMPLETO (URL)
+   ========================================================= */
+.code-result-link-box {
+    margin: 10px 0 14px 0;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--mac-bg);
+    border: 1px solid var(--mac-border);
+    color: var(--mac-blue, #007AFF);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.48;
+    text-align: left;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    user-select: all;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.code-result-link-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.code-result-link-actions .code-btn-copy-instant {
+    margin: 0 !important;
+}
+
+.code-btn-open-link {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 44px;
+    padding: 10px 22px !important;
+    border-radius: 12px !important;
+    font-size: 14px !important;
+    font-weight: 800 !important;
+    background: linear-gradient(135deg, #007AFF 0%, #2563EB 100%) !important;
+    color: #ffffff !important;
+    border: none !important;
+    text-decoration: none !important;
+    cursor: pointer;
+    box-shadow: 0 8px 20px -6px rgba(0, 122, 255, 0.45);
+    transition: transform 0.16s ease, filter 0.16s ease;
+    box-sizing: border-box;
+}
+
+.code-btn-open-link:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+}
+
+.code-btn-open-link .bx {
+    margin: 0;
+    font-size: 17px;
+}
+
+.code-older-match-item.is-link-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.code-older-match-link {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--mac-blue, #007AFF);
+    line-height: 1.42;
+    word-break: break-all;
+    overflow-wrap: anywhere;
+    user-select: all;
+    margin-bottom: 3px;
+}
+
+.code-older-link-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+@media (max-width: 768px) {
+    .code-result-link-box {
+        padding: 10px 12px;
+        font-size: 12px;
+        margin: 8px 0 12px 0;
+    }
+
+    .code-result-link-actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    .code-btn-open-link,
+    .code-result-link-actions .code-btn-copy-instant {
+        width: 100% !important;
+    }
+
+    .code-older-link-btns {
+        justify-content: stretch;
+    }
+
+    .code-older-link-btns > * {
+        flex: 1 1 0;
+        justify-content: center;
+    }
+}
+
+

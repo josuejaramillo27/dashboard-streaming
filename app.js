@@ -3269,25 +3269,14 @@ window.saveClientData = async () => {
         const initialStockLen = stock.length;
 
         Object.entries(multiAccData).forEach(([platName, acc]) => {
-            const accEmail = (acc.email || '').trim().toLowerCase();
-            const targetPlat = (acc.platform || platName || '').trim().toLowerCase();
-            const accProfNorm = window.normalizeProfileNumber(acc.profile);
+            if (!acc) return;
             const isAccCompleta = acc.saleType === 'Cuenta Completa' || acc.saleType === 'Completa';
-
-            stock = stock.filter(item => {
-                if (acc.inventoryId && item.id === acc.inventoryId) return false;
-
-                const itemEmail = (item.email || '').trim().toLowerCase();
-                const itemPlat = (item.platform || '').trim().toLowerCase();
-                const itemProfNorm = window.normalizeProfileNumber(item.profile);
-                const isItemCompleta = item.type === 'Completa';
-
-                if (itemEmail && accEmail && itemEmail === accEmail && itemPlat === targetPlat) {
-                    if (isAccCompleta || isItemCompleta || itemProfNorm === accProfNorm) {
-                        return false;
-                    }
-                }
-                return true;
+            stock = filterOutOccupiedMatrixSlotsFromStock(stock, {
+                platform: acc.platform || platName || '',
+                email: acc.email || '',
+                occupiedSlotsOrAll: isAccCompleta ? 'all' : acc.profile,
+                masterId: acc.masterAccountId || null,
+                inventoryId: acc.inventoryId || null
             });
         });
 
@@ -3295,6 +3284,9 @@ window.saveClientData = async () => {
             await updateDoc(doc(db, "users", currentUser.uid), { inventory: stock });
             currentUserData.inventory = stock;
             if (typeof window.renderInventory === 'function') window.renderInventory();
+        }
+        if (document.getElementById('matricesSection')?.classList.contains('active-section') && typeof window.renderMasterAccounts === 'function') {
+            window.renderMasterAccounts();
         }
 
         // Limpiamos el puente de enlace de la Matriz para el siguiente registro
@@ -6606,27 +6598,138 @@ window.iniciarPagoAutomatico = async (metodo) => {
     }
 };
 
+function extractProfileNumbersList(rawProfile) {
+    if (rawProfile === undefined || rawProfile === null) return [];
+    if (Array.isArray(rawProfile)) {
+        const out = [];
+        rawProfile.forEach(v => {
+            extractProfileNumbersList(v).forEach(tok => {
+                if (!out.includes(tok)) out.push(tok);
+            });
+        });
+        return out;
+    }
+    const str = String(rawProfile).trim();
+    if (!str) return [];
+    const nums = str.match(/\d+/g);
+    if (nums && nums.length > 0) {
+        return [...new Set(nums.map(n => String(parseInt(n, 10))))];
+    }
+    return [str.toLowerCase()];
+}
+
+function accountsSharePlatformForInventory(platA, platB) {
+    if (typeof window.platformsMatchForBinding === 'function') {
+        return window.platformsMatchForBinding(platA, platB);
+    }
+    const cleanA = String(platA || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+    const cleanB = String(platB || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+    if (!cleanA || !cleanB) return false;
+    return cleanA === cleanB || cleanA.includes(cleanB) || cleanB.includes(cleanA);
+}
+
+function normalizeEmailForInventorySync(rawEmail) {
+    if (typeof window.normalizeEmailForMatch === 'function') {
+        return window.normalizeEmailForMatch(rawEmail);
+    }
+    return String(rawEmail || '').trim().toLowerCase();
+}
+
+function filterOutOccupiedMatrixSlotsFromStock(stockList, { platform = '', email = '', occupiedSlotsOrAll = 'all', masterId = null, inventoryId = null } = {}) {
+    const list = Array.isArray(stockList) ? [...stockList] : [];
+    const targetEmailNorm = normalizeEmailForInventorySync(email);
+    const removeAllForAccount = occupiedSlotsOrAll === 'all' || occupiedSlotsOrAll === true;
+    const occupiedTokens = removeAllForAccount ? [] : extractProfileNumbersList(occupiedSlotsOrAll);
+
+    return list.filter(item => {
+        if (!item) return false;
+        if (inventoryId && item.id === inventoryId) return false;
+
+        const itemEmailNorm = normalizeEmailForInventorySync(item.email);
+        const sameMasterId = Boolean(masterId && item.masterAccountId && item.masterAccountId === masterId);
+        const sameEmailAndPlat = Boolean(
+            targetEmailNorm
+            && itemEmailNorm
+            && itemEmailNorm === targetEmailNorm
+            && (!platform || accountsSharePlatformForInventory(item.platform, platform))
+        );
+
+        if (!sameMasterId && !sameEmailAndPlat) return true;
+
+        if (removeAllForAccount) return false;
+
+        const isItemCompleta = item.type === 'Completa' || item.saleType === 'Cuenta Completa';
+        if (isItemCompleta) return false;
+
+        if (occupiedTokens.length === 0) return true;
+        const itemTokens = extractProfileNumbersList(item.profile);
+        if (itemTokens.some(tok => occupiedTokens.includes(tok))) {
+            return false;
+        }
+        return true;
+    });
+}
+
+window.removeOccupiedMatrixProfilesFromInventory = async (platform, email, occupiedSlotsOrAll = 'all', options = {}) => {
+    const prevStock = Array.isArray(currentUserData?.inventory) ? [...currentUserData.inventory] : [];
+    if (prevStock.length === 0) return 0;
+
+    const targetEmailNorm = normalizeEmailForInventorySync(email);
+    const removeAllForAccount = occupiedSlotsOrAll === 'all' || occupiedSlotsOrAll === true;
+    const occupiedTokens = removeAllForAccount ? [] : extractProfileNumbersList(occupiedSlotsOrAll);
+
+    if (options.assignInventoryIdTarget) {
+        const matched = prevStock.find(item => {
+            if (!item) return false;
+            const sameMaster = Boolean(options.masterId && item.masterAccountId && item.masterAccountId === options.masterId);
+            const sameAcc = Boolean(targetEmailNorm && normalizeEmailForInventorySync(item.email) === targetEmailNorm && (!platform || accountsSharePlatformForInventory(item.platform, platform)));
+            if (!sameMaster && !sameAcc) return false;
+            if (removeAllForAccount || item.type === 'Completa') return true;
+            const itemTokens = extractProfileNumbersList(item.profile);
+            return itemTokens.some(tok => occupiedTokens.includes(tok));
+        });
+        if (matched && matched.id) {
+            options.assignInventoryIdTarget.inventoryId = matched.id;
+        }
+    }
+
+    const nuevoStock = filterOutOccupiedMatrixSlotsFromStock(prevStock, {
+        platform,
+        email,
+        occupiedSlotsOrAll,
+        masterId: options.masterId || null,
+        inventoryId: options.inventoryId || null
+    });
+
+    const removedCount = prevStock.length - nuevoStock.length;
+    if (removedCount > 0) {
+        currentUserData.inventory = nuevoStock;
+        if (!window.isDemoMode && currentUser?.uid) {
+            try {
+                await updateDoc(doc(db, "users", currentUser.uid), { inventory: nuevoStock });
+            } catch (err) {
+                console.error("Error sincronizando baja de inventario:", err);
+            }
+        }
+        if (typeof window.renderInventory === 'function') window.renderInventory();
+        if (options.refreshMasters && typeof window.renderMasterAccounts === 'function') {
+            window.renderMasterAccounts();
+        }
+    }
+    return removedCount;
+};
+
 function deductDeliveredAccountsFromStock(stockList, cuentasEntregar) {
     let stock = Array.isArray(stockList) ? [...stockList] : [];
     for (const cuenta of (cuentasEntregar || [])) {
-        const cuentaEmailNorm = (cuenta.email || '').trim().toLowerCase();
-        const cuentaPlatNorm = (cuenta.platform || '').trim().toLowerCase();
-        const cuentaProfNorm = window.normalizeProfileNumber ? window.normalizeProfileNumber(cuenta.profile) : String(cuenta.profile || '').trim();
-        const isCuentaCompleta = cuenta.type === 'Completa';
-
-        stock = stock.filter(item => {
-            if (item.id === cuenta.id) return false;
-            const itemEmailNorm = (item.email || '').trim().toLowerCase();
-            const itemPlatNorm = (item.platform || '').trim().toLowerCase();
-            const itemProfNorm = window.normalizeProfileNumber ? window.normalizeProfileNumber(item.profile) : String(item.profile || '').trim();
-            const isItemCompleta = item.type === 'Completa';
-
-            if (itemEmailNorm && cuentaEmailNorm && itemEmailNorm === cuentaEmailNorm && itemPlatNorm === cuentaPlatNorm) {
-                if (isCuentaCompleta || isItemCompleta || itemProfNorm === cuentaProfNorm) {
-                    return false;
-                }
-            }
-            return true;
+        if (!cuenta) continue;
+        const isCuentaCompleta = cuenta.type === 'Completa' || cuenta.saleType === 'Cuenta Completa';
+        stock = filterOutOccupiedMatrixSlotsFromStock(stock, {
+            platform: cuenta.platform || '',
+            email: cuenta.email || '',
+            occupiedSlotsOrAll: isCuentaCompleta ? 'all' : cuenta.profile,
+            masterId: cuenta.masterAccountId || null,
+            inventoryId: cuenta.id || null
         });
     }
     return stock;
@@ -8259,6 +8362,26 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             primerClienteId = docRef.id;
             clients.unshift({ id: docRef.id, ...nuevoClienteObj });
 
+            if (matrizId) {
+                try {
+                    const matSnap = await getDoc(doc(db, "masterAccounts", matrizId));
+                    if (matSnap.exists()) {
+                        const matInfo = matSnap.data() || {};
+                        const occupiedNow = clients.filter(cl => !cl.archived && (
+                            cl.linkedMasterId === matrizId
+                            || (cl.multiAccounts && Object.values(cl.multiAccounts).some(a => a?.masterAccountId === matrizId))
+                        )).length;
+                        const isFullNow = occupiedNow >= (parseInt(matInfo.maxProfiles, 10) || 1);
+                        await window.removeOccupiedMatrixProfilesFromInventory(
+                            matInfo.platform || plataforma,
+                            matInfo.email || '',
+                            isFullNow ? 'all' : perfilMatriz,
+                            { masterId: matrizId }
+                        );
+                    }
+                } catch (_) { }
+            }
+
             let reglasStr = rulesText ? `\n⚠️ *Reglas:* ${rulesText}` : "";
             textoCredenciales = `🎉 *¡Gracias por tu compra!*\n\nLa invitación de *${plataforma}* ha sido enviada con éxito a tu correo: *${clienteCorreo}*.\n\n📅 *Vence el:* ${dateWhatsApp}${reglasStr}\n\n¡Revisa tu bandeja de entrada y acepta la invitación para empezar a disfrutar del servicio! 🍿`;
 
@@ -8341,6 +8464,9 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             await updateDoc(doc(db, "users", currentUser.uid), { inventory: stock });
             currentUserData.inventory = stock;
             window.renderInventory();
+            if (document.getElementById('matricesSection')?.classList.contains('active-section') && typeof window.renderMasterAccounts === 'function') {
+                window.renderMasterAccounts();
+            }
 
             let bloqueCuentas = "";
             cuentasEntregar.forEach((c, index) => {
@@ -9026,6 +9152,45 @@ window.saveMasterAccount = async () => {
             });
 
             await Promise.all(updatePromises);
+
+            // Sincronizar inventario si la matriz editada tenía perfiles libres o redujo maxProfiles
+            if (Array.isArray(currentUserData?.inventory) && currentUserData.inventory.length > 0) {
+                const occupiedNumsInEdit = new Set();
+                clientesAfectados.forEach(cObj => {
+                    extractProfileNumbersList(cObj.profile).forEach(tok => {
+                        const n = parseInt(tok, 10);
+                        if (!Number.isNaN(n)) occupiedNumsInEdit.add(n);
+                    });
+                });
+                let invMutated = false;
+                const syncedInv = currentUserData.inventory.filter(item => {
+                    if (!item) return false;
+                    const belongsToEditedMaster = (item.masterAccountId && item.masterAccountId === editingMasterId)
+                        || (normalizeEmailForInventorySync(item.email) === normalizeEmailForInventorySync(email) && accountsSharePlatformForInventory(item.platform, platform));
+                    if (!belongsToEditedMaster) return true;
+
+                    const pNums = extractProfileNumbersList(item.profile).map(t => parseInt(t, 10)).filter(n => !Number.isNaN(n));
+                    if (isInvite || pNums.some(n => n > maxProfiles || occupiedNumsInEdit.has(n))) {
+                        invMutated = true;
+                        return false;
+                    }
+                    if (item.email !== email || item.pass !== pass || item.platform !== platform || item.masterAccountId !== editingMasterId) {
+                        item.email = email;
+                        item.pass = pass;
+                        item.platform = platform;
+                        item.masterAccountId = editingMasterId;
+                        invMutated = true;
+                    }
+                    return true;
+                });
+
+                if (invMutated) {
+                    currentUserData.inventory = syncedInv;
+                    await updateDoc(doc(db, "users", currentUser.uid), { inventory: syncedInv }).catch(() => { });
+                    if (typeof window.renderInventory === 'function') window.renderInventory();
+                }
+            }
+
             window.showNotification("✅ Cuenta Matriz y clientes actualizados");
             if (typeof loadUserClients === 'function') loadUserClients();
 
@@ -9561,36 +9726,11 @@ window.vincularClienteAMatriz = async (masterId, platform, email, pass, profileN
     multiAccData[platform].saleType = 'Perfil';
     multiAccData[platform].masterAccountId = masterId; // Asegura el enlace en el nuevo sistema
 
-    // --- INICIO NUEVA LÓGICA: Detectar y limpiar en Inventario con perfil normalizado ---
-    const stock = [...(currentUserData.inventory || [])];
-    const targetEmailNorm = (email || '').trim().toLowerCase();
-    const targetPlatNorm = (platform || '').trim().toLowerCase();
-    const targetProfNorm = window.normalizeProfileNumber(profileNum);
-
-    const invMatch = stock.find(item => {
-        const itemEmailNorm = (item.email || '').trim().toLowerCase();
-        const itemPlatNorm = (item.platform || '').trim().toLowerCase();
-        const itemProfNorm = window.normalizeProfileNumber(item.profile);
-        return itemEmailNorm === targetEmailNorm && itemPlatNorm === targetPlatNorm && (item.type === 'Completa' || itemProfNorm === targetProfNorm);
+    // --- Detectar y dar de baja automáticamente del Inventario el perfil/cupo asignado ---
+    window.removeOccupiedMatrixProfilesFromInventory(platform, email, profileNum, {
+        masterId,
+        assignInventoryIdTarget: multiAccData[platform]
     });
-
-    if (invMatch) {
-        multiAccData[platform].inventoryId = invMatch.id;
-        const nuevoStock = stock.filter(item => {
-            if (item.id === invMatch.id) return false;
-            const itemEmailNorm = (item.email || '').trim().toLowerCase();
-            const itemPlatNorm = (item.platform || '').trim().toLowerCase();
-            const itemProfNorm = window.normalizeProfileNumber(item.profile);
-            return !(itemEmailNorm === targetEmailNorm && itemPlatNorm === targetPlatNorm && (item.type === 'Completa' || itemProfNorm === targetProfNorm));
-        });
-
-        if (nuevoStock.length !== stock.length) {
-            currentUserData.inventory = nuevoStock;
-            updateDoc(doc(db, "users", currentUser.uid), { inventory: nuevoStock }).catch(e => console.error("Error limpiando stock al asignar matriz:", e));
-            if (typeof window.renderInventory === 'function') window.renderInventory();
-        }
-    }
-    // --- FIN NUEVA LÓGICA ---
 
     const btnAcc = document.getElementById('btnAccountData');
     if (btnAcc) {
@@ -9781,8 +9921,37 @@ window.openLinkModal = async (clientId, clientPlatform) => {
                 ...rootUpdates
             });
 
+            // Dar de baja automáticamente del inventario cualquier perfil/cupo recién vinculado a una matriz
+            for (const vinculo of formValues) {
+                if (!vinculo.matrizId) continue;
+                const matrizSeleccionada = masterDataMap[vinculo.matrizId];
+                if (!matrizSeleccionada) continue;
+                const accLinked = multiAccounts[vinculo.plataforma] || {};
+                const isFullSale = accLinked.saleType === 'Cuenta Completa' || accLinked.saleType === 'Completa';
+                let slotsToClean = isFullSale ? 'all' : vinculo.perfil;
+
+                if (matrizSeleccionada.isInvite) {
+                    const prevOccupied = matrizSeleccionada.ocupados || 0;
+                    const wasAlreadyLinkedHere = (c.multiAccounts && c.multiAccounts[vinculo.plataforma]?.masterAccountId === vinculo.matrizId) || c.linkedMasterId === vinculo.matrizId;
+                    const newOccupiedCount = wasAlreadyLinkedHere ? prevOccupied : (prevOccupied + 1);
+                    if (newOccupiedCount >= (parseInt(matrizSeleccionada.maxProfiles, 10) || 1)) {
+                        slotsToClean = 'all';
+                    }
+                }
+
+                await window.removeOccupiedMatrixProfilesFromInventory(
+                    matrizSeleccionada.platform || vinculo.plataforma,
+                    matrizSeleccionada.email,
+                    slotsToClean,
+                    { masterId: vinculo.matrizId }
+                );
+            }
+
             window.showNotification("✅ Vínculos guardados y datos actualizados.");
             loadUserClients();
+            if (document.getElementById('matricesSection')?.classList.contains('active-section') && typeof window.renderMasterAccounts === 'function') {
+                window.renderMasterAccounts();
+            }
         }
 
     } catch (e) {
@@ -9860,45 +10029,131 @@ window.generarQrAdmin = async () => {
     }
 };
 
+function collectMasterOccupiedProfileNumbers(masterId, matData, activeClients) {
+    const maxProfiles = Math.max(1, parseInt(matData?.maxProfiles, 10) || 1);
+    const matEmailNorm = normalizeEmailForInventorySync(matData?.email);
+    const matPlat = String(matData?.platform || '').trim();
+    const occupiedSet = new Set();
+    let fullAccountOccupied = false;
+
+    (activeClients || []).forEach(c => {
+        if (!c || c.archived) return;
+
+        if (c.multiAccounts && typeof c.multiAccounts === 'object') {
+            Object.entries(c.multiAccounts).forEach(([platKey, acc]) => {
+                if (!acc) return;
+                const linkedById = acc.masterAccountId === masterId;
+                const linkedByLegacyRoot = !acc.masterAccountId && c.linkedMasterId === masterId && accountsSharePlatformForInventory(platKey, matPlat);
+                const linkedByEmailPlat = !acc.masterAccountId && matEmailNorm && acc.email
+                    && normalizeEmailForInventorySync(acc.email) === matEmailNorm
+                    && accountsSharePlatformForInventory(acc.platform || platKey, matPlat);
+
+                if (!linkedById && !linkedByLegacyRoot && !linkedByEmailPlat) return;
+
+                if (acc.saleType === 'Cuenta Completa' || acc.saleType === 'Completa') {
+                    fullAccountOccupied = true;
+                    return;
+                }
+
+                const nums = String(acc.profile || '').match(/\d+/g) || [];
+                nums.forEach(n => {
+                    const parsed = parseInt(n, 10);
+                    if (parsed >= 1 && parsed <= maxProfiles) occupiedSet.add(parsed);
+                });
+            });
+            return;
+        }
+
+        // Soporte clientes legacy sin multiAccounts
+        const legacyLinkedById = c.linkedMasterId === masterId;
+        const legacyLinkedByEmail = !c.linkedMasterId && matEmailNorm && c.accountEmail
+            && normalizeEmailForInventorySync(c.accountEmail) === matEmailNorm
+            && accountsSharePlatformForInventory(c.platform, matPlat);
+
+        if (!legacyLinkedById && !legacyLinkedByEmail) return;
+
+        if (c.accountSaleType === 'Cuenta Completa' || c.accountSaleType === 'Completa') {
+            fullAccountOccupied = true;
+            return;
+        }
+
+        const nums = String(c.accountProfile || '').match(/\d+/g) || [];
+        nums.forEach(n => {
+            const parsed = parseInt(n, 10);
+            if (parsed >= 1 && parsed <= maxProfiles) occupiedSet.add(parsed);
+        });
+    });
+
+    if (fullAccountOccupied) {
+        for (let i = 1; i <= maxProfiles; i++) occupiedSet.add(i);
+    }
+
+    return occupiedSet;
+}
+
 window.sendFreeProfilesToInventory = async (masterId) => {
+    if (window.checkDemo && window.checkDemo()) return;
     try {
         const docSnap = await getDoc(doc(db, "masterAccounts", masterId));
         if (!docSnap.exists()) return;
         const mat = docSnap.data();
+        const maxProfiles = Math.max(1, parseInt(mat.maxProfiles, 10) || 1);
 
-        const qCli = query(collection(db, "clients"), where("userId", "==", currentUser.uid), where("linkedMasterId", "==", masterId));
+        // Consultar TODOS los clientes activos del vendedor para detectar vínculos en multiAccounts, linkedMasterId y correo+plataforma
+        const qCli = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
         const snapCli = await getDocs(qCli);
+        const activeClients = snapCli.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .filter(c => !c.archived);
 
-        const occupiedProfiles = snapCli.docs.map(d => {
-            const p = d.data().accountProfile;
-            const num = p ? String(p).match(/\d+/) : null;
-            return num ? parseInt(num[0]) : null;
-        }).filter(n => n !== null);
+        const occupiedSet = collectMasterOccupiedProfileNumbers(masterId, mat, activeClients);
 
-        let stock = currentUserData.inventory || [];
-        let added = 0;
-        let profilesToMove = [];
+        const originalStock = Array.isArray(currentUserData.inventory) ? [...currentUserData.inventory] : [];
+        // Si en inventario había quedado algún perfil ahora ocupado de esta matriz, lo depuramos al mismo tiempo
+        const cleanedStock = occupiedSet.size > 0
+            ? filterOutOccupiedMatrixSlotsFromStock(originalStock, {
+                platform: mat.platform,
+                email: mat.email,
+                occupiedSlotsOrAll: Array.from(occupiedSet),
+                masterId
+            })
+            : [...originalStock];
 
-        for (let i = 1; i <= mat.maxProfiles; i++) {
-            if (!occupiedProfiles.includes(i)) {
-                const newAcc = {
-                    id: 'acc_' + Date.now() + '_' + i,
-                    platform: mat.platform,
-                    type: 'Perfil',
-                    months: 1, // Asumimos 1 mes por defecto para matrices
-                    email: mat.email,
-                    pass: mat.pass,
-                    profile: String(i),
-                    pin: 'N/A',
-                    status: 'libre'
-                };
-                stock.push(newAcc);
-                profilesToMove.push(newAcc);
-                added++;
+        const matEmailNorm = normalizeEmailForInventorySync(mat.email);
+        let alreadyInStockCount = 0;
+        const profilesToMove = [];
+
+        for (let i = 1; i <= maxProfiles; i++) {
+            if (occupiedSet.has(i)) continue;
+
+            const alreadyExistsInStock = cleanedStock.some(item => {
+                if (!item) return false;
+                const sameMaster = (item.masterAccountId && item.masterAccountId === masterId)
+                    || (normalizeEmailForInventorySync(item.email) === matEmailNorm && accountsSharePlatformForInventory(item.platform, mat.platform));
+                if (!sameMaster) return false;
+                return extractProfileNumbersList(item.profile).includes(String(i));
+            });
+
+            if (alreadyExistsInStock) {
+                alreadyInStockCount++;
+                continue;
             }
+
+            profilesToMove.push({
+                id: 'acc_' + Date.now() + '_' + i,
+                masterAccountId: masterId,
+                platform: mat.platform,
+                type: 'Perfil',
+                months: 1,
+                email: mat.email,
+                pass: mat.pass,
+                profile: String(i),
+                pin: 'N/A',
+                status: 'libre'
+            });
         }
 
-        if (added > 0) {
+        if (profilesToMove.length > 0) {
             // 🛑 INTERCEPCIÓN MASIVA DEL MOTOR DE MAPPING
             const canSave = await window.checkAndLinkStockRules(profilesToMove);
             if (!canSave) {
@@ -9906,12 +10161,23 @@ window.sendFreeProfilesToInventory = async (masterId) => {
                 return;
             }
 
-            await updateDoc(doc(db, "users", currentUser.uid), { inventory: stock });
-            currentUserData.inventory = stock;
-            window.showNotification(`📦 ${added} perfiles enviados al inventario.`);
+            const finalStock = [...cleanedStock, ...profilesToMove];
+            await updateDoc(doc(db, "users", currentUser.uid), { inventory: finalStock });
+            currentUserData.inventory = finalStock;
+            const omittedNote = occupiedSet.size > 0 ? ` (se omitieron ${occupiedSet.size} ocupado${occupiedSet.size === 1 ? '' : 's'})` : '';
+            window.showNotification(`📦 Se enviaron ${profilesToMove.length} perfil(es) libre(s) de ${mat.platform} al inventario${omittedNote}.`);
             window.renderInventory();
         } else {
-            window.showNotification("⚠️ No hay perfiles libres en esta matriz.");
+            if (cleanedStock.length !== originalStock.length) {
+                await updateDoc(doc(db, "users", currentUser.uid), { inventory: cleanedStock });
+                currentUserData.inventory = cleanedStock;
+                window.renderInventory();
+            }
+            if (alreadyInStockCount > 0) {
+                window.showNotification(`ℹ️ Los ${alreadyInStockCount} perfil(es) libre(s) de esta matriz ya están en tu inventario.`);
+            } else {
+                window.showNotification(`⚠️ Todos los perfiles (${maxProfiles}/${maxProfiles}) de esta matriz ya están ocupados.`);
+            }
         }
     } catch (e) {
         window.showNotification("Error: " + e.message);
@@ -14466,14 +14732,15 @@ window.requestAccessCode = async (masterEmail, appToken, accessLevel, targetEmai
         const data = await response.json();
 
         if (data.status === 'success') {
+            const isLinkRes = Boolean(data.isLink || data.link || /^https?:\/\//i.test(String(data.code || '').trim()));
             Swal.fire({
-                title: '✅ Código de Verificación',
+                title: isLinkRes ? '✅ Enlace de Verificación' : '✅ Código de Verificación',
                 html: typeof window.buildCodeLookupResultHtml === 'function'
                     ? window.buildCodeLookupResultHtml(data)
                     : `<div style="font-size:36px;font-weight:900;">${data.code}</div>`,
                 confirmButtonText: 'Cerrar',
                 confirmButtonColor: 'var(--mac-blue)',
-                width: 480,
+                width: isLinkRes ? 520 : 480,
                 background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
                 color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
             });
@@ -15967,6 +16234,7 @@ window.confirmImportExcel = async () => {
    🛡️ MOTOR PERSONALIZABLE DE CÓDIGOS IMAP + VISTA ?codigos=
    ========================================================= */
 const DEFAULT_BLOCKED_CODE_PHRASES = 'cambiar contraseña, restablecer, password reset, cambiar correo, actualizar email, passwort';
+const DEFAULT_BLOCKED_LINK_PHRASES = 'cambiar correo, actualizar email, email change';
 
 let _tempImapMailboxes = [];
 let _editingMailboxIndex = -1;
@@ -16109,6 +16377,7 @@ const platformsMatchForBinding = (platA, platB) => {
     if (!keyA || !keyB) return false;
     return keyA === keyB || keyA.includes(keyB) || keyB.includes(keyA);
 };
+window.platformsMatchForBinding = platformsMatchForBinding;
 
 const isBindingAllPlatforms = (b) => {
     if (!b) return false;
@@ -16918,16 +17187,20 @@ window.initCodeRulesEditor = () => {
         ? JSON.parse(JSON.stringify(currentUserData.codeRules))
         : [];
 
-    _tempCodeRules = saved.map((r, idx) => ({
-        id: r.id || `rule_${Date.now()}_${idx}`,
-        enabled: r.enabled !== false,
-        nombre: String(r.nombre || ''),
-        plataforma: String(r.plataforma || ''),
-        remitenteFiltro: String(r.remitenteFiltro || ''),
-        frasesObligatorias: Array.isArray(r.frasesObligatorias) ? r.frasesObligatorias.join('\n') : String(r.frasesObligatorias ?? ''),
-        frasesBloqueadas: Array.isArray(r.frasesBloqueadas) ? r.frasesBloqueadas.join(', ') : String(r.frasesBloqueadas ?? DEFAULT_BLOCKED_CODE_PHRASES),
-        longitudCodigo: ['4', '6', '8', 'auto'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto'
-    }));
+    _tempCodeRules = saved.map((r, idx) => {
+        const lenVal = ['4', '6', '8', 'auto', 'link'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto';
+        const defaultBlocked = lenVal === 'link' ? DEFAULT_BLOCKED_LINK_PHRASES : DEFAULT_BLOCKED_CODE_PHRASES;
+        return {
+            id: r.id || `rule_${Date.now()}_${idx}`,
+            enabled: r.enabled !== false,
+            nombre: String(r.nombre || ''),
+            plataforma: String(r.plataforma || ''),
+            remitenteFiltro: String(r.remitenteFiltro || ''),
+            frasesObligatorias: Array.isArray(r.frasesObligatorias) ? r.frasesObligatorias.join('\n') : String(r.frasesObligatorias ?? ''),
+            frasesBloqueadas: Array.isArray(r.frasesBloqueadas) ? r.frasesBloqueadas.join(', ') : String(r.frasesBloqueadas ?? defaultBlocked),
+            longitudCodigo: lenVal
+        };
+    });
 
     window.renderCodeRulesEditor();
 };
@@ -16969,12 +17242,13 @@ window.renderCodeRulesEditor = () => {
                         oninput="window.updateCodeRuleField(${idx}, 'remitenteFiltro', this.value)">
                 </div>
                 <div class="imap-field">
-                    <label>Dígitos del código:</label>
+                    <label>Formato / Dígitos:</label>
                     <select class="imap-input" onchange="window.updateCodeRuleField(${idx}, 'longitudCodigo', this.value)">
                         <option value="4" ${rule.longitudCodigo === '4' ? 'selected' : ''}>4 dígitos</option>
                         <option value="6" ${rule.longitudCodigo === '6' ? 'selected' : ''}>6 dígitos</option>
                         <option value="8" ${rule.longitudCodigo === '8' ? 'selected' : ''}>8 dígitos</option>
                         <option value="auto" ${rule.longitudCodigo === 'auto' ? 'selected' : ''}>Auto (4 a 8)</option>
+                        <option value="link" ${rule.longitudCodigo === 'link' ? 'selected' : ''}>Enlace (URL)</option>
                     </select>
                 </div>
             </div>
@@ -17025,8 +17299,30 @@ window.renderCodeRulesEditor = () => {
 };
 
 window.updateCodeRuleField = (index, field, value) => {
-    if (!_tempCodeRules[index]) return;
-    _tempCodeRules[index][field] = value;
+    const rule = _tempCodeRules[index];
+    if (!rule) return;
+    const prevVal = rule[field];
+    rule[field] = value;
+
+    if (field === 'longitudCodigo' && prevVal !== value) {
+        if (value === 'link') {
+            if (String(rule.frasesBloqueadas || '').trim() === DEFAULT_BLOCKED_CODE_PHRASES) {
+                rule.frasesBloqueadas = DEFAULT_BLOCKED_LINK_PHRASES;
+            }
+            if (rule.plataforma && rule.nombre === `${rule.plataforma} - Código de Verificación`) {
+                rule.nombre = `${rule.plataforma} - Restablecer Contraseña`;
+            }
+            window.renderCodeRulesEditor();
+        } else if (prevVal === 'link') {
+            if (String(rule.frasesBloqueadas || '').trim() === DEFAULT_BLOCKED_LINK_PHRASES) {
+                rule.frasesBloqueadas = DEFAULT_BLOCKED_CODE_PHRASES;
+            }
+            if (rule.plataforma && rule.nombre === `${rule.plataforma} - Restablecer Contraseña`) {
+                rule.nombre = `${rule.plataforma} - Código de Verificación`;
+            }
+            window.renderCodeRulesEditor();
+        }
+    }
 };
 
 window.onCodeRulePlatformChange = (index, newPlatform) => {
@@ -17162,16 +17458,25 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
     }
 
     const cleanRules = (_tempCodeRules || [])
-        .map((r, i) => ({
-            id: String(r.id || `rule_${Date.now()}_${i}`).trim(),
-            enabled: r.enabled !== false,
-            nombre: String(r.nombre || `${r.plataforma} - Código de Verificación`).trim(),
-            plataforma: String(r.plataforma || 'Streaming').trim(),
-            remitenteFiltro: String(r.remitenteFiltro || '').trim(),
-            frasesObligatorias: String(r.frasesObligatorias || '').trim(),
-            frasesBloqueadas: String(r.frasesBloqueadas || DEFAULT_BLOCKED_CODE_PHRASES).trim(),
-            longitudCodigo: ['4', '6', '8', 'auto'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto'
-        }))
+        .map((r, i) => {
+            const cleanLen = ['4', '6', '8', 'auto', 'link'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto';
+            const fallbackName = cleanLen === 'link'
+                ? `${r.plataforma} - Enlace de Verificación`
+                : `${r.plataforma} - Código de Verificación`;
+            const rawBlocked = r.frasesBloqueadas !== undefined && r.frasesBloqueadas !== null
+                ? String(r.frasesBloqueadas).trim()
+                : (cleanLen === 'link' ? DEFAULT_BLOCKED_LINK_PHRASES : DEFAULT_BLOCKED_CODE_PHRASES);
+            return {
+                id: String(r.id || `rule_${Date.now()}_${i}`).trim(),
+                enabled: r.enabled !== false,
+                nombre: String(r.nombre || fallbackName).trim(),
+                plataforma: String(r.plataforma || 'Streaming').trim(),
+                remitenteFiltro: String(r.remitenteFiltro || '').trim(),
+                frasesObligatorias: String(r.frasesObligatorias || '').trim(),
+                frasesBloqueadas: rawBlocked,
+                longitudCodigo: cleanLen
+            };
+        })
         .filter(r => r.nombre || r.plataforma);
 
     const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
@@ -17229,21 +17534,48 @@ window.buildCodeLookupResultHtml = (data) => {
     const matches = Array.isArray(data?.matches) && data.matches.length > 0
         ? data.matches
         : [{
-            code: data.code || '-',
+            code: data.code || data.link || '-',
+            link: data.link || null,
+            isLink: Boolean(data.isLink),
             emailDate: data.emailDate || null,
             snippet: data.fullText || '',
             sender: data.sender || ''
         }];
 
+    const resolveHttpLink = (entry) => {
+        const candidate = String(entry?.link || entry?.code || '').trim();
+        return /^https?:\/\/\S+$/i.test(candidate) ? candidate : '';
+    };
+
     const latest = matches[0];
-    const safeMainCodeJs = String(latest.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const latestLinkUrl = resolveHttpLink(latest);
+    const safeMainCodeJs = String(latestLinkUrl || latest.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const timeBadge = formatArrivalTimeBadge(latest.emailDate);
 
     const olderList = matches.slice(1);
     let olderHtml = '';
     if (olderList.length > 0) {
         const itemsHtml = olderList.map(m => {
-            const safeOlderJs = String(m.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            const olderLinkUrl = resolveHttpLink(m);
+            const safeOlderJs = String(olderLinkUrl || m.code || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            if (olderLinkUrl) {
+                return `
+                    <div class="code-older-match-item is-link-item">
+                        <div style="min-width:0; flex:1 1 auto;">
+                            <div class="code-older-match-link">${escapeCodeUiHtml(olderLinkUrl)}</div>
+                            <small style="color:var(--mac-text-secondary); font-size:11px;">⏰ ${escapeCodeUiHtml(formatArrivalTimeBadge(m.emailDate))}</small>
+                        </div>
+                        <div class="code-older-link-btns">
+                            <a href="${escapeCodeUiHtml(olderLinkUrl)}" target="_blank" rel="noopener noreferrer" class="btn-secondary imap-btn-inline" style="min-height:34px; padding:6px 11px !important; text-decoration:none;">
+                                <i class='bx bx-link-external'></i> Abrir
+                            </a>
+                            <button type="button" class="btn-secondary imap-btn-inline" style="min-height:34px; padding:6px 11px !important;" onclick="window.copyToClipboard('${safeOlderJs}', 'Enlace anterior')">
+                                <i class='bx bx-copy'></i> Copiar
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }
             return `
                 <div class="code-older-match-item">
                     <div>
@@ -17276,18 +17608,34 @@ window.buildCodeLookupResultHtml = (data) => {
         </details>
     ` : '';
 
+    const mainResultContentHtml = latestLinkUrl
+        ? `
+            <div class="code-result-link-box">${escapeCodeUiHtml(latestLinkUrl)}</div>
+            <div class="code-result-link-actions">
+                <a href="${escapeCodeUiHtml(latestLinkUrl)}" target="_blank" rel="noopener noreferrer" class="code-btn-open-link">
+                    <i class='bx bx-link-external'></i> Abrir enlace
+                </a>
+                <button type="button" class="code-btn-copy-instant" onclick="window.copyToClipboard('${safeMainCodeJs}', 'Enlace')">
+                    <i class='bx bx-copy'></i> Copiar enlace
+                </button>
+            </div>
+        `
+        : `
+            <div class="code-result-digits">${escapeCodeUiHtml(latest.code)}</div>
+            <button type="button" class="code-btn-copy-instant" onclick="window.copyToClipboard('${safeMainCodeJs}', 'Código de verificación')">
+                <i class='bx bx-copy'></i> Copiar Código al Instante
+            </button>
+        `;
+
     return `
         <div class="code-result-hero">
             <div class="code-result-meta-top">
                 <i class='bx bx-time-five'></i> Recibido: ${escapeCodeUiHtml(timeBadge)}
             </div>
             <div style="font-size:11.5px; font-weight:700; color:var(--mac-text-secondary); text-transform:uppercase; letter-spacing:0.06em;">
-                ${escapeCodeUiHtml(data.ruleName || 'Código de Verificación')}
+                ${escapeCodeUiHtml(data.ruleName || (latestLinkUrl ? 'Enlace de Verificación' : 'Código de Verificación'))}
             </div>
-            <div class="code-result-digits">${escapeCodeUiHtml(latest.code)}</div>
-            <button type="button" class="code-btn-copy-instant" onclick="window.copyToClipboard('${safeMainCodeJs}', 'Código de verificación')">
-                <i class='bx bx-copy'></i> Copiar Código al Instante
-            </button>
+            ${mainResultContentHtml}
             ${techDetailsHtml}
         </div>
         ${olderHtml}
@@ -17490,7 +17838,9 @@ window.checkPublicCodesView = async () => {
 
         if (gridEl) {
             gridEl.innerHTML = enabledRules.map((r, i) => {
-                const lenLabel = r.longitudCodigo === 'auto' ? 'Código automático' : `Código de ${r.longitudCodigo} dígitos`;
+                const lenLabel = r.longitudCodigo === 'link'
+                    ? 'Enlace (URL)'
+                    : (r.longitudCodigo === 'auto' ? 'Código automático' : `Código de ${r.longitudCodigo} dígitos`);
                 const safeIdJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                 const platColor = getPlatformColor(r.plataforma);
                 return `
@@ -17785,12 +18135,13 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
         const data = await response.json();
 
         if (data.status === 'success') {
+            const isLinkRes = Boolean(data.isLink || data.link || /^https?:\/\//i.test(String(data.code || '').trim()));
             Swal.fire({
-                title: '✅ Código Recibido',
+                title: isLinkRes ? '✅ Enlace Recibido' : '✅ Código Recibido',
                 html: window.buildCodeLookupResultHtml(data),
                 confirmButtonText: 'Listo',
                 confirmButtonColor: '#007AFF',
-                width: 500,
+                width: isLinkRes ? 520 : 500,
                 background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
                 color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
             });
