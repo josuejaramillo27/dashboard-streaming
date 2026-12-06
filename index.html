@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=21">
+    <link rel="stylesheet" href="style.css?v=22">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -2260,46 +2260,119 @@
                         <i class='bx bx-menu'></i>
                     </button>
                 </div>
-                <!-- PESTAÑAS TIPO CHROME PARA SEPARAR API DE SUB-USUARIOS -->
+                <!-- PESTAÑAS TIPO CHROME: MOTOR DE CÓDIGOS IMAP + SUB-USUARIOS -->
                 <div class="chrome-tabs-container"
                     style="margin: 0 0 20px 0; border: none; background: transparent; padding: 0;">
-                    <div class="chrome-tab active access-tab-btn"
-                        onclick="window.switchAccessTab('tabAccesosAPI', this)"><i class='bx bx-key'></i> Accesos API
+                    <div class="chrome-tab active access-tab-btn" id="btnTabMotorCodigos"
+                        onclick="window.switchAccessTab('tabMotorCodigos', this)"><i class='bx bx-shield-quarter'></i> Motor de Códigos IMAP
                     </div>
-                    <div class="chrome-tab access-tab-btn" onclick="window.switchAccessTab('tabSubUsuarios', this)"><i
+                    <div class="chrome-tab access-tab-btn" id="btnTabSubUsuarios" onclick="window.switchAccessTab('tabSubUsuarios', this)"><i
                             class='bx bx-group'></i> Sub-Usuarios</div>
                 </div>
 
-                <!-- PESTAÑA: ACCESOS API -->
-                <div id="tabAccesosAPI" class="access-tab-content">
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                        <div class="mobile-hide-heading">
-                            <h2 style="margin: 0; font-size: 24px; color: var(--mac-text-main);"><i
-                                    class='bx bx-key'></i>
-                                Gestor de Accesos Externos</h2>
-                            <p style="color:var(--mac-text-secondary); font-size:14px; margin:5px 0 0 0;">Vincula
-                                servicios
-                                externos a tu cuenta mediante tokens.</p>
-                        </div>
-                        <div style="text-align: center; margin-bottom: 20px;">
-                            <button type="button" class="btn-primary" style="width: auto; padding: 10px 25px;"
-                                onclick="window.addApiConnection()">+ Añadir Nueva Conexión</button>
-                        </div>
+                <!-- PESTAÑA: MOTOR DE CÓDIGOS IMAP (PLAN BÁSICO Y PRO) -->
+                <div id="tabMotorCodigos" class="access-tab-content">
+                    <div id="imapDemoNotice" class="imap-demo-notice" style="display: none;">
+                        <i class='bx bx-info-circle'></i>
+                        <span><b>Vista de demostración:</b> así se verá tu Motor de Códigos. Crea tu cuenta para conectar tu buzón real y publicar tu enlace de consulta.</span>
                     </div>
 
-                    <div id="apiConnectionsList"
-                        style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 15px; margin-bottom: 20px;">
-                        <!-- Tarjetas dinámicas aquí -->
-                    </div>
+                    <div class="imap-engine-wrapper">
 
-                    <div
-                        style="display: flex; justify-content: flex-end; margin-top: 20px; border-top: 1px solid var(--mac-border); padding-top: 15px;">
-                        <div style="text-align: right; margin-top: 20px;">
-                            <button type="button" class="btn-primary" style="width: auto; padding: 12px 30px;"
-                                onclick="window.saveApiConnections()"><i class='bx bx-save'></i> Guardar
-                                Configuración</button>
+                        <!-- 1. ENLACE EXTERNO DE CÓDIGOS (?codigos=ALIAS_O_UID) -->
+                        <div class="imap-engine-card">
+                            <div class="imap-card-header">
+                                <div>
+                                    <h4 class="imap-card-title"><i class='bx bx-link-external'></i> Enlace Externo Directo de Códigos</h4>
+                                    <p class="imap-card-subtitle">Compártelo con compradores externos o de otras plataformas para que consulten códigos autorizados sin ver tu contraseña IMAP.</p>
+                                </div>
+                            </div>
+                            <div class="imap-link-row">
+                                <input type="text" id="publicCodesUrlInput" readonly class="imap-input" value=""
+                                    autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                    data-lpignore="true" data-form-type="other">
+                                <div class="imap-link-actions">
+                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.copyPublicCodesUrl()">
+                                        <i class='bx bx-copy'></i> Copiar Enlace
+                                    </button>
+                                    <button type="button" class="btn-secondary imap-btn-inline" onclick="window.openPublicCodesPreview()">
+                                        <i class='bx bx-show'></i> Probar Vista
+                                    </button>
+                                </div>
+                            </div>
                         </div>
+
+                        <!-- 2. CREDENCIALES IMAP DEL BUZÓN RECEPTOR -->
+                        <div class="imap-engine-card">
+                            <div class="imap-card-header">
+                                <div>
+                                    <h4 class="imap-card-title"><i class='bx bx-envelope'></i> Buzón Receptor IMAP</h4>
+                                    <p class="imap-card-subtitle">Tus credenciales se leen internamente en el servidor (nunca se muestran en la vista pública de tus clientes).</p>
+                                </div>
+                            </div>
+
+                            <div class="imap-creds-grid">
+                                <div class="imap-field">
+                                    <label for="imapEmailInput">Correo Receptor (buzón real):</label>
+                                    <input type="text" inputmode="email" id="imapEmailInput" name="agc_imap_mailbox" class="imap-input"
+                                        placeholder="tucorreo@gmail.com" autocomplete="off" autocorrect="off"
+                                        autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other">
+                                </div>
+                                <div class="imap-field">
+                                    <label for="imapPasswordInput" class="imap-label-with-help">
+                                        <span>Contraseña de Aplicación IMAP:</span>
+                                        <button type="button" class="imap-help-btn" onclick="window.showImapHelpModal('gmail16')" aria-label="Cómo obtener la contraseña de 16 dígitos de Gmail" title="¿Cómo obtengo los 16 dígitos?">?</button>
+                                    </label>
+                                    <div class="pwd-wrapper" style="margin: 0;">
+                                        <input type="text" id="imapPasswordInput" name="agc_imap_app_secret"
+                                            class="imap-input masked-secret-input" placeholder="Ej: abcd efgh ijkl mnop"
+                                            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                            data-lpignore="true" data-form-type="other" style="margin: 0;">
+                                        <button type="button" class="pwd-toggle" onclick="window.togglePassword('imapPasswordInput', this)" aria-label="Mostrar contraseña IMAP"><i class='bx bx-show'></i></button>
+                                    </div>
+                                </div>
+                                <div class="imap-field">
+                                    <label for="imapWindowMinutesInput">Ventana de Búsqueda Reciente:</label>
+                                    <select id="imapWindowMinutesInput" class="imap-input">
+                                        <option value="10">Últimos 10 minutos</option>
+                                        <option value="15" selected>Últimos 15 minutos (Recomendado)</option>
+                                        <option value="20">Últimos 20 minutos</option>
+                                        <option value="30">Últimos 30 minutos</option>
+                                    </select>
+                                </div>
+                                <div class="imap-field">
+                                    <label for="imapHostInput" class="imap-label-with-help">
+                                        <span>Servidor IMAP (Opcional):</span>
+                                        <button type="button" class="imap-help-btn" onclick="window.showImapHelpModal('server')" aria-label="Ayuda sobre el servidor IMAP" title="¿Qué servidor IMAP uso?">?</button>
+                                    </label>
+                                    <input type="text" id="imapHostInput" name="agc_imap_host" class="imap-input"
+                                        placeholder="Automático (imap.gmail.com)" autocomplete="off" autocorrect="off"
+                                        autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 3. REGLAS DE EXTRACCIÓN PERSONALIZADAS (MULTI-IDIOMA + ANTI-ROBO) -->
+                        <div class="imap-engine-card">
+                            <div class="imap-card-header">
+                                <div>
+                                    <h4 class="imap-card-title"><i class='bx bx-shield-quarter'></i> Reglas de Extracción por Plataforma</h4>
+                                    <p class="imap-card-subtitle">Elige primero la plataforma. El correo debe contener al menos una <b>frase obligatoria</b> (español, alemán, inglés, etc.) y ninguna <b>frase bloqueada</b> para entregar el código.</p>
+                                </div>
+                                <div class="imap-rules-toolbar">
+                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeRule()">
+                                        <i class='bx bx-plus'></i> Nueva Regla
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div id="codeRulesListContainer" class="code-rules-list-container"></div>
+
+                            <button type="button" class="btn-primary imap-save-btn" onclick="window.saveImapCodeEngine(this)">
+                                <i class='bx bx-save'></i> Guardar Motor de Códigos IMAP
+                            </button>
+                        </div>
+
                     </div>
                 </div>
 
@@ -2626,10 +2699,6 @@
                     <div class="chrome-tab profile-tab-btn" id="btnTabPasarelas"
                         onclick="window.switchProfileTab('tabPasarelas', this)">
                         <i class='bx bx-credit-card'></i> Pasarelas (PRO)
-                    </div>
-                    <div class="chrome-tab profile-tab-btn" id="btnTabMotorCodigos"
-                        onclick="window.switchProfileTab('tabMotorCodigos', this)">
-                        <i class='bx bx-shield-quarter'></i> Motor de Códigos IMAP
                     </div>
                 </div>
 
@@ -3116,95 +3185,6 @@
 
                         <button type="button" class="btn-primary" style="width: 100%; padding: 14px;"
                             onclick="window.saveGateways()">Guardar Pasarelas</button>
-                    </div>
-                </div>
-
-                <!-- PESTAÑA 4: MOTOR DE CÓDIGOS IMAP (PERSONALIZABLE + ANTI-ROBO) -->
-                <div id="tabMotorCodigos" class="profile-tab-content" style="display: none;">
-                    <div class="imap-engine-wrapper">
-
-                        <!-- 1. ENLACE EXTERNO DE CÓDIGOS (?codigos=ALIAS_O_UID) -->
-                        <div class="imap-engine-card">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-link-external'></i> Enlace Externo Directo de Códigos</h4>
-                                    <p class="imap-card-subtitle">Compártelo con compradores externos o de otras plataformas para que consulten códigos autorizados sin ver tu contraseña IMAP.</p>
-                                </div>
-                            </div>
-                            <div class="imap-link-row">
-                                <input type="text" id="publicCodesUrlInput" readonly class="imap-input" value="">
-                                <div class="imap-link-actions">
-                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.copyPublicCodesUrl()">
-                                        <i class='bx bx-copy'></i> Copiar Enlace
-                                    </button>
-                                    <button type="button" class="btn-secondary imap-btn-inline" onclick="window.openPublicCodesPreview()">
-                                        <i class='bx bx-show'></i> Probar Vista
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 2. CREDENCIALES IMAP DEL BUZÓN RECEPTOR -->
-                        <div class="imap-engine-card">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-envelope'></i> Buzón Receptor IMAP</h4>
-                                    <p class="imap-card-subtitle">Tus credenciales se leen internamente en el servidor (nunca se exponen en el navegador de tus clientes).</p>
-                                </div>
-                            </div>
-
-                            <div class="imap-creds-grid">
-                                <div class="imap-field">
-                                    <label for="imapEmailInput">Correo Receptor (Ej. Gmail / Dominio):</label>
-                                    <input type="email" id="imapEmailInput" class="imap-input" placeholder="tucorreo@gmail.com" autocomplete="off" data-lpignore="true">
-                                </div>
-                                <div class="imap-field">
-                                    <label for="imapPasswordInput">Contraseña de Aplicación IMAP:</label>
-                                    <div class="pwd-wrapper" style="margin: 0;">
-                                        <input type="password" id="imapPasswordInput" class="imap-input" placeholder="Ej: abcd efgh ijkl mnop" autocomplete="off" data-lpignore="true" style="margin: 0;">
-                                        <button type="button" class="pwd-toggle" onclick="window.togglePassword('imapPasswordInput', this)" aria-label="Mostrar contraseña IMAP"><i class='bx bx-show'></i></button>
-                                    </div>
-                                </div>
-                                <div class="imap-field">
-                                    <label for="imapWindowMinutesInput">Ventana de Búsqueda Reciente:</label>
-                                    <select id="imapWindowMinutesInput" class="imap-input">
-                                        <option value="10">Últimos 10 minutos</option>
-                                        <option value="15" selected>Últimos 15 minutos (Recomendado)</option>
-                                        <option value="20">Últimos 20 minutos</option>
-                                        <option value="30">Últimos 30 minutos</option>
-                                    </select>
-                                </div>
-                                <div class="imap-field">
-                                    <label for="imapHostInput">Servidor IMAP (Opcional):</label>
-                                    <input type="text" id="imapHostInput" class="imap-input" placeholder="Automático (imap.gmail.com)" autocomplete="off">
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 3. REGLAS DE EXTRACCIÓN PERSONALIZADAS (MULTI-IDIOMA + ANTI-ROBO) -->
-                        <div class="imap-engine-card">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-Check-shield bx-shield-quarter'></i> Reglas de Extracción Personalizadas</h4>
-                                    <p class="imap-card-subtitle">El correo debe contener al menos una <b>frase obligatoria</b> (español, alemán, inglés, etc.) y ninguna <b>frase bloqueada</b> para entregar el código.</p>
-                                </div>
-                                <div class="imap-rules-toolbar">
-                                    <button type="button" class="btn-secondary imap-btn-inline" onclick="window.restoreDefaultCodeRules()">
-                                        <i class='bx bx-reset'></i> Plantillas Base
-                                    </button>
-                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeRule()">
-                                        <i class='bx bx-plus'></i> Nueva Regla
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div id="codeRulesListContainer" class="code-rules-list-container"></div>
-
-                            <button type="button" class="btn-primary imap-save-btn" onclick="window.saveImapCodeEngine(this)">
-                                <i class='bx bx-save'></i> Guardar Motor de Códigos IMAP
-                            </button>
-                        </div>
-
                     </div>
                 </div>
 
@@ -4413,11 +4393,12 @@
             <p class="public-codes-subtitle">Ingresa el correo de tu cuenta, elige el servicio y obtén tu código de acceso al instante.</p>
         </div>
 
-        <div class="public-codes-card">
+        <div class="public-codes-layout">
+            <div class="public-codes-card">
             <div class="imap-field">
                 <label for="publicCodesTargetEmail"><i class='bx bx-envelope'></i> 1. Correo electrónico de la cuenta:</label>
-                <input type="email" id="publicCodesTargetEmail" class="imap-input public-codes-email-input"
-                    placeholder="usuario@dominio.com" autocomplete="email"
+                <input type="text" inputmode="email" id="publicCodesTargetEmail" name="agc_code_target_mail" class="imap-input public-codes-email-input"
+                    placeholder="usuario@dominio.com" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other"
                     onkeydown="if(event.key==='Enter'){event.preventDefault();window.submitPublicCodeLookup();}">
             </div>
 
@@ -4432,6 +4413,7 @@
         </div>
 
         <div id="publicCodesResultsBox" class="public-codes-results-box" style="display: none;"></div>
+        </div>
 
         <div class="portal-footer-wrap" style="margin-top: 22px;">
             <a id="publicCodesSupportWaBtn" href="#" target="_blank" class="portal-support-link" style="display: none;">
@@ -4825,7 +4807,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=33"></script>
+    <script type="module" src="app.js?v=34"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

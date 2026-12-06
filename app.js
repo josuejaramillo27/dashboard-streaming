@@ -287,22 +287,26 @@ window.getAliasOrUid = (userData = currentUserData, uid = currentUser?.uid) => {
     return normalized || uid || userData?.uid || '';
 };
 
+// Base limpia sin /index.html ni barras duplicadas: https://panelagc.com
+window.getCleanBaseUrl = () => {
+    return (window.location.origin + window.location.pathname)
+        .replace(/\/index\.html$/i, '')
+        .replace(/\/+$/, '');
+};
+
 window.getStoreUrl = (userData = currentUserData, uid = currentUser?.uid) => {
-    const baseUrl = window.location.origin + window.location.pathname;
     const alias = window.getAliasOrUid(userData, uid);
-    return `${baseUrl}?tienda=${alias}`;
+    return `${window.getCleanBaseUrl()}/?tienda=${alias}`;
 };
 
 window.getPortalUrl = (userData = currentUserData, uid = currentUser?.uid) => {
-    const baseUrl = window.location.origin + window.location.pathname;
     const alias = window.getAliasOrUid(userData, uid);
-    return `${baseUrl}?portal=${alias}`;
+    return `${window.getCleanBaseUrl()}/?portal=${alias}`;
 };
 
 window.getCodesUrl = (userData = currentUserData, uid = currentUser?.uid) => {
-    const baseUrl = window.location.origin + window.location.pathname;
     const alias = window.getAliasOrUid(userData, uid);
-    return `${baseUrl}?codigos=${alias}`;
+    return `${window.getCleanBaseUrl()}/?codigos=${alias}`;
 };
 
 window.syncDynamicLinksUI = () => {
@@ -324,10 +328,10 @@ window.updateAliasPreviewUI = (rawVal) => {
         : (document.getElementById('editProfileAlias')?.value ?? currentUserData?.storeAlias ?? '');
     const normalized = window.normalizeStoreAlias(inputVal);
     const effectiveAlias = normalized || currentUser?.uid || 'tu-alias';
-    const baseUrl = window.location.origin + window.location.pathname;
+    const baseUrl = window.getCleanBaseUrl();
 
-    if (storePreview) storePreview.textContent = `${baseUrl}?tienda=${effectiveAlias}`;
-    if (portalPreview) portalPreview.textContent = `${baseUrl}?portal=${effectiveAlias}`;
+    if (storePreview) storePreview.textContent = `${baseUrl}/?tienda=${effectiveAlias}`;
+    if (portalPreview) portalPreview.textContent = `${baseUrl}/?portal=${effectiveAlias}`;
 };
 
 window.resolveUserByAliasOrUid = async (rawParam) => {
@@ -1211,7 +1215,7 @@ window.navigateMobileSection = (sectionId, menuElement) => {
     } else if (sectionId === 'financeSection' && typeof window.loadFinanceData === 'function') {
         window.loadFinanceData();
     } else if (sectionId === 'accessManagerSection') {
-        if (typeof window.loadApiConnections === 'function') window.loadApiConnections();
+        if (typeof window.initImapEnginePanel === 'function') window.initImapEnginePanel();
         if (typeof window.loadExternalSubUsers === 'function') window.loadExternalSubUsers();
     } else if (sectionId === 'profileSection' && typeof window.openProfileModal === 'function') {
         window.openProfileModal();
@@ -1335,6 +1339,11 @@ window.switchDashboardSection = (sectionId, menuElement) => {
     const mainContainer = document.querySelector('.dashboard-main');
     if (mainContainer) mainContainer.scrollTop = 0;
     window.scrollTo(0, 0);
+
+    // 6.1 Gestor de Accesos: cargar Motor de Códigos IMAP (enlace, credenciales y reglas) en PC y móvil
+    if (sectionId === 'accessManagerSection' && typeof window.initImapEnginePanel === 'function') {
+        window.initImapEnginePanel();
+    }
 
     // 7. Sincronizar indicador de pedidos pendientes si hay sesión activa
     if (currentUser && typeof window.updatePendingOrdersBellBadge === 'function') {
@@ -1546,24 +1555,6 @@ window.openProfileModal = () => {
     }
     if (document.getElementById('binanceExchangeRateInput')) {
         document.getElementById('binanceExchangeRateInput').value = currentUserData.binanceExchangeRate || '';
-    }
-    if (document.getElementById('imapEmailInput')) {
-        document.getElementById('imapEmailInput').value = currentUserData.imapEmail || '';
-    }
-    if (document.getElementById('imapPasswordInput')) {
-        document.getElementById('imapPasswordInput').value = currentUserData.imapPassword || '';
-    }
-    if (document.getElementById('imapWindowMinutesInput')) {
-        document.getElementById('imapWindowMinutesInput').value = String(currentUserData.imapWindowMinutes || 15);
-    }
-    if (document.getElementById('imapHostInput')) {
-        document.getElementById('imapHostInput').value = currentUserData.imapHost || '';
-    }
-    if (document.getElementById('publicCodesUrlInput')) {
-        document.getElementById('publicCodesUrlInput').value = window.getCodesUrl();
-    }
-    if (typeof window.initCodeRulesEditor === 'function') {
-        window.initCodeRulesEditor();
     }
     // 2. Carga los chips de servicios y pagos
     if (typeof window.renderCustomServicesChips === 'function') window.renderCustomServicesChips();
@@ -12119,8 +12110,30 @@ window.startVisualDemo = (plan) => {
         ],
         storeCategories: ['Streaming', 'Combos'],
         customServices: ['Netflix', 'Disney+', 'HBO Max', 'Spotify Premium', 'Prime Video'],
-        imapEmail: 'codigos@demo-store.com',
+        imapEmail: '',
         imapWindowMinutes: 15,
+        codeRules: [
+            {
+                id: 'demo_rule_prime',
+                enabled: true,
+                nombre: 'Prime Video - Inicio de Sesión',
+                plataforma: 'Prime Video',
+                remitenteFiltro: 'amazon',
+                frasesObligatorias: 'Alguien que conoce tu contraseña quiere acceder',
+                frasesBloqueadas: 'cambiar contraseña, restablecer, password reset, cambiar correo, actualizar email, passwort',
+                longitudCodigo: '6'
+            },
+            {
+                id: 'demo_rule_netflix',
+                enabled: true,
+                nombre: 'Netflix - Código Temporal / Hogar',
+                plataforma: 'Netflix',
+                remitenteFiltro: 'netflix.com',
+                frasesObligatorias: 'código de acceso temporal\nactualizar tu Hogar con Netflix',
+                frasesBloqueadas: 'cambiar contraseña, restablecer, password reset, cambiar correo, actualizar email, passwort',
+                longitudCodigo: '4'
+            }
+        ],
         financialGoal: 1500
     };
     globalCurrency = 'S/';
@@ -15847,39 +15860,6 @@ window.confirmImportExcel = async () => {
    ========================================================= */
 const DEFAULT_BLOCKED_CODE_PHRASES = 'cambiar contraseña, restablecer, password reset, cambiar correo, actualizar email, passwort';
 
-window.getDefaultCodeRules = () => ([
-    {
-        id: 'rule_prime_login',
-        enabled: true,
-        nombre: 'Prime Video - Inicio de Sesión',
-        plataforma: 'Prime Video',
-        remitenteFiltro: 'amazon',
-        frasesObligatorias: 'Alguien que conoce tu contraseña quiere acceder\nintento de inicio de sesión\nsign-in attempt\nJemand, der Ihr Passwort kennt',
-        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
-        longitudCodigo: '6'
-    },
-    {
-        id: 'rule_netflix_hogar',
-        enabled: true,
-        nombre: 'Netflix - Código Temporal / Hogar',
-        plataforma: 'Netflix',
-        remitenteFiltro: 'netflix.com',
-        frasesObligatorias: 'código de acceso temporal\nactualizar tu Hogar con Netflix\ntemporary access code\nNetflix Household',
-        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
-        longitudCodigo: '4'
-    },
-    {
-        id: 'rule_disney_login',
-        enabled: true,
-        nombre: 'Disney+ - Código Único de Acceso',
-        plataforma: 'Disney+',
-        remitenteFiltro: 'disney',
-        frasesObligatorias: 'código de acceso único\none-time passcode\nEinmalcode',
-        frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
-        longitudCodigo: '6'
-    }
-]);
-
 let _tempCodeRules = [];
 let _publicCodesSellerData = null;
 let _selectedPublicRuleId = '';
@@ -15891,31 +15871,84 @@ const escapeCodeUiHtml = (raw) => String(raw ?? '')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+// Solo reglas guardadas por el distribuidor (sin plantillas base impuestas)
 const getEffectiveSellerCodeRules = (sellerObj) => {
-    if (Array.isArray(sellerObj?.codeRules) && sellerObj.codeRules.length > 0) {
-        return sellerObj.codeRules;
-    }
-    return window.getDefaultCodeRules();
+    return Array.isArray(sellerObj?.codeRules)
+        ? sellerObj.codeRules.filter(r => r && String(r.plataforma || '').trim() !== '')
+        : [];
 };
 
-const getPlatformIconClass = (platRaw) => {
-    const p = String(platRaw || '').toLowerCase();
-    if (p.includes('prime') || p.includes('amazon')) return 'bx bxl-amazon';
-    if (p.includes('spotify')) return 'bx bxl-spotify';
-    if (p.includes('youtube')) return 'bx bxl-youtube';
-    return 'bx bx-tv';
+// Logo/ícono según plataforma reconocida; bx-globe global si no se reconoce
+const PLATFORM_BRAND_META = [
+    { test: /prime|amazon/i, icon: 'bx bxl-amazon', color: '#00A8E1', sender: 'amazon' },
+    { test: /netflix/i, icon: 'bx bxs-movie-play', color: '#E50914', sender: 'netflix.com' },
+    { test: /disney/i, icon: 'bx bxs-magic-wand', color: '#2D5BFF', sender: 'disney' },
+    { test: /\bhbo\b|\bmax\b/i, icon: 'bx bxs-film', color: '#7B3FE4', sender: 'max.com' },
+    { test: /spotify/i, icon: 'bx bxl-spotify', color: '#1DB954', sender: 'spotify' },
+    { test: /youtube/i, icon: 'bx bxl-youtube', color: '#FF0000', sender: 'youtube' },
+    { test: /apple/i, icon: 'bx bxl-apple', color: '#8E8E93', sender: 'apple' },
+    { test: /crunchyroll/i, icon: 'bx bx-play-circle', color: '#F47521', sender: 'crunchyroll' },
+    { test: /paramount/i, icon: 'bx bxs-star', color: '#0064FF', sender: 'paramount' },
+    { test: /canva/i, icon: 'bx bxs-palette', color: '#00C4CC', sender: 'canva' },
+    { test: /chatgpt|openai/i, icon: 'bx bx-bot', color: '#10A37F', sender: 'openai' }
+];
+const GLOBAL_PLATFORM_META = { icon: 'bx bx-globe', color: '#8E8E93', sender: '' };
+
+const getPlatformBrandMeta = (platRaw) => {
+    const p = String(platRaw || '').trim();
+    if (!p) return GLOBAL_PLATFORM_META;
+    return PLATFORM_BRAND_META.find(m => m.test.test(p)) || GLOBAL_PLATFORM_META;
+};
+const getPlatformIconClass = (platRaw) => getPlatformBrandMeta(platRaw).icon;
+const getPlatformColor = (platRaw) => getPlatformBrandMeta(platRaw).color;
+
+// Plataformas que el usuario realmente tiene en su perfil (servicios) y catálogo
+const getUserPlatformOptions = () => {
+    const names = [];
+    const pushName = (raw) => {
+        const base = typeof raw === 'string' ? raw : (raw && raw.name) || '';
+        const clean = String(base).replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        if (!names.some(n => n.toLowerCase() === clean.toLowerCase())) names.push(clean);
+    };
+    const custom = (Array.isArray(currentUserData?.customServices) && currentUserData.customServices.length > 0)
+        ? currentUserData.customServices
+        : DEFAULT_SERVICES;
+    custom.forEach(pushName);
+    (Array.isArray(currentUserData?.storeCatalog) ? currentUserData.storeCatalog : []).forEach(item => {
+        if (item && item.type !== 'Combo') pushName(item.platform);
+    });
+    return names;
+};
+
+window.initImapEnginePanel = () => {
+    if (!currentUserData) return;
+    const isDemo = window.isDemoMode === true;
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+
+    const demoNotice = document.getElementById('imapDemoNotice');
+    if (demoNotice) demoNotice.style.display = isDemo ? 'flex' : 'none';
+
+    setVal('imapEmailInput', isDemo ? '' : (currentUserData.imapEmail || ''));
+    setVal('imapPasswordInput', isDemo ? '' : (currentUserData.imapPassword || ''));
+    if (typeof window.resetSecretInputMask === 'function') window.resetSecretInputMask('imapPasswordInput');
+    setVal('imapWindowMinutesInput', String(currentUserData.imapWindowMinutes || 15));
+    setVal('imapHostInput', isDemo ? '' : (currentUserData.imapHost || ''));
+    setVal('publicCodesUrlInput', window.getCodesUrl());
+
+    window.initCodeRulesEditor();
 };
 
 window.initCodeRulesEditor = () => {
-    const saved = Array.isArray(currentUserData?.codeRules) && currentUserData.codeRules.length > 0
+    const saved = Array.isArray(currentUserData?.codeRules)
         ? JSON.parse(JSON.stringify(currentUserData.codeRules))
-        : window.getDefaultCodeRules();
+        : [];
 
     _tempCodeRules = saved.map((r, idx) => ({
         id: r.id || `rule_${Date.now()}_${idx}`,
         enabled: r.enabled !== false,
-        nombre: String(r.nombre || 'Regla de Verificación'),
-        plataforma: String(r.plataforma || 'Streaming'),
+        nombre: String(r.nombre || ''),
+        plataforma: String(r.plataforma || ''),
         remitenteFiltro: String(r.remitenteFiltro || ''),
         frasesObligatorias: Array.isArray(r.frasesObligatorias) ? r.frasesObligatorias.join('\n') : String(r.frasesObligatorias ?? ''),
         frasesBloqueadas: Array.isArray(r.frasesBloqueadas) ? r.frasesBloqueadas.join(', ') : String(r.frasesBloqueadas ?? DEFAULT_BLOCKED_CODE_PHRASES),
@@ -15930,49 +15963,39 @@ window.renderCodeRulesEditor = () => {
     if (!container) return;
 
     if (!Array.isArray(_tempCodeRules) || _tempCodeRules.length === 0) {
-        container.innerHTML = `<p style="text-align:center; font-size:12.5px; color:var(--mac-text-secondary); padding:14px;">No hay reglas creadas. Pulsa "+ Nueva Regla" o "Plantillas Base".</p>`;
+        container.innerHTML = `<p class="code-rule-locked-hint" style="text-align:center;">Aún no tienes reglas. Pulsa <b>+ Nueva Regla</b> y elige primero la plataforma de tu perfil.</p>`;
         return;
     }
 
-    container.innerHTML = _tempCodeRules.map((rule, idx) => `
-        <div class="code-rule-editor-card ${rule.enabled ? '' : 'is-disabled'}">
-            <div class="code-rule-editor-top">
-                <div class="code-rule-badge-title">
-                    <i class='${getPlatformIconClass(rule.plataforma)}' style="color: var(--mac-blue); font-size: 18px;"></i>
-                    <span>Regla #${idx + 1}: ${escapeCodeUiHtml(rule.nombre || rule.plataforma || 'Sin título')}</span>
-                </div>
-                <div class="code-rule-editor-actions">
-                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:var(--mac-text-main); cursor:pointer;">
-                        <span>Habilitada</span>
-                        <input type="checkbox" ${rule.enabled ? 'checked' : ''} onchange="window.updateCodeRuleField(${idx}, 'enabled', this.checked); window.renderCodeRulesEditor();">
-                    </label>
-                    <button type="button" class="action-btn btn-del" style="padding: 5px 9px; font-size: 14px; width: auto; margin: 0;" title="Eliminar regla" onclick="window.removeCodeRuleItem(${idx})">
-                        <i class='bx bx-trash'></i>
-                    </button>
-                </div>
-            </div>
+    const baseOptions = getUserPlatformOptions();
 
+    container.innerHTML = _tempCodeRules.map((rule, idx) => {
+        const hasPlatform = String(rule.plataforma || '').trim() !== '';
+        const options = [...baseOptions];
+        if (hasPlatform && !options.some(o => o.toLowerCase() === rule.plataforma.toLowerCase())) options.push(rule.plataforma);
+        const optionsHtml = `<option value="">Selecciona la plataforma...</option>` +
+            options.map(o => `<option value="${escapeCodeUiHtml(o)}" ${o.toLowerCase() === String(rule.plataforma).toLowerCase() ? 'selected' : ''}>${escapeCodeUiHtml(o)}</option>`).join('');
+        const color = getPlatformColor(rule.plataforma);
+        const titleText = rule.nombre || rule.plataforma || 'Nueva regla';
+
+        const detailHtml = hasPlatform ? `
             <div class="code-rule-grid-4">
                 <div class="imap-field">
                     <label>Nombre visible al cliente:</label>
                     <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.nombre)}"
-                        placeholder="Ej: Prime Video - Inicio de Sesión"
+                        placeholder="Ej: ${escapeCodeUiHtml(rule.plataforma)} - Inicio de Sesión"
+                        autocomplete="off" data-lpignore="true" data-form-type="other"
                         oninput="window.updateCodeRuleField(${idx}, 'nombre', this.value)">
-                </div>
-                <div class="imap-field">
-                    <label>Plataforma:</label>
-                    <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.plataforma)}"
-                        placeholder="Ej: Prime Video"
-                        oninput="window.updateCodeRuleField(${idx}, 'plataforma', this.value)">
                 </div>
                 <div class="imap-field">
                     <label>Filtro Remitente (Opcional):</label>
                     <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.remitenteFiltro)}"
-                        placeholder="Ej: amazon.com"
+                        placeholder="Ej: dominio.com"
+                        autocomplete="off" data-lpignore="true" data-form-type="other"
                         oninput="window.updateCodeRuleField(${idx}, 'remitenteFiltro', this.value)">
                 </div>
                 <div class="imap-field">
-                    <label>Dígitos Código:</label>
+                    <label>Dígitos del código:</label>
                     <select class="imap-input" onchange="window.updateCodeRuleField(${idx}, 'longitudCodigo', this.value)">
                         <option value="4" ${rule.longitudCodigo === '4' ? 'selected' : ''}>4 dígitos</option>
                         <option value="6" ${rule.longitudCodigo === '6' ? 'selected' : ''}>6 dígitos</option>
@@ -15986,7 +16009,7 @@ window.renderCodeRulesEditor = () => {
                 <div class="imap-field">
                     <label style="color: var(--mac-green, #34C759);">✅ Frases Obligatorias (1 por línea · Multi-idioma):</label>
                     <textarea class="imap-textarea" rows="3"
-                        placeholder="Ej: Alguien que conoce tu contraseña quiere acceder&#10;Jemand, der Ihr Passwort kennt"
+                        placeholder="Escribe la frase exacta que trae el correo (cualquier idioma)"
                         oninput="window.updateCodeRuleField(${idx}, 'frasesObligatorias', this.value)">${escapeCodeUiHtml(rule.frasesObligatorias)}</textarea>
                     <span class="code-rule-hint">Si el correo NO contiene ninguna de estas frases exactas, se ignora por completo.</span>
                 </div>
@@ -15997,9 +16020,34 @@ window.renderCodeRulesEditor = () => {
                         oninput="window.updateCodeRuleField(${idx}, 'frasesBloqueadas', this.value)">${escapeCodeUiHtml(rule.frasesBloqueadas)}</textarea>
                     <span class="code-rule-hint">Si aparece alguna de estas palabras en asunto o cuerpo, bloquea la entrega.</span>
                 </div>
+            </div>` : `
+            <div class="code-rule-locked-hint">👆 Selecciona primero la plataforma. Solo aparecen las plataformas que tienes registradas en tu perfil.</div>`;
+
+        return `
+        <div class="code-rule-editor-card ${rule.enabled ? '' : 'is-disabled'}">
+            <div class="code-rule-editor-top">
+                <div class="code-rule-badge-title">
+                    <span class="code-rule-logo-badge" style="--plat-color: ${color};"><i class='${getPlatformIconClass(rule.plataforma)}'></i></span>
+                    <span>Regla #${idx + 1}: ${escapeCodeUiHtml(titleText)}</span>
+                </div>
+                <div class="code-rule-editor-actions">
+                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:var(--mac-text-main); cursor:pointer;">
+                        <span>Habilitada</span>
+                        <input type="checkbox" ${rule.enabled ? 'checked' : ''} onchange="window.updateCodeRuleField(${idx}, 'enabled', this.checked); window.renderCodeRulesEditor();">
+                    </label>
+                    <button type="button" class="action-btn btn-del" style="padding: 5px 9px; font-size: 14px; width: auto; margin: 0;" title="Eliminar regla" onclick="window.removeCodeRuleItem(${idx})">
+                        <i class='bx bx-trash'></i>
+                    </button>
+                </div>
             </div>
-        </div>
-    `).join('');
+
+            <div class="imap-field">
+                <label>Plataforma de esta regla:</label>
+                <select class="imap-input" onchange="window.onCodeRulePlatformChange(${idx}, this.value)">${optionsHtml}</select>
+            </div>
+            ${detailHtml}
+        </div>`;
+    }).join('');
 };
 
 window.updateCodeRuleField = (index, field, value) => {
@@ -16007,14 +16055,36 @@ window.updateCodeRuleField = (index, field, value) => {
     _tempCodeRules[index][field] = value;
 };
 
+window.onCodeRulePlatformChange = (index, newPlatform) => {
+    const rule = _tempCodeRules[index];
+    if (!rule) return;
+    const prevPlat = String(rule.plataforma || '');
+    const prevAutoName = prevPlat ? `${prevPlat} - Código de Verificación` : '';
+    rule.plataforma = String(newPlatform || '');
+
+    if (rule.plataforma) {
+        if (!rule.nombre || rule.nombre === prevAutoName) {
+            rule.nombre = `${rule.plataforma} - Código de Verificación`;
+        }
+        if (!rule.remitenteFiltro) {
+            const meta = getPlatformBrandMeta(rule.plataforma);
+            if (meta.sender) rule.remitenteFiltro = meta.sender;
+        }
+    }
+    window.renderCodeRulesEditor();
+};
+
 window.addNewCodeRule = () => {
+    if (getUserPlatformOptions().length === 0) {
+        return window.showNotification("⚠️ Primero agrega servicios en Mi Perfil → Datos y Marca.");
+    }
     _tempCodeRules.push({
         id: 'rule_' + Date.now(),
         enabled: true,
-        nombre: 'Nueva Regla - Inicio de Sesión',
-        plataforma: 'Prime Video',
+        nombre: '',
+        plataforma: '',
         remitenteFiltro: '',
-        frasesObligatorias: 'Alguien que conoce tu contraseña quiere acceder',
+        frasesObligatorias: '',
         frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
         longitudCodigo: '6'
     });
@@ -16027,10 +16097,45 @@ window.removeCodeRuleItem = (index) => {
     window.renderCodeRulesEditor();
 };
 
-window.restoreDefaultCodeRules = () => {
-    _tempCodeRules = window.getDefaultCodeRules();
-    window.renderCodeRulesEditor();
-    window.showNotification("🔄 Plantillas base restauradas (recuerda Guardar).");
+window.showImapHelpModal = (topic = 'gmail16') => {
+    const isDark = document.body.classList.contains('dark-mode');
+    const box = (inner) => `<div style="text-align:left; font-size:13px; line-height:1.55; color:${isDark ? '#e5e5ea' : '#1c1c1e'};">${inner}</div>`;
+    let title = '';
+    let html = '';
+
+    if (topic === 'server') {
+        title = '🖥️ Servidor IMAP';
+        html = box(`
+            <p style="margin:0 0 10px 0;"><b>Gmail</b> (<code>imap.gmail.com</code>) se detecta <b>automáticamente</b>: puedes dejar este campo vacío.</p>
+            <p style="margin:0 0 10px 0;">Si tu correo tiene <b>dominio propio</b> (por ejemplo <code>ventas@tudominio.com</code>), escribe el <b>servidor IMAP entrante</b> que te da tu correo o hosting (normalmente <code>mail.tudominio.com</code> o <code>imap.tudominio.com</code>).</p>
+            <p style="margin:0; padding:10px 12px; border-radius:10px; background:rgba(255,149,0,0.12); border:1px solid rgba(255,149,0,0.35);">⚠️ <b>Hotmail / Outlook:</b> Microsoft puede exigir autenticación moderna (OAuth2) y no aceptar contraseñas simples por IMAP. Por eso te recomendamos usar un <b>buzón Gmail con contraseña de aplicación de 16 dígitos</b>.</p>
+        `);
+    } else {
+        title = '🔑 Contraseña de aplicación (16 dígitos)';
+        html = box(`
+            <p style="margin:0 0 10px 0;">En <b>Correo Receptor</b> escribe el <b>buzón real</b> al que llegan los correos, por ejemplo <code>akzayt16@gmail.com</code>. Aunque la cuenta de Prime u otro servicio se haya registrado con variantes o puntos como <code>ak.zayt16@gmail.com</code>, el correo llega al mismo buzón.</p>
+            <p style="margin:0 0 6px 0;"><b>Pasos para crear la clave de 16 caracteres:</b></p>
+            <ol style="margin:0 0 10px 0; padding-left:20px;">
+                <li>Entra a <b>myaccount.google.com</b> con ese Gmail.</li>
+                <li>Abre <b>Seguridad</b>.</li>
+                <li>Activa la <b>Verificación en 2 pasos</b> (si aún no la tienes).</li>
+                <li>Busca <b>"Contraseñas de aplicaciones"</b>.</li>
+                <li>Crea una clave (ponle el nombre que quieras) y <b>copia los 16 caracteres</b>.</li>
+                <li>Pégalos aquí (con o sin espacios, ambos funcionan).</li>
+            </ol>
+            <p style="margin:0; font-size:12px; opacity:0.8;">Nunca uses la contraseña normal de tu Gmail.</p>
+        `);
+    }
+
+    Swal.fire({
+        title,
+        html,
+        confirmButtonText: 'Entendido',
+        confirmButtonColor: '#007AFF',
+        width: 520,
+        background: isDark ? '#1c1c1e' : '#ffffff',
+        color: isDark ? '#ffffff' : '#000000'
+    });
 };
 
 window.copyPublicCodesUrl = () => {
@@ -16052,11 +16157,15 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
     const imapWindowMinutes = Math.min(30, Math.max(5, parseInt(document.getElementById('imapWindowMinutesInput')?.value, 10) || 15));
     const imapHost = document.getElementById('imapHostInput')?.value?.trim() || '';
 
+    if ((_tempCodeRules || []).some(r => !String(r.plataforma || '').trim())) {
+        return window.showNotification("⚠️ Selecciona la plataforma en todas las reglas (o elimina la regla vacía).");
+    }
+
     const cleanRules = (_tempCodeRules || [])
         .map((r, i) => ({
             id: String(r.id || `rule_${Date.now()}_${i}`).trim(),
             enabled: r.enabled !== false,
-            nombre: String(r.nombre || r.plataforma || 'Regla de Verificación').trim(),
+            nombre: String(r.nombre || `${r.plataforma} - Código de Verificación`).trim(),
             plataforma: String(r.plataforma || 'Streaming').trim(),
             remitenteFiltro: String(r.remitenteFiltro || '').trim(),
             frasesObligatorias: String(r.frasesObligatorias || '').trim(),
@@ -16229,13 +16338,17 @@ window.checkPublicCodesView = async () => {
         }
 
         _selectedPublicRuleId = enabledRules[0].id;
+        const layoutEl = document.querySelector('#publicCodesView .public-codes-layout');
+        if (layoutEl) layoutEl.classList.remove('has-results');
+
         if (gridEl) {
             gridEl.innerHTML = enabledRules.map((r, i) => {
                 const lenLabel = r.longitudCodigo === 'auto' ? 'Código automático' : `Código de ${r.longitudCodigo} dígitos`;
                 const safeIdJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const platColor = getPlatformColor(r.plataforma);
                 return `
                     <div class="code-rule-pick-card ${i === 0 ? 'is-selected' : ''}" data-rule-id="${escapeCodeUiHtml(r.id)}" onclick="window.selectPublicCodeRule('${safeIdJs}')">
-                        <div class="code-rule-pick-icon"><i class='${getPlatformIconClass(r.plataforma)}'></i></div>
+                        <div class="code-rule-pick-icon" style="--plat-color: ${platColor};"><i class='${getPlatformIconClass(r.plataforma)}'></i></div>
                         <div class="code-rule-pick-body">
                             <span class="code-rule-pick-name">${escapeCodeUiHtml(r.nombre || r.plataforma)}</span>
                             <span class="code-rule-pick-plat">${escapeCodeUiHtml(r.plataforma)} · ${escapeCodeUiHtml(lenLabel)}</span>
@@ -16294,6 +16407,8 @@ window.submitPublicCodeLookup = async () => {
         const data = await response.json();
 
         if (resBox) {
+            const layoutEl = document.querySelector('#publicCodesView .public-codes-layout');
+            if (layoutEl) layoutEl.classList.add('has-results');
             resBox.style.display = 'flex';
             if (data.status === 'success') {
                 resBox.innerHTML = window.buildCodeLookupResultHtml(data);
@@ -16305,6 +16420,9 @@ window.submitPublicCodeLookup = async () => {
                         <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-secondary); line-height: 1.45;">${escapeCodeUiHtml(data.message || 'Solicita el código en la app, espera 10 segundos y vuelve a consultar.')}</p>
                     </div>
                 `;
+            }
+            if (window.innerWidth <= 768) {
+                setTimeout(() => resBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60);
             }
         }
     } catch (err) {
@@ -16348,9 +16466,10 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
         ? `<div id="swalPortalRulesGrid" class="code-rule-pick-grid" style="margin-top:8px;">
             ${rulesToOffer.map((r, idx) => {
                 const safeRId = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const platColor = getPlatformColor(r.plataforma);
                 return `
                     <div class="code-rule-pick-card ${idx === 0 ? 'is-selected' : ''}" data-rule-id="${escapeCodeUiHtml(r.id)}" onclick="window.selectModalPortalCodeRule('${safeRId}')">
-                        <div class="code-rule-pick-icon"><i class='${getPlatformIconClass(r.plataforma)}'></i></div>
+                        <div class="code-rule-pick-icon" style="--plat-color: ${platColor};"><i class='${getPlatformIconClass(r.plataforma)}'></i></div>
                         <div class="code-rule-pick-body">
                             <span class="code-rule-pick-name">${escapeCodeUiHtml(r.nombre || r.plataforma)}</span>
                             <span class="code-rule-pick-plat">${escapeCodeUiHtml(r.plataforma)}</span>
@@ -16369,7 +16488,7 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
             <div style="text-align: left; display: flex; flex-direction: column; gap: 12px;">
                 <div>
                     <label style="font-size: 12px; font-weight: 700; color: var(--mac-text-main); display: block; margin-bottom: 5px;">Correo de la cuenta:</label>
-                    <input id="swal-portal-code-email" type="email" class="imap-input" value="${escapeCodeUiHtml(initialMail)}" placeholder="cuenta@dominio.com">
+                    <input id="swal-portal-code-email" type="text" inputmode="email" name="agc_portal_code_mail" class="imap-input" value="${escapeCodeUiHtml(initialMail)}" placeholder="cuenta@dominio.com" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other">
                 </div>
                 ${rulesCardsHtml ? `<div><label style="font-size: 12px; font-weight: 700; color: var(--mac-text-main); display: block;">Tipo de código:</label>${rulesCardsHtml}</div>` : ''}
             </div>

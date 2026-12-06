@@ -7650,3 +7650,237 @@ body {
 
 
 
+
+/* =========================================================
+   GESTOR DE ACCESOS: MOTOR IMAP (v2) - AYUDA, DEMO Y VISTA PÚBLICA OPTIMIZADA
+   ========================================================= */
+.imap-label-with-help {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.imap-help-btn {
+    width: 22px !important;
+    height: 22px !important;
+    min-width: 22px;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    border: 1.5px solid var(--mac-blue);
+    background: rgba(0, 122, 255, 0.1);
+    color: var(--mac-blue);
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.18s ease, transform 0.15s ease;
+}
+
+.imap-help-btn:hover {
+    background: rgba(0, 122, 255, 0.22);
+    transform: scale(1.08);
+}
+
+.imap-demo-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    border-radius: 12px;
+    background: rgba(255, 149, 0, 0.1);
+    border: 1px solid rgba(255, 149, 0, 0.32);
+    color: var(--mac-text-main);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+.imap-demo-notice .bx {
+    color: var(--mac-orange, #FF9500);
+    font-size: 18px;
+    margin: 1px 0 0 0;
+    flex-shrink: 0;
+}
+
+.code-rule-platform-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+}
+
+.code-rule-locked-hint {
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px dashed var(--mac-border);
+    color: var(--mac-text-secondary);
+    font-size: 12px;
+    line-height: 1.45;
+    text-align: left;
+}
+
+.code-rule-logo-badge,
+.code-rule-pick-icon {
+    --plat-color: var(--mac-blue);
+}
+
+.code-rule-logo-badge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 19px;
+    flex-shrink: 0;
+    color: var(--plat-color);
+    background: color-mix(in srgb, var(--plat-color) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--plat-color) 32%, transparent);
+}
+
+.code-rule-logo-badge .bx {
+    margin: 0;
+}
+
+.code-rule-pick-icon {
+    color: var(--plat-color) !important;
+    background: color-mix(in srgb, var(--plat-color) 14%, transparent) !important;
+}
+
+/* --- Vista pública ?codigos= : layout de escritorio / móvil --- */
+.public-codes-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    box-sizing: border-box;
+}
+
+.public-codes-layout .public-codes-results-box {
+    margin-top: 0;
+}
+
+@media (min-width: 769px) {
+    .public-codes-container {
+        max-width: 1040px !important;
+        padding: 64px 28px 40px 28px !important;
+    }
+
+    .public-codes-header {
+        margin-bottom: 26px;
+    }
+
+    .public-codes-store-name {
+        font-size: 26px;
+    }
+
+    .public-codes-layout.has-results {
+        max-width: none;
+        grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+        align-items: start;
+        gap: 22px;
+    }
+
+    .public-codes-layout.has-results .public-codes-card {
+        position: sticky;
+        top: 20px;
+    }
+
+    .code-result-digits {
+        font-size: 46px;
+        letter-spacing: 9px;
+    }
+}
+
+@media (max-width: 768px) {
+    .code-rule-platform-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .public-codes-container {
+        padding: 50px 12px 20px 12px !important;
+    }
+
+    .public-codes-header {
+        margin-bottom: 12px;
+    }
+
+    .public-codes-logo {
+        height: 46px;
+        margin-bottom: 6px;
+    }
+
+    .public-codes-store-name {
+        font-size: 19px;
+    }
+
+    .public-codes-subtitle {
+        font-size: 12px;
+        margin-top: 4px;
+    }
+
+    .public-codes-card {
+        padding: 14px;
+        gap: 12px;
+        border-radius: 16px;
+    }
+
+    .public-codes-layout {
+        gap: 12px;
+        max-width: 100%;
+    }
+
+    .code-rule-pick-grid {
+        gap: 8px;
+    }
+
+    .code-rule-pick-card {
+        padding: 9px 10px;
+        gap: 9px;
+        border-radius: 11px;
+    }
+
+    .code-rule-pick-icon {
+        width: 30px;
+        height: 30px;
+        font-size: 16px;
+        border-radius: 9px;
+    }
+
+    .code-rule-pick-name {
+        font-size: 12.5px;
+    }
+
+    .public-codes-submit-btn {
+        min-height: 46px;
+        font-size: 14.5px;
+    }
+
+    .code-result-hero {
+        padding: 14px;
+        border-radius: 15px;
+    }
+
+    .code-result-digits {
+        font-size: 34px;
+        letter-spacing: 5px;
+        margin: 4px 0 10px 0;
+    }
+
+    .code-result-snippet {
+        max-height: 96px;
+        margin-top: 10px;
+        font-size: 11.5px;
+    }
+
+    .public-codes-container .portal-footer-wrap {
+        margin-top: 14px !important;
+    }
+}
