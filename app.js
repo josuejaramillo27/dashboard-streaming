@@ -472,6 +472,14 @@ function showView(viewId) {
         viewId = 'adminView';
     }
 
+    if (viewId !== 'publicCodesView' && typeof window.stopPublicCodeAutoPolling === 'function') {
+        window.stopPublicCodeAutoPolling();
+    }
+    const pubCodesViewEl = document.getElementById('publicCodesView');
+    if (pubCodesViewEl && viewId !== 'publicCodesView') {
+        pubCodesViewEl.style.display = 'none';
+    }
+
     document.getElementById('authView').style.display = 'none';
     document.getElementById('appView').style.display = 'none';
     document.getElementById('adminView').style.display = 'none';
@@ -5765,6 +5773,14 @@ const checkPublicStore = async () => {
     const storeId = urlParams.get('tienda') || urlParams.get('store');
 
     if (storeId) {
+        if (typeof window.stopPublicCodeAutoPolling === 'function') {
+            window.stopPublicCodeAutoPolling();
+        }
+        const pubCodesViewEl = document.getElementById('publicCodesView');
+        if (pubCodesViewEl) {
+            pubCodesViewEl.style.display = 'none';
+        }
+
         document.getElementById('authView').style.display = 'none';
         document.getElementById('appView').style.display = 'none';
         document.getElementById('adminView').style.display = 'none';
@@ -16884,8 +16900,137 @@ window.buildCodeLookupResultHtml = (data) => {
     `;
 };
 
-// --- VISTA PÚBLICA EXTERNA (?codigos=ALIAS_O_UID) ---
+// --- VISTA PÚBLICA EXTERNA (?codigos=ALIAS_O_UID) + AUTO-ACTUALIZACIÓN CADA 25S ---
+const PUBLIC_CODE_POLL_INTERVAL_MS = 25000;
+let _publicCodePollIntervalId = null;
+let _publicCodePollStartedAt = 0;
+let _publicCodePollQueryKey = '';
+let _publicCodePollInFlight = false;
+let _publicCodePollListenersBound = false;
+
+const isPublicCodesViewVisible = () => {
+    const viewEl = document.getElementById('publicCodesView');
+    if (!viewEl) return false;
+    return viewEl.style.display !== 'none' && getComputedStyle(viewEl).display !== 'none';
+};
+
+const buildPublicPollQueryKey = (emailStr, ruleIdStr) => {
+    return `${normalizeEmailForMatch(emailStr)}::${String(ruleIdStr || '')}`;
+};
+
+window.stopPublicCodeAutoPolling = (showManualStopNote = false) => {
+    if (_publicCodePollIntervalId) {
+        clearInterval(_publicCodePollIntervalId);
+        _publicCodePollIntervalId = null;
+    }
+    _publicCodePollStartedAt = 0;
+    _publicCodePollQueryKey = '';
+    _publicCodePollInFlight = false;
+
+    if (showManualStopNote) {
+        const statusEl = document.getElementById('publicCodePollStatusText');
+        if (statusEl) {
+            statusEl.textContent = 'Búsqueda automática pausada. Pulsa "Consultar Código Ahora" para reanudar.';
+        }
+        const pillEl = document.getElementById('publicCodeAutoPollPill');
+        if (pillEl) {
+            pillEl.style.opacity = '0.6';
+            pillEl.innerHTML = `<i class='bx bx-pause-circle'></i> <span>Auto-actualización detenida</span>`;
+        }
+        const stopBtn = document.getElementById('btnStopPublicCodePoll');
+        if (stopBtn) stopBtn.style.display = 'none';
+    }
+};
+
+const bindPublicCodesLifecycleCleanup = () => {
+    if (_publicCodePollListenersBound) return;
+    _publicCodePollListenersBound = true;
+
+    const emailInput = document.getElementById('publicCodesTargetEmail');
+    if (emailInput) {
+        emailInput.addEventListener('input', () => {
+            if (!_publicCodePollQueryKey) return;
+            const currentKey = buildPublicPollQueryKey(emailInput.value, _selectedPublicRuleId);
+            if (currentKey !== _publicCodePollQueryKey) {
+                window.stopPublicCodeAutoPolling();
+            }
+        });
+    }
+
+    window.addEventListener('pagehide', () => window.stopPublicCodeAutoPolling());
+    window.addEventListener('beforeunload', () => window.stopPublicCodeAutoPolling());
+    window.addEventListener('popstate', () => {
+        const params = new URLSearchParams(window.location.search);
+        if (!params.get('codigos') || !isPublicCodesViewVisible()) {
+            window.stopPublicCodeAutoPolling();
+        }
+    });
+};
+
+const renderPublicCodesWaitingHtml = (messageText, windowMins) => {
+    return `
+        <div class="code-waiting-autopoll-card">
+            <div class="code-autopoll-pill" id="publicCodeAutoPollPill">
+                <span class="code-autopoll-dot"></span>
+                <span>Buscando automáticamente cada 25 s · Ventana de ${escapeCodeUiHtml(windowMins)} min</span>
+            </div>
+            <strong class="code-waiting-title">Esperando la llegada del código...</strong>
+            <p class="code-waiting-desc">${escapeCodeUiHtml(messageText || 'Solicita el código en tu aplicación; se mostrará aquí en grande automáticamente en cuanto llegue.')}</p>
+            <div class="code-autopoll-meta">
+                <span id="publicCodePollStatusText">Próxima revisión automática en 25 s (sin necesidad de recargar)</span>
+                <button type="button" id="btnStopPublicCodePoll" class="code-autopoll-stop-btn" onclick="window.stopPublicCodeAutoPolling(true)">Detener</button>
+            </div>
+        </div>
+    `;
+};
+
+const startPublicCodeAutoPolling = (targetEmail, ruleId, windowMinutes) => {
+    window.stopPublicCodeAutoPolling();
+    const maxDurationMs = Math.min(30, Math.max(5, Number(windowMinutes) || 15)) * 60 * 1000;
+    _publicCodePollStartedAt = Date.now();
+    _publicCodePollQueryKey = buildPublicPollQueryKey(targetEmail, ruleId);
+
+    _publicCodePollIntervalId = setInterval(async () => {
+        if (!isPublicCodesViewVisible()) {
+            window.stopPublicCodeAutoPolling();
+            return;
+        }
+
+        const currentEmailVal = document.getElementById('publicCodesTargetEmail')?.value?.trim() || '';
+        const liveKey = buildPublicPollQueryKey(currentEmailVal, _selectedPublicRuleId);
+        if (!currentEmailVal || liveKey !== _publicCodePollQueryKey) {
+            window.stopPublicCodeAutoPolling();
+            return;
+        }
+
+        if (Date.now() - _publicCodePollStartedAt >= maxDurationMs) {
+            window.stopPublicCodeAutoPolling();
+            const statusEl = document.getElementById('publicCodePollStatusText');
+            if (statusEl) {
+                statusEl.textContent = `Tiempo automático finalizado (${windowMinutes} min). Pulsa "Consultar Código Ahora" si solicitaste uno nuevo.`;
+            }
+            const pillEl = document.getElementById('publicCodeAutoPollPill');
+            if (pillEl) {
+                pillEl.style.opacity = '0.7';
+                pillEl.innerHTML = `<i class='bx bx-time'></i> <span>Ventana de espera completada</span>`;
+            }
+            const stopBtn = document.getElementById('btnStopPublicCodePoll');
+            if (stopBtn) stopBtn.style.display = 'none';
+            return;
+        }
+
+        if (document.visibilityState === 'hidden' || _publicCodePollInFlight) {
+            return;
+        }
+
+        await window.submitPublicCodeLookup({ isAutoPoll: true });
+    }, PUBLIC_CODE_POLL_INTERVAL_MS);
+};
+
 window.selectPublicCodeRule = (ruleId) => {
+    if (_selectedPublicRuleId && _selectedPublicRuleId !== ruleId) {
+        window.stopPublicCodeAutoPolling();
+    }
     _selectedPublicRuleId = ruleId;
     document.querySelectorAll('#publicCodesRulesGrid .code-rule-pick-card').forEach(card => {
         card.classList.toggle('is-selected', card.dataset.ruleId === ruleId);
@@ -16905,6 +17050,8 @@ window.checkPublicCodesView = async () => {
 
     const viewEl = document.getElementById('publicCodesView');
     if (!viewEl) return;
+    window.stopPublicCodeAutoPolling();
+    bindPublicCodesLifecycleCleanup();
     viewEl.style.display = 'block';
 
     const gridEl = document.getElementById('publicCodesRulesGrid');
@@ -16969,25 +17116,38 @@ window.checkPublicCodesView = async () => {
     }
 };
 
-window.submitPublicCodeLookup = async () => {
+window.submitPublicCodeLookup = async (opts = {}) => {
+    const isAutoPoll = Boolean(opts && opts.isAutoPoll === true);
+
     if (!_publicCodesSellerData?.uid) {
-        return window.showNotification("⚠️ Centro de códigos no válido.");
+        if (!isAutoPoll) window.showNotification("⚠️ Centro de códigos no válido.");
+        return;
     }
     const emailInput = document.getElementById('publicCodesTargetEmail');
     const targetEmail = emailInput ? emailInput.value.trim() : '';
     if (!targetEmail || !targetEmail.includes('@')) {
-        emailInput?.focus();
-        return window.showNotification("⚠️ Escribe el correo válido de la cuenta (ej. usuario@dominio.com).");
+        if (!isAutoPoll) {
+            emailInput?.focus();
+            window.showNotification("⚠️ Escribe el correo válido de la cuenta (ej. usuario@dominio.com).");
+        }
+        return;
     }
     if (!_selectedPublicRuleId) {
-        return window.showNotification("⚠️ Selecciona una plataforma/regla.");
+        if (!isAutoPoll) window.showNotification("⚠️ Selecciona una plataforma/regla.");
+        return;
+    }
+
+    if (!isAutoPoll) {
+        window.stopPublicCodeAutoPolling();
+    } else if (_publicCodePollInFlight) {
+        return;
     }
 
     let enabledRules = getEffectiveSellerCodeRules(_publicCodesSellerData).filter(r => r && r.enabled !== false);
     let chosenRule = enabledRules.find(r => r.id === _selectedPublicRuleId);
 
     let bindingCheck = validateEmailAgainstSellerBindings(_publicCodesSellerData, targetEmail, chosenRule?.plataforma || '');
-    if (!bindingCheck.allowed && _publicCodesSellerData?.uid) {
+    if (!bindingCheck.allowed && !isAutoPoll && _publicCodesSellerData?.uid) {
         // Refrescar datos del vendedor en caso de que acaba de guardar cambios en otra pestaña
         try {
             const freshSnap = await getDoc(doc(db, "users", _publicCodesSellerData.uid));
@@ -17001,6 +17161,7 @@ window.submitPublicCodeLookup = async () => {
     }
 
     if (!bindingCheck.allowed) {
+        window.stopPublicCodeAutoPolling();
         const resBoxWarn = document.getElementById('publicCodesResultsBox');
         if (resBoxWarn) {
             const layoutEl = document.querySelector('#publicCodesView .public-codes-layout');
@@ -17020,14 +17181,22 @@ window.submitPublicCodeLookup = async () => {
     const btn = document.getElementById('btnPublicCodesSearch');
     const resBox = document.getElementById('publicCodesResultsBox');
     const origHtml = btn ? btn.innerHTML : '';
+    const sellerWindowMins = Math.min(30, Math.max(5, parseInt(_publicCodesSellerData?.imapWindowMinutes, 10) || 15));
 
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = `<i class='bx bx-loader-alt bx-spin'></i> Buscando correo reciente...`;
-    }
-    if (resBox) {
-        resBox.style.display = 'none';
-        resBox.innerHTML = '';
+    _publicCodePollInFlight = true;
+
+    if (!isAutoPoll) {
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = `<i class='bx bx-loader-alt bx-spin'></i> Buscando correo reciente...`;
+        }
+        if (resBox) {
+            resBox.style.display = 'none';
+            resBox.innerHTML = '';
+        }
+    } else {
+        const statusEl = document.getElementById('publicCodePollStatusText');
+        if (statusEl) statusEl.textContent = 'Revisando buzón automáticamente...';
     }
 
     try {
@@ -17043,30 +17212,60 @@ window.submitPublicCodeLookup = async () => {
         });
         const data = await response.json();
 
+        if (!isPublicCodesViewVisible()) {
+            window.stopPublicCodeAutoPolling();
+            return;
+        }
+
         if (resBox) {
             const layoutEl = document.querySelector('#publicCodesView .public-codes-layout');
             if (layoutEl) layoutEl.classList.add('has-results');
             resBox.style.display = 'flex';
+
             if (data.status === 'success') {
+                window.stopPublicCodeAutoPolling();
                 resBox.innerHTML = window.buildCodeLookupResultHtml(data);
-            } else {
+                if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
+                if (window.innerWidth <= 768) {
+                    setTimeout(() => resBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60);
+                }
+            } else if (response.status === 403 || String(data.message || '').includes('🛡️')) {
+                // Bloqueo de seguridad o correo no autorizado: detener auto-búsqueda
+                window.stopPublicCodeAutoPolling();
                 resBox.innerHTML = `
-                    <div style="background: var(--mac-surface); border: 1px solid rgba(255, 149, 0, 0.4); border-radius: 16px; padding: 18px; text-align: center;">
-                        <i class='bx bx-info-circle' style="font-size: 28px; color: var(--mac-orange); display: block; margin-bottom: 6px;"></i>
-                        <strong style="font-size: 14px; color: var(--mac-text-main); display: block; margin-bottom: 4px;">Aún no se detectó el código</strong>
-                        <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-secondary); line-height: 1.45;">${escapeCodeUiHtml(data.message || 'Solicita el código en la app, espera 10 segundos y vuelve a consultar.')}</p>
+                    <div style="background: var(--mac-surface); border: 1px solid rgba(255, 59, 48, 0.4); border-radius: 16px; padding: 18px; text-align: center;">
+                        <i class='bx bx-shield-x' style="font-size: 28px; color: var(--mac-red); display: block; margin-bottom: 6px;"></i>
+                        <strong style="font-size: 14px; color: var(--mac-text-main); display: block; margin-bottom: 4px;">Consulta bloqueada</strong>
+                        <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-secondary); line-height: 1.45;">${escapeCodeUiHtml(data.message || 'No se pudo autorizar esta consulta.')}</p>
                     </div>
                 `;
-            }
-            if (window.innerWidth <= 768) {
-                setTimeout(() => resBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60);
+            } else {
+                if (!isAutoPoll) {
+                    resBox.innerHTML = renderPublicCodesWaitingHtml(data.message, sellerWindowMins);
+                    startPublicCodeAutoPolling(targetEmail, _selectedPublicRuleId, sellerWindowMins);
+                    if (window.innerWidth <= 768) {
+                        setTimeout(() => resBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60);
+                    }
+                } else {
+                    const nowTimeStr = new Date().toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    const statusEl = document.getElementById('publicCodePollStatusText');
+                    if (statusEl) {
+                        statusEl.textContent = `Última revisión: ${nowTimeStr} · Próxima búsqueda en 25 s`;
+                    }
+                }
             }
         }
     } catch (err) {
         console.error("Error consultando /api/get-code:", err);
-        window.showNotification("❌ No se pudo conectar con el servidor de códigos.");
+        if (!isAutoPoll) {
+            window.showNotification("❌ No se pudo conectar con el servidor de códigos.");
+        } else {
+            const statusEl = document.getElementById('publicCodePollStatusText');
+            if (statusEl) statusEl.textContent = 'Reintentando conexión automáticamente en 25 s...';
+        }
     } finally {
-        if (btn) {
+        _publicCodePollInFlight = false;
+        if (!isAutoPoll && btn) {
             btn.disabled = false;
             btn.innerHTML = origHtml || `<i class='bx bx-search-alt-2'></i> Consultar Código Ahora`;
         }
