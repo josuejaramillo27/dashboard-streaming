@@ -848,6 +848,7 @@ function startDemoExpirationWatcher() {
 
 window.doLogout = async () => {
     stopDemoExpirationWatcher();
+    document.body.classList.remove('vip-platinum-profile');
     window.isDemoMode = false;
     window._demoExpiryModalOpen = false;
     window.isGoogleSignup = false;
@@ -916,6 +917,7 @@ onAuthStateChanged(auth, async (user) => {
                 // 👑 VALIDACIÓN Y ASIGNACIÓN DE PRIVILEGIOS TOTALES DE ADMINISTRADOR
                 const isAdmin = isMasterAdminEmail || window.isUserAdmin(currentUserData, user);
                 if (isAdmin) {
+                    document.body.classList.remove('vip-platinum-profile');
                     currentUserData.role = 'admin';
                     currentUserData.plan_actual = 'elite';
                     currentUserData.active = true;
@@ -970,19 +972,29 @@ onAuthStateChanged(auth, async (user) => {
 
                 if (document.getElementById('brandName')) document.getElementById('brandName').innerText = currentUserData.name || 'Mi Panel';
 
-                // --- 1. LÓGICA DE LA INSIGNIA ORIGINAL (MÓVIL / CABECERA) ---
+                // --- 1. LÓGICA DE LA INSIGNIA ORIGINAL (MÓVIL / CABECERA) + PERFIL PLATINO VIP ---
+                const activeUserPlan = (currentUserData.plan_actual || 'demo').toLowerCase();
+                document.body.classList.toggle('vip-platinum-profile', !isAdmin && activeUserPlan === 'vip');
+
                 const planBadge = document.getElementById('userPlanBadge');
                 if (planBadge && !isAdmin) {
-                    const planActual = (currentUserData.plan_actual || 'demo').toLowerCase();
+                    const planActual = activeUserPlan;
+                    planBadge.removeAttribute('style');
                     planBadge.style.display = 'inline-block';
-                    planBadge.innerText = `Plan ${planActual}`;
 
-                    if (planActual === 'pro' || planActual === 'elite') {
-                        planBadge.style.color = '#FFD700'; planBadge.style.backgroundColor = 'rgba(255, 215, 0, 0.1)';
-                    } else if (planActual === 'basico') {
-                        planBadge.style.color = 'var(--mac-green)'; planBadge.style.backgroundColor = 'rgba(52, 199, 89, 0.1)';
+                    if (planActual === 'vip') {
+                        planBadge.className = 'badge-vip-platinum';
+                        planBadge.innerText = 'Plan VIP';
                     } else {
-                        planBadge.style.color = 'var(--mac-text-secondary)'; planBadge.style.backgroundColor = 'rgba(152, 152, 157, 0.1)';
+                        planBadge.className = 'plan-badge';
+                        planBadge.innerText = `Plan ${planActual}`;
+                        if (planActual === 'pro' || planActual === 'elite') {
+                            planBadge.style.color = '#FFD700'; planBadge.style.backgroundColor = 'rgba(255, 215, 0, 0.1)';
+                        } else if (planActual === 'basico') {
+                            planBadge.style.color = 'var(--mac-green)'; planBadge.style.backgroundColor = 'rgba(52, 199, 89, 0.1)';
+                        } else {
+                            planBadge.style.color = 'var(--mac-text-secondary)'; planBadge.style.backgroundColor = 'rgba(152, 152, 157, 0.1)';
+                        }
                     }
                 } else if (planBadge) {
                     planBadge.style.display = 'none';
@@ -994,12 +1006,18 @@ onAuthStateChanged(auth, async (user) => {
 
                 const planBadgeSide = document.getElementById('userPlanBadgeSidebar');
                 if (planBadgeSide && !isAdmin) {
-                    const planActual = (currentUserData.plan_actual || 'demo').toLowerCase();
-                    planBadgeSide.innerText = `Plan ${planActual}`;
+                    const planActual = activeUserPlan;
+                    planBadgeSide.innerText = planActual === 'vip' ? 'Plan VIP' : `Plan ${planActual}`;
 
-                    if (planActual === 'pro' || planActual === 'elite') {
+                    if (planActual === 'vip') {
+                        // INSIGNIA PLATINO METÁLICA EXCLUSIVA PLAN VIP
+                        planBadgeSide.className = 'badge-vip-platinum';
+                        planBadgeSide.removeAttribute('style');
+                        planBadgeSide.style.display = 'inline-block';
+                    } else if (planActual === 'pro' || planActual === 'elite') {
                         // AQUÍ SE ACTIVA LA ANIMACIÓN ESTILO PASS ROYALE
                         planBadgeSide.className = 'badge-pro-animated';
+                        planBadgeSide.removeAttribute('style');
                         planBadgeSide.style.display = 'inline-block';
                     } else {
                         // Plan normal: Diseño limpio sin animación
@@ -1204,8 +1222,8 @@ window.navigateMobileSection = (sectionId, menuElement) => {
 
     if (sectionId === 'storeModal' && typeof window.openStoreModal === 'function') {
         window.openStoreModal();
-        const plan = currentUserData?.plan_actual || 'demo';
-        if (!window.isUserAdmin() && plan !== 'basico' && plan !== 'pro' && plan !== 'elite') {
+        const plan = (currentUserData?.plan_actual || 'demo').toLowerCase();
+        if (!window.isUserAdmin() && plan !== 'basico' && plan !== 'pro' && plan !== 'vip' && plan !== 'elite') {
             return;
         }
     } else if (sectionId === 'inventoryModal' && typeof window.openInventoryModal === 'function') {
@@ -1503,9 +1521,14 @@ window.switchProfileTab = (tabId, element) => {
 };
 
 window.openUpgradeWa = () => {
-    // Aquí pon tu número real
-    const adminPhone = "+51961341323";
-    const msg = encodeURIComponent("¡Hola! Quiero subir al Plan PRO para desbloquear el envío de Campañas Masivas y la subida de Estados automáticos.");
+    const adminPhone = "51961341323";
+    const msg = encodeURIComponent("¡Hola! Quiero subir al Plan PRO o Plan VIP para desbloquear el Bot de WhatsApp, Campañas Masivas y Estados automáticos.");
+    window.open(`https://wa.me/${adminPhone}?text=${msg}`, '_blank');
+};
+
+window.openUpgradeVipWa = () => {
+    const adminPhone = "51961341323";
+    const msg = encodeURIComponent("¡Hola! 👑 Quiero subir al *Plan VIP Platino* (S/ 45.00 / mes) para activar el Agente de Ventas y Soporte IA 24/7 en mi WhatsApp.");
     window.open(`https://wa.me/${adminPhone}?text=${msg}`, '_blank');
 };
 
@@ -1530,9 +1553,10 @@ window.openProfileModal = () => {
 
     // Bloquear/Desbloquear Pasarelas según el plan
     const planActual = (currentUserData.plan_actual || 'demo').toLowerCase();
+    const hasProFeatures = window.isUserAdmin() || planActual === 'pro' || planActual === 'vip' || planActual === 'elite';
     const btnPasarelas = document.getElementById('btnTabPasarelas');
     if (btnPasarelas) {
-        btnPasarelas.style.display = (planActual === 'pro' || planActual === 'elite') ? 'inline-block' : 'none';
+        btnPasarelas.style.display = hasProFeatures ? 'inline-block' : 'none';
     }
 
     // --- Cargar Pasarelas Antiguas ---
@@ -1562,7 +1586,7 @@ window.openProfileModal = () => {
     window.renderPaymentMethodsList();
 
     // 3. VERIFICADOR DE PLAN PARA LA PESTAÑA DEL BOT
-    if (planActual === 'pro' || planActual === 'elite') {
+    if (hasProFeatures) {
         document.getElementById('botBasicWarning').style.display = 'none';
         document.getElementById('botProContent').style.display = 'block';
     } else {
@@ -1759,7 +1783,20 @@ window.renderBotSlots = () => {
     const agentInstructionsEl = document.getElementById('autoAgentInstructions');
     const agentRuleInputEl = document.getElementById('autoAgentRulesInput');
 
-    if (agentActiveEl) agentActiveEl.checked = Boolean(config.agenteActivo);
+    const planActualBot = String(currentUserData?.plan_actual || 'demo').toLowerCase();
+    const canUseAiAgent = window.isUserAdmin() || planActualBot === 'vip' || planActualBot === 'elite' || Boolean(config.agenteActivo);
+    const vipLockNoticeEl = document.getElementById('agentVipLockNotice');
+    if (vipLockNoticeEl) {
+        vipLockNoticeEl.style.display = canUseAiAgent ? 'none' : 'flex';
+    }
+
+    if (agentActiveEl) {
+        agentActiveEl.checked = canUseAiAgent ? Boolean(config.agenteActivo) : false;
+        agentActiveEl.disabled = !canUseAiAgent;
+    }
+    [agentModeEl, agentToneEl, agentStepsEl, agentInstructionsEl, agentRuleInputEl].forEach(el => {
+        if (el) el.disabled = !canUseAiAgent;
+    });
     if (agentModeEl) {
         const savedMode = String(config.agenteModo || 'mixto').toLowerCase();
         agentModeEl.value = ['mixto', 'stock', 'pedido'].includes(savedMode) ? savedMode : 'mixto';
@@ -2156,6 +2193,9 @@ window.saveProfile = async (triggerBtn = null) => {
             ? window._tempAgentLearnedRules.map(r => String(r || '').trim()).filter(Boolean)
             : prevLearnedRules;
 
+        const planForAgentSave = String(currentUserData?.plan_actual || 'demo').toLowerCase();
+        const allowSaveAgentActive = window.isUserAdmin() || planForAgentSave === 'vip' || planForAgentSave === 'elite' || Boolean(prevBotConfig.agenteActivo);
+
         const botConfig = {
             ...prevBotConfig,
             estadosActivos: (isBotFormReady && autoStatusEl) ? autoStatusEl.checked : Boolean(prevBotConfig.estadosActivos),
@@ -2171,7 +2211,7 @@ window.saveProfile = async (triggerBtn = null) => {
             gruposLastRun: prevBotConfig.gruposLastRun || null,
             gruposCurrentIndex: prevBotConfig.gruposCurrentIndex || 0,
 
-            agenteActivo: (isBotFormReady && autoAgentActiveEl) ? autoAgentActiveEl.checked : Boolean(prevBotConfig.agenteActivo),
+            agenteActivo: allowSaveAgentActive ? ((isBotFormReady && autoAgentActiveEl) ? autoAgentActiveEl.checked : Boolean(prevBotConfig.agenteActivo)) : false,
             agenteModo: finalAgentMode,
             agenteTono: finalAgentTone,
             agenteSteps: finalAgentSteps,
@@ -2582,7 +2622,7 @@ window.savePlan = async () => {
     if (nuevoPlan === 'basico') {
         limite = 100;
         dias = 30;
-    } else if (nuevoPlan === 'pro') {
+    } else if (nuevoPlan === 'pro' || nuevoPlan === 'vip' || nuevoPlan === 'elite') {
         limite = 9999; // Ilimitado
         dias = 30;
     }
@@ -2598,7 +2638,7 @@ window.savePlan = async () => {
             limite_clientes: limite,
             vencimiento_plan: fechaVencimiento.toISOString()
         };
-        if (nuevoPlan === 'basico' || nuevoPlan === 'pro' || nuevoPlan === 'elite') {
+        if (nuevoPlan === 'basico' || nuevoPlan === 'pro' || nuevoPlan === 'vip' || nuevoPlan === 'elite') {
             planUpdateData.active = true;
             planUpdateData.activeUntil = null;
         }
@@ -2653,6 +2693,9 @@ window.renderAdminUsers = () => {
 
         const planDisplay = userPlan.toUpperCase();
         const planColor = (planDisplay === 'PRO' || planDisplay === 'ELITE') ? 'var(--mac-blue)' : (planDisplay === 'BASICO' ? 'var(--mac-green)' : 'var(--mac-text-secondary)');
+        const planBadgeCellHtml = userPlan === 'vip'
+            ? `<span class="badge-vip-platinum">VIP</span>`
+            : `<strong style="color: ${planColor};">${planDisplay}</strong>`;
         const safeName = (data.name || 'Usuario').replace(/'/g, "\\'");
         const displayName = data.name || 'Sin nombre';
         const displayEmail = data.email || '-';
@@ -2665,7 +2708,7 @@ window.renderAdminUsers = () => {
             <td data-label="País">${displayCountry}</td>
             <td data-label="Correo">${displayEmail}</td>
             <td data-label="Teléfono">${displayPhone}</td>
-            <td data-label="Plan"><strong style="color: ${planColor};">${planDisplay}</strong></td>
+            <td data-label="Plan">${planBadgeCellHtml}</td>
             <td data-label="Estado">${statusHtml}${expText}</td>
             <td data-label="Acción" class="actions-cell" style="display: flex; gap: 5px;">
                 <button class="action-btn" style="border: 1px solid var(--mac-border); background: transparent;" onclick="window.openManageModal('${id}', '${safeName}', ${isActive}, '${data.plan_actual || 'demo'}')">⚙️ Estado</button>
@@ -3056,14 +3099,14 @@ window.saveClientData = async () => {
         const isNewClient = !editingClientId;
         // 🔒 EL CANDADO DE LÍMITES
         if (!editingClientId) {
-            const plan = currentUserData.plan_actual || 'demo';
+            const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
             const limitePermitido = currentUserData.limite_clientes || 20;
 
             const qCount = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
             const snapshot = await getCountFromServer(qCount);
             const totalClientes = snapshot.data().count;
 
-            if (!window.isUserAdmin() && totalClientes >= limitePermitido && plan !== 'pro' && plan !== 'elite') {
+            if (!window.isUserAdmin() && totalClientes >= limitePermitido && plan !== 'pro' && plan !== 'vip' && plan !== 'elite') {
                 Swal.fire({
                     icon: 'warning',
                     title: '¡Límite Alcanzado!',
@@ -3452,8 +3495,8 @@ const aplicarRenovacionFirebase = async (id, strFirebase, nuevaFechaBonita, c) =
         window.showNotification("Servicio renovado ✅");
         loadUserClients();
 
-        const plan = currentUserData.plan_actual || 'demo';
-        if (plan === 'pro' || plan === 'elite') {
+        const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
+        if (plan === 'pro' || plan === 'vip' || plan === 'elite') {
 
             // 👈 AHORA SÍ CONSTRUIMOS TU MENSAJE PERSONALIZADO DE RENOVACIÓN
             let baseMsg = currentUserData.waRenewMessage || defaultWaRenovacion;
@@ -4682,19 +4725,23 @@ window.vincularBot = async () => {
 /* --- MOSTRAR CATÁLOGO DE PLANES A LOS DISTRIBUIDORES --- */
 window.mostrarPlanesSuscripcion = () => {
     Swal.fire({
-        title: '💎 Mejora tu Panel',
+        title: '💎 Mejora tu Panel A.G.C.',
         html: `
-            <div style="text-align: left; margin-top: 15px;">
-                <div style="background: rgba(52, 199, 89, 0.1); border: 1px solid var(--mac-green); padding: 15px; border-radius: 10px; margin-bottom: 15px;">
-                    <h4 style="margin: 0 0 5px 0; color: var(--mac-green); display: flex; justify-content: space-between;"><span>Plan Básico</span> <span>S/ 15.00</span></h4>
-                    <p style="margin: 0; font-size: 13px; color: var(--mac-text-main);">Gestión de hasta 100 clientes + Recordatorios desde el bot central.</p>
+            <div style="text-align: left; margin-top: 14px; display: flex; flex-direction: column; gap: 10px;">
+                <div style="background: rgba(52, 199, 89, 0.1); border: 1px solid var(--mac-green); padding: 13px 14px; border-radius: 12px;">
+                    <h4 style="margin: 0 0 4px 0; color: var(--mac-green); display: flex; justify-content: space-between; align-items: center;"><span>Plan Básico</span> <span>S/ 35 (Pago Único)</span></h4>
+                    <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-main); line-height: 1.4;">Hasta 100 clientes + Tiendita Web + Portal de Clientes + Motor de Códigos IMAP.</p>
                 </div>
-                <div style="background: rgba(255, 215, 0, 0.1); border: 1px solid #FFD700; padding: 15px; border-radius: 10px;">
-                    <h4 style="margin: 0 0 5px 0; color: #FFD700; display: flex; justify-content: space-between;"><span>Plan PRO</span> <span>S/ 30.00</span></h4>
-                    <p style="margin: 0; font-size: 13px; color: var(--mac-text-main);">Clientes ilimitados + <strong>Tu propio número de WhatsApp</strong> enviando los mensajes automáticos.</p>
+                <div style="background: rgba(94, 92, 230, 0.12); border: 1px solid #5e5ce6; padding: 13px 14px; border-radius: 12px;">
+                    <h4 style="margin: 0 0 4px 0; color: #7a78ff; display: flex; justify-content: space-between; align-items: center;"><span>Plan PRO</span> <span>S/ 25 / mes</span></h4>
+                    <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-main); line-height: 1.4;">Clientes ilimitados + <strong>Bot WhatsApp propio</strong> + Campañas Spintax + Estados/Grupos + Pasarelas MP/Binance.</p>
+                </div>
+                <div style="background: linear-gradient(135deg, rgba(226,232,240,0.16), rgba(148,163,184,0.08)); border: 1.5px solid rgba(203,213,225,0.65); padding: 13px 14px; border-radius: 12px;">
+                    <h4 style="margin: 0 0 4px 0; color: var(--mac-text-main); display: flex; justify-content: space-between; align-items: center; gap: 6px;"><span style="display:inline-flex; align-items:center; gap:6px;">Plan VIP <span class="badge-vip-platinum" style="font-size:9.5px; padding:2px 7px;">PLATINO</span></span> <span>S/ 45 / mes</span></h4>
+                    <p style="margin: 0; font-size: 12.5px; color: var(--mac-text-main); line-height: 1.4;">Todo el Plan PRO + <strong>Agente de Ventas y Soporte IA 24/7 en WhatsApp</strong> + Perfil Platino exclusivo.</p>
                 </div>
             </div>
-            <p style="font-size: 13px; margin-top: 20px; color: var(--mac-text-secondary);">Para activar tu plan, contáctanos con tu comprobante de Yape/Plin.</p>
+            <p style="font-size: 12.5px; margin-top: 14px; color: var(--mac-text-secondary);">Contáctanos por WhatsApp para activar tu licencia al instante.</p>
         `,
         confirmButtonText: '<i class="bx bxl-whatsapp"></i> Contactar Administrador',
         confirmButtonColor: '#25D366',
@@ -4704,7 +4751,6 @@ window.mostrarPlanesSuscripcion = () => {
         color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
     }).then((result) => {
         if (result.isConfirmed) {
-            // Reemplaza los 9 con tu número de WhatsApp real
             window.open('https://wa.me/51961341323?text=Hola,%20quiero%20mejorar%20mi%20plan%20en%20el%20Panel%20A.G.C.', '_blank');
         }
     });
@@ -4742,9 +4788,9 @@ window.checkNewNews = async () => {
 ========================================== */
 
 window.openStoreModal = () => {
-    const plan = currentUserData.plan_actual || 'demo';
+    const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
 
-    if (!window.isUserAdmin() && plan !== 'basico' && plan !== 'pro' && plan !== 'elite') {
+    if (!window.isUserAdmin() && plan !== 'basico' && plan !== 'pro' && plan !== 'vip' && plan !== 'elite') {
         window.closeModals(true);
         Swal.fire({
             icon: 'lock', title: 'Función de Suscripción', text: 'Tener tu propio Catálogo Web para vender en automático requiere el Plan Básico o PRO.',
@@ -5392,7 +5438,7 @@ window.resetCheckoutOcrState = () => {
 
 window.getGatewayAvailability = (data) => {
     const plan = (data?.plan_actual || 'demo').toLowerCase();
-    const isPro = (plan === 'pro' || plan === 'elite');
+    const isPro = (plan === 'pro' || plan === 'vip' || plan === 'elite');
     const mpEnabled = isPro && Boolean(data?.mpAccessToken && String(data.mpAccessToken).trim() !== '');
     const binanceEnabled = isPro && Boolean(
         data?.binancePayId && String(data.binancePayId).trim() !== '' &&
@@ -5735,8 +5781,8 @@ const checkPublicStore = async () => {
                 return;
             }
 
-            const plan = data.plan_actual || 'demo';
-            if ((plan !== 'pro' && plan !== 'basico') || data.active === false) {
+            const plan = String(data.plan_actual || 'demo').toLowerCase();
+            if (!['basico', 'pro', 'vip', 'elite'].includes(plan) || data.active === false) {
                 document.getElementById('publicStoreName').innerText = "Tienda inactiva";
                 document.getElementById('publicStoreCatalog').innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary);">Este distribuidor no tiene su catálogo habilitado en este momento.</p>';
                 return;
@@ -6816,7 +6862,7 @@ async function executeOcrAutoApprovedRenewal({ vendedorId, dataTienda, checkoutI
     const sellerData = sellerSnap.exists() ? { uid: vendedorId, ...sellerSnap.data() } : { uid: vendedorId, ...(dataTienda || {}) };
     const plan = (sellerData.plan_actual || 'demo').toLowerCase();
 
-    if (plan === 'pro' || plan === 'elite') {
+    if (plan === 'pro' || plan === 'vip' || plan === 'elite') {
         const baseMsg = sellerData.waRenewMessage || defaultWaRenovacion;
         const finalMsg = window.applyWaVariables(baseMsg, {
             userData: sellerData,
@@ -6962,7 +7008,7 @@ async function executeOcrAutoApprovedSale({ vendedorId, dataTienda, checkoutItem
     }
 
     const plan = (sellerData.plan_actual || 'demo').toLowerCase();
-    if (plan === 'pro' || plan === 'elite') {
+    if (plan === 'pro' || plan === 'vip' || plan === 'elite') {
         let bloqueCuentas = "";
         cuentasEntregar.forEach((c, index) => {
             bloqueCuentas += `\n🍿 *CUENTA ${index + 1}: ${c.platform}*\n`;
@@ -8380,7 +8426,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
 
         const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
 
-        if (plan === 'pro' || plan === 'elite') {
+        if (plan === 'pro' || plan === 'vip' || plan === 'elite') {
             const payloadEntrega = {
                 distribuidorId: currentUser.uid,
                 numeroCliente: numeroLimpio + '@s.whatsapp.net',
@@ -8597,7 +8643,7 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
             });
 
             // 5. Enviar mensaje por bot o WA
-            if (plan === 'pro' || plan === 'elite') {
+            if (plan === 'pro' || plan === 'vip' || plan === 'elite') {
                 fetch('https://bot.panelagc.com/api/confirmar-renovacion', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -8881,8 +8927,8 @@ window.saveMasterAccount = async () => {
 
             const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
 
-            // 2. Si hay clientes afectados y es PRO, lanzamos el Modal Interactivo
-            if (clientesAfectados.length > 0 && (plan === 'pro' || plan === 'elite')) {
+            // 2. Si hay clientes afectados y es PRO/VIP, lanzamos el Modal Interactivo
+            if (clientesAfectados.length > 0 && (plan === 'pro' || plan === 'vip' || plan === 'elite')) {
                 // Dibujamos las tarjetas de los clientes con el check activo por defecto
                 let htmlClientes = clientesAfectados.map((c) => `
                     <label onclick="window.toggleSwalChk(this)" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--mac-green); background: rgba(52, 199, 89, 0.15); transition: all 0.2s; margin-bottom: 5px;">
@@ -10731,14 +10777,17 @@ window.checkPlanesView = () => {
 
     const basicMsg = encodeURIComponent("¡Hola! 👋 Quisiera adquirir el *PLAN BÁSICO* de A.G.C. (S/ 35.00 / $10 USD - Pago Permanente). ¿Cómo realizo el pago?");
     const proMsg = encodeURIComponent("¡Hola! 👋 Quisiera adquirir el *PLAN PRO* de A.G.C. (S/ 25.00 / $7.15 USD - Mensual) con Bot de WhatsApp. ¿Cómo realizo la activación?");
+    const vipMsg = encodeURIComponent("¡Hola! 👑 Quisiera adquirir el *PLAN VIP PLATINO* de A.G.C. (S/ 45.00 / $12.85 USD - Mensual) con Bot + Agente de Ventas y Soporte IA 24/7. ¿Cómo realizo la activación?");
     const helpMsg = encodeURIComponent("¡Hola! 👋 Tengo dudas sobre los Planes de A.G.C. ¿Me podrías brindar información?");
 
     const btnBasic = document.getElementById('btnBuyBasicPlan');
     const btnPro = document.getElementById('btnBuyProPlan');
+    const btnVip = document.getElementById('btnBuyVipPlan');
     const btnHelp = document.getElementById('btnPlanesContactWa');
 
     if (btnBasic) btnBasic.href = `https://wa.me/${cleanPhone}?text=${basicMsg}`;
     if (btnPro) btnPro.href = `https://wa.me/${cleanPhone}?text=${proMsg}`;
+    if (btnVip) btnVip.href = `https://wa.me/${cleanPhone}?text=${vipMsg}`;
     if (btnHelp) btnHelp.href = `https://wa.me/${cleanPhone}?text=${helpMsg}`;
 
     return true;
@@ -10969,7 +11018,7 @@ window.buildBusinessContextForAi = () => {
 
     return {
         nombreVendedor: currentUserData?.name || 'Vendedor',
-        planActual: currentUserData?.plan || 'basic',
+        planActual: currentUserData?.plan_actual || currentUserData?.plan || 'basico',
         moneda,
         totalClientes: activeClientsList.length,
         totalClientesRegistrados: activeClientsList.length,
@@ -12058,14 +12107,15 @@ window.chooseDemoMode = async () => {
         title: 'Probar Demo (3 Horas)',
         html: `
             <p style="font-size:13px; color:var(--mac-text-secondary); margin:0 0 10px 0; line-height:1.45;">
-                Explora la interfaz sin registro en una sesión breve de <b>3 horas</b> (el Plan PRO no incluye prueba gratuita de 30 días).
+                Explora la interfaz sin registro en una sesión interactiva de <b>3 horas</b> (elige Básico, PRO o VIP Platino).
             </p>
             <a href="javascript:void(0)" onclick="Swal.close(); window.openPublicPlanesView();" style="font-size:12.5px; font-weight:700; color:var(--mac-blue); text-decoration:underline;">Ver Planes y Licencias completas</a>
         `,
         input: 'select',
         inputOptions: {
             'basico': 'Demo Plan Básico (3 horas)',
-            'pro': 'Demo Plan PRO (3 horas)'
+            'pro': 'Demo Plan PRO (3 horas)',
+            'vip': 'Demo Plan VIP — Platino + IA 24/7 (3 horas)'
         },
         inputPlaceholder: 'Elige una interfaz demo',
         showCancelButton: true,
@@ -12098,6 +12148,11 @@ window.startVisualDemo = (plan) => {
         active: true,
         activeUntil: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
         plan_actual: plan,
+        botConfig: {
+            agenteActivo: plan === 'vip',
+            agenteModo: 'mixto',
+            agenteTono: 'cercano'
+        },
         currency: 'S/',
         storeAlias: 'demo-store',
         inventory: [
@@ -12220,10 +12275,33 @@ window.startVisualDemo = (plan) => {
     const mobileName = document.getElementById('mobileBrandName');
     if (mobileName) mobileName.innerText = 'Usuario Demo';
 
+    document.body.classList.toggle('vip-platinum-profile', plan === 'vip');
+
+    const planBadgeHeader = document.getElementById('userPlanBadge');
+    if (planBadgeHeader) {
+        planBadgeHeader.removeAttribute('style');
+        planBadgeHeader.style.display = 'inline-block';
+        if (plan === 'vip') {
+            planBadgeHeader.className = 'badge-vip-platinum';
+            planBadgeHeader.innerText = 'Plan VIP';
+        } else {
+            planBadgeHeader.className = 'plan-badge';
+            planBadgeHeader.innerText = `Plan ${plan.toUpperCase()}`;
+            if (plan === 'pro') {
+                planBadgeHeader.style.color = '#FFD700';
+                planBadgeHeader.style.backgroundColor = 'rgba(255, 215, 0, 0.1)';
+            } else {
+                planBadgeHeader.style.color = 'var(--mac-green)';
+                planBadgeHeader.style.backgroundColor = 'rgba(52, 199, 89, 0.1)';
+            }
+        }
+    }
+
     const planBadgeSide = document.getElementById('userPlanBadgeSidebar');
     if (planBadgeSide) {
-        planBadgeSide.innerText = `Plan ${plan.toUpperCase()}`;
-        planBadgeSide.className = plan === 'pro' ? 'badge-pro-animated' : '';
+        planBadgeSide.removeAttribute('style');
+        planBadgeSide.innerText = plan === 'vip' ? 'Plan VIP' : `Plan ${plan.toUpperCase()}`;
+        planBadgeSide.className = plan === 'vip' ? 'badge-vip-platinum' : (plan === 'pro' ? 'badge-pro-animated' : '');
         planBadgeSide.style.display = 'inline-block';
     }
 
@@ -14913,57 +14991,62 @@ const _tourVisible = (selector) => {
     } catch (_) { return false; }
 };
 
-const buildDemoTourSteps = (sectionId, isPro) => {
+const buildDemoTourSteps = (sectionId, planMode = 'basico') => {
     const S = (selector, title, description, side = 'bottom') => ({ selector, popover: { title, description, side, align: 'start' } });
-    const proTag = '<br><b style="color:#5e5ce6;">🔒 Requiere Plan PRO.</b>';
+    const isVip = planMode === 'vip' || planMode === 'elite';
+    const isPro = isVip || planMode === 'pro';
     const defs = {
         homeSection: isPro ? [
-            S('#clientForm', '👥 Clientes ilimitados', 'En Plan PRO puedes registrar clientes y cuentas completas <b>sin límites</b>, con vencimientos y costos.'),
+            S('#clientForm', '👥 Clientes ilimitados', `En <b>Plan ${isVip ? 'VIP Platino' : 'PRO'}</b> puedes registrar clientes y cuentas matrices <b>sin límites</b>, con vencimientos y costos.`),
             S('#mainTable', '📋 Control de vencimientos', 'Semáforo de días restantes, renovaciones, recibos en imagen y envío de mensajes por WhatsApp.'),
             S('#sidebarPedidosLink', '🔔 Ventas con alerta', 'El bot despacha ventas automáticamente 24/7 y la campana te avisa de pedidos por revisar.', 'right'),
-            S(null, '🤖 Agente IA 24/7', 'Tu <b>Agente de Ventas y Soporte IA</b> responde precios, stock y soporte en WhatsApp, y se pausa solo cuando respondes tú.')
+            isVip
+                ? S(null, '👑 Agente IA 24/7 (Plan VIP)', 'Tu <b>Agente de Ventas y Soporte IA 24/7</b> atiende precios, stock y soporte en WhatsApp, pausándose solo cuando respondes tú, más tu insignia <b>Platino</b>.')
+                : S(null, '🤖 Bot PRO + Opción VIP', 'En <b>Plan PRO</b> tienes Bot QR, Campañas Spintax, Estados/Grupos y Pasarelas. Si deseas el <b>Agente IA 24/7</b>, está disponible en el <b>Plan VIP (S/ 45/mes)</b>.')
         ] : [
             S('#clientForm', '👥 Hasta 100 clientes', 'En Plan Básico registras hasta <b>100 clientes</b> con plataforma, precio y fecha de vencimiento.'),
             S('#mainTable', '📋 Tus clientes', 'Controla vencimientos, descarga <b>recibos en imagen</b> y envía <b>plantillas manuales</b> de WhatsApp con un clic.'),
             S('#sidebarPedidosLink', '🛒 Ventas pendientes', 'Aquí llegan los pedidos de tu Tiendita Web para aprobarlos manualmente.', 'right'),
-            S(null, '🔒 Funciones del Plan PRO', 'Bot WhatsApp automático, Agente IA 24/7, Campañas Masivas y Pasarelas automáticas están disponibles al subir a <b>PRO</b>.')
+            S(null, '🔒 Planes PRO y VIP', 'El Bot automático y Pasarelas están en <b>Plan PRO (S/ 25/mes)</b>, y el <b>Agente de Ventas y Soporte IA 24/7</b> en <b>Plan VIP (S/ 45/mes)</b>.')
         ],
         storeModal: isPro ? [
-            S('#storeModal', '🏪 Tiendita Web PRO', 'Catálogo con link único, combos, cupones y descuentos dinámicos para vender 24/7.', 'top'),
+            S('#storeModal', `🏪 Tiendita Web ${isVip ? 'VIP' : 'PRO'}`, 'Catálogo con link único, combos, cupones y descuentos dinámicos para vender 24/7.', 'top'),
             S('#storeLinkInput', '🔗 Tu link único', 'Compártelo en redes y estados; el cliente paga y el bot despacha desde tu inventario.'),
             S(null, '💳 Pasarelas automáticas', 'Conecta <b>Mercado Pago y Binance Pay</b> en Mi Perfil para cobrar y entregar sin intervenir.')
         ] : [
             S('#storeModal', '🏪 Tiendita Web', 'Tu catálogo público con <b>link único</b> y Portal de Clientes incluido en el Plan Básico.', 'top'),
             S('#storeLinkInput', '🔗 Tu link único', 'Compártelo con tus clientes para que te envíen su pedido y comprobante.'),
-            S(null, '🔒 Solo en PRO', 'Cobros con <b>pasarelas automáticas</b> (Mercado Pago / Binance) y entrega automática por bot.')
+            S(null, '🔒 Solo en PRO / VIP', 'Cobros con <b>pasarelas automáticas</b> (Mercado Pago / Binance) y entrega automática por bot.')
         ],
         inventoryModal: isPro ? [
             S('#inventoryModal', '📦 Inventario inteligente', 'Stock libre por plataforma, reglas de despacho y emparejamiento por producto.', 'top'),
-            S(null, '🤖 Despacho automático', 'Con PRO, el bot toma cuentas libres del inventario y las entrega apenas se confirma el pago.')
+            S(null, '🤖 Despacho automático', `Con ${isVip ? 'VIP' : 'PRO'}, el bot toma cuentas libres del inventario y las entrega apenas se confirma el pago.`)
         ] : [
             S('#inventoryModal', '📦 Inventario', 'Guarda perfiles y cuentas completas y asígnalas a tus clientes manualmente.', 'top'),
-            S(null, '🔒 Solo en PRO', 'La entrega <b>automática</b> desde inventario por el Bot de WhatsApp requiere Plan PRO.')
+            S(null, '🔒 Solo en PRO / VIP', 'La entrega <b>automática</b> desde inventario por el Bot de WhatsApp requiere Plan PRO o VIP.')
         ],
         pedidosModal: isPro ? [
             S('#pedidosList', '🛒 Pedidos y OCR', 'Revisa comprobantes con <b>validación OCR</b>; los pagos verificados pueden aprobarse automáticamente.', 'top'),
             S(null, '⚡ Ventas en vivo', 'Los pedidos reales aparecen aquí con alerta sonora y punto rojo en la campana.')
         ] : [
             S('#pedidosList', '🛒 Ventas pendientes', 'Aprueba pedidos de tu Tiendita revisando el comprobante y eligiendo cómo entregar.', 'top'),
-            S(null, '🔒 Solo en PRO', 'La aprobación y entrega <b>automáticas</b> por Bot requieren Plan PRO.')
+            S(null, '🔒 Solo en PRO / VIP', 'La aprobación y entrega <b>automáticas</b> por Bot requieren Plan PRO o VIP.')
         ],
         financeSection: [
             S('#financeSection', '📈 Finanzas y Metas', 'Ingresos, inversión, utilidad neta y metas mensuales de tu negocio' + (isPro ? '.' : ' (incluido en Básico).'), 'top')
         ],
         accessManagerSection: [
-            S('#accessManagerSection', '🔑 Gestor de Accesos', 'Administra accesos y códigos de verificación por correo para tus clientes' + (isPro ? '.' : '.'), 'top')
+            S('#accessManagerSection', '🔑 Motor de Códigos IMAP', 'Configura reglas seguras de códigos de verificación por correo y sub-usuarios (incluido en Básico, PRO y VIP).', 'top')
         ],
         profileSection: isPro ? [
             S('#tabPerfilMarca', '🎨 Tu marca', 'Logo, alias de tienda, métodos de pago y sonidos del panel.', 'top'),
-            S('.profile-tab-btn:nth-child(2)', '🤖 Bot, Agente IA y Campañas', 'Conecta tu WhatsApp por <b>QR</b>, activa el <b>Agente IA 24/7</b>, lanza <b>Campañas con Spintax</b> y programa <b>Estados y Grupos</b>.', 'bottom'),
+            S('.profile-tab-btn:nth-child(2)', isVip ? '👑 Bot + Agente IA 24/7 (VIP)' : '🤖 Bot, Campañas y Estados (PRO)', isVip
+                ? 'Conecta tu WhatsApp por <b>QR</b>, activa el <b>Agente IA 24/7</b>, lanza <b>Campañas Spintax</b> y programa <b>Estados y Grupos</b>.'
+                : 'Conecta tu WhatsApp por <b>QR</b>, lanza <b>Campañas con Spintax</b> y programa <b>Estados y Grupos</b> (el Agente IA 24/7 se activa en Plan VIP).', 'bottom'),
             S('#btnTabPasarelas', '💳 Pasarelas MP / Binance', 'Cobra y despacha automáticamente con tus credenciales.', 'bottom')
         ] : [
             S('#tabPerfilMarca', '🎨 Tu marca', 'Configura logo, alias de tu Tiendita y métodos de pago.', 'top'),
-            S('.profile-tab-btn:nth-child(2)', '🔒 Bot WhatsApp (PRO)', 'Bot automático, <b>Agente IA 24/7</b>, Campañas Masivas, Estados y Grupos requieren Plan PRO.', 'bottom')
+            S('.profile-tab-btn:nth-child(2)', '🔒 Bot y Agente IA (PRO / VIP)', 'Bot automático, Campañas Masivas y Estados están en Plan PRO; el <b>Agente IA 24/7</b> está en Plan VIP.', 'bottom')
         ]
     };
     return (defs[sectionId] || []).map(st => {
@@ -14982,8 +15065,7 @@ window.runDemoSectionTour = (sectionId) => {
         if (window._demoTourDriver && window._demoTourDriver.isActive && window._demoTourDriver.isActive()) return false;
 
         const plan = String(currentUserData?.plan_actual || 'basico').toLowerCase();
-        const isPro = plan === 'pro' || plan === 'elite';
-        const steps = buildDemoTourSteps(sectionId, isPro);
+        const steps = buildDemoTourSteps(sectionId, plan);
         if (steps.length === 0) return false;
 
         window._demoToursShown[sectionId] = true;
@@ -15719,7 +15801,7 @@ window.confirmImportExcel = async () => {
     const plan = String(currentUserData?.plan_actual || 'demo').toLowerCase();
     const limitePermitido = currentUserData?.limite_clientes || (plan === 'basico' ? 100 : 20);
 
-    if (!window.isUserAdmin() && plan !== 'pro' && plan !== 'elite') {
+    if (!window.isUserAdmin() && plan !== 'pro' && plan !== 'vip' && plan !== 'elite') {
         if (clients.length + totalToImport > limitePermitido) {
             const disponibles = Math.max(0, limitePermitido - clients.length);
             Swal.fire({
@@ -16113,7 +16195,7 @@ window.showImapHelpModal = (topic = 'gmail16') => {
     } else {
         title = '🔑 Contraseña de aplicación (16 dígitos)';
         html = box(`
-            <p style="margin:0 0 10px 0;">En <b>Correo Receptor</b> escribe el <b>buzón real</b> al que llegan los correos, por ejemplo <code>akzayt16@gmail.com</code>. Aunque la cuenta de Prime u otro servicio se haya registrado con variantes o puntos como <code>ak.zayt16@gmail.com</code>, el correo llega al mismo buzón.</p>
+            <p style="margin:0 0 10px 0;">En <b>Correo Receptor</b> escribe el <b>buzón real</b> al que llegan los correos, por ejemplo <code>tucorreo@gmail.com</code>. Aunque la cuenta de Prime u otro servicio se haya registrado con variantes o puntos como <code>tu.correo@gmail.com</code>, el correo llega al mismo buzón.</p>
             <p style="margin:0 0 6px 0;"><b>Pasos para crear la clave de 16 caracteres:</b></p>
             <ol style="margin:0 0 10px 0; padding-left:20px;">
                 <li>Entra a <b>myaccount.google.com</b> con ese Gmail.</li>
