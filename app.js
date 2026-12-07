@@ -3143,18 +3143,92 @@ window.saveClientData = async () => {
         // Sacamos la data principal de la primera plataforma seleccionada
         let primaryData = multiAccData[checked[0]] || window.getDefaultAccData();
 
-        // 🛠️ VINCULACIÓN DINÁMICA INTELIGENTE
-        let finalLinkedMasterId = null;
-        if (primaryData.email) {
-            const qMatriz = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid), where("email", "==", primaryData.email));
-            const snapMatriz = await getDocs(qMatriz);
-            if (!snapMatriz.empty) {
-                finalLinkedMasterId = snapMatriz.docs[0].id;
+        // 🛠️ VINCULACIÓN DINÁMICA INTELIGENTE + DETECCIÓN DE PERFILES OCUPADOS EN MATRICES
+        const { masterMap: liveMasterMap, masterList: liveMasterList, activeClients: freshActiveClients } = await fetchMasterAccountsAndActiveClients();
+
+        Object.entries(multiAccData).forEach(([platName, acc], idxPlat) => {
+            if (!acc) return;
+            let resolvedMat = (acc.masterAccountId && liveMasterMap[acc.masterAccountId]) ? liveMasterMap[acc.masterAccountId] : null;
+            if (!resolvedMat && idxPlat === 0 && typeof variablesEnlaceMatriz !== 'undefined' && variablesEnlaceMatriz.masterId && !editingClientId && liveMasterMap[variablesEnlaceMatriz.masterId]) {
+                const candMat = liveMasterMap[variablesEnlaceMatriz.masterId];
+                if (accountsSharePlatformForInventory(candMat.platform, acc.platform || platName)) {
+                    resolvedMat = candMat;
+                }
+            }
+            if (!resolvedMat && acc.email) {
+                const accEmailNorm = normalizeEmailForInventorySync(acc.email);
+                resolvedMat = liveMasterList.find(m =>
+                    !m.isInvite
+                    && normalizeEmailForInventorySync(m.email) === accEmailNorm
+                    && accountsSharePlatformForInventory(m.platform, acc.platform || platName)
+                ) || null;
+            }
+            if (resolvedMat) {
+                acc.masterAccountId = resolvedMat.id;
+            }
+        });
+
+        let finalLinkedMasterId = primaryData.masterAccountId || null;
+        if (!finalLinkedMasterId && typeof variablesEnlaceMatriz !== 'undefined' && variablesEnlaceMatriz.masterId && !editingClientId) {
+            finalLinkedMasterId = variablesEnlaceMatriz.masterId;
+        }
+
+        let unirAlExistente = false;
+        let clienteExistente = null;
+        if (!editingClientId) {
+            const cleanPhoneCheck = phone.replace(/[^\d]/g, '');
+            clienteExistente = clients.find(c => !c.archived && (c.phone ? c.phone.replace(/[^\d]/g, '') : '') === cleanPhoneCheck) || null;
+
+            if (clienteExistente) {
+                const decision = await Swal.fire({
+                    title: 'Cliente ya registrado',
+                    html: `Este número ya tiene <b>${clienteExistente.platform}</b> (vence el <b>${clienteExistente.date}</b>).<br><br>¿Cómo deseas guardar esta nueva plataforma?`,
+                    icon: 'question',
+                    showDenyButton: true,
+                    showCancelButton: true,
+                    confirmButtonText: '📅 Registro aparte (Otra fecha)',
+                    denyButtonText: '🔗 Unir al combo existente',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#007AFF',
+                    denyButtonColor: '#34C759',
+                    background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                    color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+                });
+
+                if (decision.isDismissed) {
+                    btn.innerText = origBtnText;
+                    btn.disabled = false;
+                    return;
+                }
+                unirAlExistente = decision.isDenied;
             }
         }
 
-        if (!finalLinkedMasterId && typeof variablesEnlaceMatriz !== 'undefined' && variablesEnlaceMatriz.masterId && !editingClientId) {
-            finalLinkedMasterId = variablesEnlaceMatriz.masterId;
+        const selfClientIdForConflict = editingClientId || (unirAlExistente && clienteExistente ? clienteExistente.id : null);
+        const saveConflicts = [];
+        Object.entries(multiAccData).forEach(([platName, acc]) => {
+            if (!acc || !acc.masterAccountId) return;
+            const matObj = liveMasterMap[acc.masterAccountId];
+            if (!matObj) return;
+            const isFullAcc = acc.saleType === 'Cuenta Completa' || acc.saleType === 'Completa';
+            const conflict = findMatrixSeatOrProfileConflict({
+                masterId: acc.masterAccountId,
+                masterData: matObj,
+                requestedProfile: acc.profile,
+                isFullSale: isFullAcc,
+                excludeClientId: selfClientIdForConflict,
+                activeClients: freshActiveClients
+            });
+            if (conflict.isConflict) saveConflicts.push(conflict);
+        });
+
+        if (saveConflicts.length > 0) {
+            const evictRes = await window.confirmAndEvictOccupiedMatrixConflicts(saveConflicts);
+            if (!evictRes.confirmed) {
+                btn.innerText = origBtnText;
+                btn.disabled = false;
+                return;
+            }
         }
 
         let generatedPortalCode = Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -3208,35 +3282,6 @@ window.saveClientData = async () => {
             window.showNotification("Actualizado");
         }
         else {
-            const cleanPhoneToSave = phone.replace(/[^\d]/g, '');
-            const clienteExistente = clients.find(c => (c.phone ? c.phone.replace(/[^\d]/g, '') : '') === cleanPhoneToSave);
-
-            let unirAlExistente = false;
-
-            if (clienteExistente) {
-                const decision = await Swal.fire({
-                    title: 'Cliente ya registrado',
-                    html: `Este número ya tiene <b>${clienteExistente.platform}</b> (vence el <b>${clienteExistente.date}</b>).<br><br>¿Cómo deseas guardar esta nueva plataforma?`,
-                    icon: 'question',
-                    showDenyButton: true,
-                    showCancelButton: true,
-                    confirmButtonText: '📅 Registro aparte (Otra fecha)',
-                    denyButtonText: '🔗 Unir al combo existente',
-                    cancelButtonText: 'Cancelar',
-                    confirmButtonColor: '#007AFF',
-                    denyButtonColor: '#34C759',
-                    background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
-                    color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
-                });
-
-                if (decision.isDismissed) {
-                    btn.innerText = origBtnText;
-                    btn.disabled = false;
-                    return;
-                }
-                unirAlExistente = decision.isDenied;
-            }
-
             if (clienteExistente && unirAlExistente) {
                 const plataformasCombinadas = Array.from(new Set([...clienteExistente.platform.split(',').map(p => p.trim()).filter(Boolean), ...checked])).join(', ');
                 const multiAccsCombinadas = { ...(clienteExistente.multiAccounts || {}), ...multiAccData };
@@ -8324,6 +8369,26 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         let plataformasEntregadasStr = plataforma;
 
         if (requiereInvitacion) {
+            // Verificar si el cupo/perfil en la matriz de invitación ya está ocupado antes de asignar
+            if (matrizId) {
+                const { masterMap: ordMatMap, activeClients: ordActiveClients } = await fetchMasterAccountsAndActiveClients();
+                const ordMatObj = ordMatMap[matrizId];
+                if (ordMatObj) {
+                    const invConflict = findMatrixSeatOrProfileConflict({
+                        masterId: matrizId,
+                        masterData: ordMatObj,
+                        requestedProfile: perfilMatriz || 'Invitación',
+                        isFullSale: false,
+                        excludeClientId: null,
+                        activeClients: ordActiveClients
+                    });
+                    if (invConflict.isConflict) {
+                        const evictInv = await window.confirmAndEvictOccupiedMatrixConflicts([invConflict]);
+                        if (!evictInv.confirmed) return;
+                    }
+                }
+            }
+
             // LÓGICA DE INVITACIÓN DIRECTA
             const rulesText = rulesDB[plataforma] || "";
             const multiAcc = {};
@@ -8395,16 +8460,36 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             const multiAccCombo = {};
             let primeraMatrizId = null;
 
+            // Verificar si alguna cuenta a entregar pertenece a una Cuenta Matriz con ese perfil ya ocupado
+            const { masterMap: delivMatMap, masterList: delivMatList, activeClients: delivActiveClients } = await fetchMasterAccountsAndActiveClients();
+            const delivConflicts = [];
+
             for (let cuenta of cuentasEntregar) {
-                let matrizAsignada = null;
-                const qMatriz = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid), where("email", "==", cuenta.email));
-                const snapMatriz = await getDocs(qMatriz);
-                if (!snapMatriz.empty) matrizAsignada = snapMatriz.docs[0].id;
+                let matrizAsignada = cuenta.masterAccountId && delivMatMap[cuenta.masterAccountId] ? cuenta.masterAccountId : null;
+                if (!matrizAsignada && cuenta.email) {
+                    const foundMat = delivMatList.find(m =>
+                        normalizeEmailForInventorySync(m.email) === normalizeEmailForInventorySync(cuenta.email)
+                        && accountsSharePlatformForInventory(m.platform, cuenta.platform)
+                    );
+                    if (foundMat) matrizAsignada = foundMat.id;
+                }
                 if (!primeraMatrizId && matrizAsignada) primeraMatrizId = matrizAsignada;
 
                 const saleTypeVal = cuenta.type === 'Completa' ? 'Cuenta Completa' : 'Perfil';
                 const profileVal = cuenta.profile || "1";
                 const pinVal = cuenta.pin || "N/A";
+
+                if (matrizAsignada && delivMatMap[matrizAsignada]) {
+                    const cfl = findMatrixSeatOrProfileConflict({
+                        masterId: matrizAsignada,
+                        masterData: delivMatMap[matrizAsignada],
+                        requestedProfile: profileVal,
+                        isFullSale: saleTypeVal === 'Cuenta Completa',
+                        excludeClientId: null,
+                        activeClients: delivActiveClients
+                    });
+                    if (cfl.isConflict) delivConflicts.push(cfl);
+                }
 
                 let multiPlatKey = cuenta.platform;
                 if (multiAccCombo[multiPlatKey]) {
@@ -8427,6 +8512,11 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 };
 
                 cuenta.rules = rulesDB[cuenta.platform] || "Uso personal, no modificar los datos de acceso.";
+            }
+
+            if (delivConflicts.length > 0) {
+                const evictDeliv = await window.confirmAndEvictOccupiedMatrixConflicts(delivConflicts);
+                if (!evictDeliv.confirmed) return;
             }
 
             stock = deductDeliveredAccountsFromStock(stock, cuentasEntregar);
@@ -9447,8 +9537,8 @@ window.renderMasterAccounts = async () => {
                         ${listaOcupadosHTML}
 
                         <div style="display: flex; justify-content: flex-end; margin-top: 2px;">
-                            <button type="button" style="font-size: 13px; padding: 10px 16px; width: 100%; margin: 0; text-align: center; background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.3); font-weight: 700; border-radius: 10px; cursor: pointer; transition: all 0.2s;" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', 'Invitación', ${acc.cost}, ${acc.maxProfiles})">
-                                + Asignar Cupo Libre
+                            <button type="button" style="font-size: 13px; padding: 10px 16px; width: 100%; margin: 0; text-align: center; background: ${libresSeguros > 0 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255, 149, 0, 0.14)'}; color: ${libresSeguros > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; border: 1px solid ${libresSeguros > 0 ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 149, 0, 0.35)'}; font-weight: 700; border-radius: 10px; cursor: pointer; transition: all 0.2s;" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', 'Invitación', ${acc.cost}, ${acc.maxProfiles})">
+                                ${libresSeguros > 0 ? '+ Asignar Cupo Libre' : '⇄ Reasignar Cupo (Matriz llena)'}
                             </button>
                         </div>
                     </div>
@@ -9491,7 +9581,12 @@ window.renderMasterAccounts = async () => {
                                     <button class="action-btn" onclick="window.editarClienteDesdeMatriz('${clienteEnPerfil.id}')" title="Editar cliente" style="background:none; border:none; padding:2px 4px; cursor:pointer; color:var(--mac-text-secondary); font-size:13px; width:auto; margin:0;"><i class='bx bx-edit-alt'></i></button>
                                 </div>
                                 <span style="font-weight: 700; font-size: 13.5px; color: var(--mac-text-main); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${clienteEnPerfil.name}</span>
-                                <small style="color: var(--mac-text-secondary); font-size: 11.5px; display: flex; align-items: center; gap: 4px;"><i class='bx bx-calendar' style="font-size: 13px; color: var(--mac-blue);"></i> ${clienteEnPerfil.date}</small>
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+                                    <small style="color: var(--mac-text-secondary); font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;"><i class='bx bx-calendar' style="font-size: 13px; color: var(--mac-blue);"></i> ${clienteEnPerfil.date}</small>
+                                    <button type="button" class="btn-matrix-reassign-slot" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${i}, ${acc.cost}, ${acc.maxProfiles})" title="Reemplazar y asignar nuevo cliente en este perfil">
+                                        ⇄ Reasignar
+                                    </button>
+                                </div>
                             </div>
                         `;
                     } else {
@@ -9686,8 +9781,472 @@ window.renewMasterAccount = async (masterId, platformHint = '', currentExpiryHin
     }
 };
 
-// 7. ACCIÓN PARA SALTAR AL FORMULARIO DE CLIENTE DESDE LA MATRIZ (CON LIMPIEZA DE STOCK FANTASMA)
+/* =========================================================
+   MOTOR DE DETECCIÓN Y REEMPLAZO SEGURO DE PERFILES / CUPOS OCUPADOS EN MATRICES
+   ========================================================= */
+const escapeMatrixConflictHtml = (raw) => String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+async function fetchMasterAccountsAndActiveClients() {
+    const masterMap = {};
+    const masterList = [];
+    let activeClients = [];
+
+    if (window.isDemoMode === true) {
+        (window.demoMasterAccounts || []).forEach(m => {
+            if (!m || !m.id) return;
+            const copy = { ...m };
+            masterMap[m.id] = copy;
+            masterList.push(copy);
+        });
+        activeClients = Array.isArray(clients) ? clients.filter(c => c && !c.archived) : [];
+        return { masterMap, masterList, activeClients };
+    }
+
+    if (!currentUser?.uid) {
+        return { masterMap, masterList, activeClients };
+    }
+
+    const [snapMat, snapCli] = await Promise.all([
+        getDocs(query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid))),
+        getDocs(query(collection(db, "clients"), where("userId", "==", currentUser.uid)))
+    ]);
+
+    snapMat.forEach(d => {
+        const obj = { id: d.id, ...d.data() };
+        masterMap[d.id] = obj;
+        masterList.push(obj);
+    });
+
+    activeClients = snapCli.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(c => !c.archived);
+
+    return { masterMap, masterList, activeClients };
+}
+
+function getClientEntriesLinkedToMaster(clientObj, masterId, masterData) {
+    const entries = [];
+    if (!clientObj || clientObj.archived || !masterId) return entries;
+
+    const matEmailNorm = normalizeEmailForInventorySync(masterData?.email);
+    const matPlat = String(masterData?.platform || '').trim();
+
+    if (clientObj.multiAccounts && typeof clientObj.multiAccounts === 'object' && !Array.isArray(clientObj.multiAccounts)) {
+        Object.entries(clientObj.multiAccounts).forEach(([platKey, acc]) => {
+            if (!acc) return;
+            const profClean = String(acc.profile || '').trim();
+            const isExplicitlyUnlinked = !acc.masterAccountId && (!profClean || profClean.toLowerCase() === 'sin asignar');
+
+            const linkedById = acc.masterAccountId === masterId;
+            const linkedByLegacyRoot = !acc.masterAccountId && clientObj.linkedMasterId === masterId && accountsSharePlatformForInventory(platKey, matPlat);
+            const linkedByEmail = !isExplicitlyUnlinked && !acc.masterAccountId && !clientObj.linkedMasterId && matEmailNorm && acc.email
+                && normalizeEmailForInventorySync(acc.email) === matEmailNorm
+                && accountsSharePlatformForInventory(acc.platform || platKey, matPlat);
+
+            if (linkedById || linkedByLegacyRoot || linkedByEmail) {
+                entries.push({
+                    source: 'multi',
+                    platKey,
+                    profileStr: profClean,
+                    isCompleta: acc.saleType === 'Cuenta Completa' || acc.saleType === 'Completa'
+                });
+            }
+        });
+        return entries;
+    }
+
+    const legacyProfClean = String(clientObj.accountProfile || '').trim();
+    const legacyUnlinked = !clientObj.linkedMasterId && (!legacyProfClean || legacyProfClean.toLowerCase() === 'sin asignar');
+    const legacyById = clientObj.linkedMasterId === masterId;
+    const legacyByEmail = !legacyUnlinked && !clientObj.linkedMasterId && matEmailNorm && clientObj.accountEmail
+        && normalizeEmailForInventorySync(clientObj.accountEmail) === matEmailNorm
+        && accountsSharePlatformForInventory(clientObj.platform, matPlat);
+
+    if (legacyById || legacyByEmail) {
+        entries.push({
+            source: 'legacy',
+            platKey: null,
+            profileStr: legacyProfClean,
+            isCompleta: clientObj.accountSaleType === 'Cuenta Completa' || clientObj.accountSaleType === 'Completa'
+        });
+    }
+    return entries;
+}
+
+function findMatrixSeatOrProfileConflict({ masterId, masterData, requestedProfile = '', isFullSale = false, excludeClientId = null, activeClients = [] }) {
+    if (!masterId || !masterData) return { isConflict: false };
+    const maxProfiles = Math.max(1, parseInt(masterData.maxProfiles, 10) || 1);
+    const isInvite = Boolean(masterData.isInvite);
+
+    const othersOnMaster = [];
+    (activeClients || []).forEach(other => {
+        if (!other || other.archived) return;
+        if (excludeClientId && String(other.id) === String(excludeClientId)) return;
+        const entries = getClientEntriesLinkedToMaster(other, masterId, masterData);
+        if (entries.length > 0) {
+            othersOnMaster.push({ client: other, entries });
+        }
+    });
+
+    if (othersOnMaster.length === 0) return { isConflict: false };
+
+    if (isInvite) {
+        const reqNums = (String(requestedProfile || '').match(/\d+/g) || []).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n));
+        if (reqNums.length > 0) {
+            const exactSeatMatches = [];
+            othersOnMaster.forEach(occ => {
+                const occNums = occ.entries.flatMap(e => (String(e.profileStr || '').match(/\d+/g) || []).map(n => parseInt(n, 10)));
+                const overlap = reqNums.filter(n => occNums.includes(n));
+                if (overlap.length > 0) {
+                    exactSeatMatches.push({ ...occ, overlappingNums: overlap });
+                }
+            });
+            if (exactSeatMatches.length > 0) {
+                const nums = [...new Set(exactSeatMatches.flatMap(x => x.overlappingNums))].sort((a, b) => a - b);
+                return {
+                    isConflict: true,
+                    mode: 'invite_exact',
+                    masterId,
+                    masterData,
+                    requestedProfile,
+                    isFullSale,
+                    seatLabel: nums.length > 1 ? `Cupos ${nums.join(', ')}` : `Cupo ${nums[0]}`,
+                    overlappingNums: nums,
+                    occupants: exactSeatMatches
+                };
+            }
+        }
+
+        if (isFullSale) {
+            return {
+                isConflict: true,
+                mode: 'invite_full',
+                masterId,
+                masterData,
+                requestedProfile,
+                isFullSale: true,
+                seatLabel: `Todos los cupos (${othersOnMaster.length} ocupado${othersOnMaster.length === 1 ? '' : 's'})`,
+                overlappingNums: [],
+                occupants: othersOnMaster.map(o => ({ ...o, overlappingNums: [] }))
+            };
+        }
+
+        if (othersOnMaster.length >= maxProfiles) {
+            const sortedOcc = [...othersOnMaster]
+                .sort((a, b) => String(a.client.date || '9999-99-99').localeCompare(String(b.client.date || '9999-99-99')))
+                .map(o => ({ ...o, overlappingNums: [] }));
+            return {
+                isConflict: true,
+                mode: 'invite_capacity',
+                masterId,
+                masterData,
+                requestedProfile,
+                isFullSale: false,
+                seatLabel: `Cupos llenos (${othersOnMaster.length}/${maxProfiles} ocupados)`,
+                overlappingNums: [],
+                occupants: sortedOcc
+            };
+        }
+
+        return { isConflict: false };
+    }
+
+    // Matriz por Perfiles (1..maxProfiles)
+    const allSlots = Array.from({ length: maxProfiles }, (_, idx) => idx + 1);
+    const requestedNums = isFullSale
+        ? allSlots
+        : [...new Set((String(requestedProfile || '').match(/\d+/g) || []).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n)))];
+
+    if (!isFullSale && requestedNums.length === 0) return { isConflict: false };
+
+    const conflictingOccupants = [];
+    othersOnMaster.forEach(occ => {
+        const occHasCompleta = occ.entries.some(e => e.isCompleta);
+        const occNums = occHasCompleta
+            ? allSlots
+            : [...new Set(occ.entries.flatMap(e => (String(e.profileStr || '').match(/\d+/g) || []).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n))))];
+
+        const overlap = isFullSale
+            ? (occNums.length > 0 ? occNums : [1])
+            : requestedNums.filter(n => occNums.includes(n));
+
+        if (overlap.length > 0 || occHasCompleta) {
+            conflictingOccupants.push({
+                ...occ,
+                overlappingNums: overlap.length > 0 ? overlap : requestedNums
+            });
+        }
+    });
+
+    if (conflictingOccupants.length === 0) return { isConflict: false };
+
+    const allOverlapping = [...new Set(conflictingOccupants.flatMap(o => o.overlappingNums))].sort((a, b) => a - b);
+    const seatLabel = isFullSale
+        ? `Cuenta Completa (perfiles ${allOverlapping.join(', ')})`
+        : (allOverlapping.length > 1 ? `Perfiles ${allOverlapping.join(', ')}` : `Perfil ${allOverlapping[0] ?? requestedProfile}`);
+
+    return {
+        isConflict: true,
+        mode: 'profile',
+        masterId,
+        masterData,
+        requestedProfile,
+        isFullSale,
+        seatLabel,
+        overlappingNums: allOverlapping,
+        occupants: conflictingOccupants
+    };
+}
+
+async function unlinkOccupantFromMatrixSlot(occupantRecord, { masterId, overlappingNums = [], evictAllOnMaster = false } = {}) {
+    const oldClient = occupantRecord?.client;
+    if (!oldClient || !oldClient.id) return;
+
+    const patch = {};
+
+    if (oldClient.multiAccounts && typeof oldClient.multiAccounts === 'object' && !Array.isArray(oldClient.multiAccounts)) {
+        const mAccs = JSON.parse(JSON.stringify(oldClient.multiAccounts));
+        (occupantRecord.entries || []).forEach(entry => {
+            if (entry.source !== 'multi' || !entry.platKey || !mAccs[entry.platKey]) return;
+            const cur = mAccs[entry.platKey];
+            const prevNums = (String(cur.profile || '').match(/\d+/g) || []).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n));
+            const remainingNums = (!evictAllOnMaster && !entry.isCompleta && overlappingNums.length > 0)
+                ? prevNums.filter(n => !overlappingNums.includes(n))
+                : [];
+
+            if (remainingNums.length > 0) {
+                cur.profile = remainingNums.join(', ');
+                cur.units = remainingNums.length;
+                cur.masterAccountId = masterId;
+            } else {
+                cur.masterAccountId = null;
+                cur.profile = '';
+                cur.email = '';
+                cur.password = '';
+                cur.pin = '';
+            }
+        });
+
+        patch.multiAccounts = mAccs;
+        const firstPlatKey = String(oldClient.platform || '').split(',').map(p => p.trim()).find(p => mAccs[p]) || Object.keys(mAccs)[0];
+        const primaryAcc = firstPlatKey ? mAccs[firstPlatKey] : null;
+        if (primaryAcc) {
+            patch.linkedMasterId = primaryAcc.masterAccountId || null;
+            patch.accountProfile = primaryAcc.profile || '';
+            patch.accountEmail = primaryAcc.email || '';
+            patch.accountPassword = primaryAcc.password || '';
+            patch.accountPin = primaryAcc.pin || '';
+        } else if (oldClient.linkedMasterId === masterId) {
+            patch.linkedMasterId = null;
+            patch.accountProfile = '';
+            patch.accountEmail = '';
+            patch.accountPassword = '';
+        }
+    } else {
+        const prevNums = (String(oldClient.accountProfile || '').match(/\d+/g) || []).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n));
+        const isOldCompleta = oldClient.accountSaleType === 'Cuenta Completa' || oldClient.accountSaleType === 'Completa';
+        const remainingNums = (!evictAllOnMaster && !isOldCompleta && overlappingNums.length > 0)
+            ? prevNums.filter(n => !overlappingNums.includes(n))
+            : [];
+
+        if (remainingNums.length > 0) {
+            patch.accountProfile = remainingNums.join(', ');
+            patch.accountUnits = remainingNums.length;
+        } else {
+            patch.linkedMasterId = null;
+            patch.accountProfile = '';
+            patch.accountEmail = '';
+            patch.accountPassword = '';
+            patch.accountPin = '';
+        }
+    }
+
+    if (!window.isDemoMode && currentUser?.uid) {
+        await updateDoc(doc(db, "clients", oldClient.id), patch);
+    }
+
+    const memIdx = clients.findIndex(x => x && x.id === oldClient.id);
+    if (memIdx !== -1) {
+        clients[memIdx] = { ...clients[memIdx], ...patch };
+    }
+}
+
+window.confirmAndEvictOccupiedMatrixConflicts = async (conflictsList) => {
+    const validConflicts = (Array.isArray(conflictsList) ? conflictsList : []).filter(c => c && c.isConflict);
+    if (validConflicts.length === 0) return { confirmed: true, evictedCount: 0 };
+
+    const isDark = document.body.classList.contains('dark-mode');
+    const evictionPlan = [];
+
+    for (const conflict of validConflicts) {
+        const matPlat = escapeMatrixConflictHtml(conflict.masterData?.platform || 'Matriz');
+        const matMail = escapeMatrixConflictHtml(conflict.masterData?.email || '');
+        const seatText = escapeMatrixConflictHtml(conflict.seatLabel || 'Perfil seleccionado');
+        const isMultiInviteChoice = conflict.mode === 'invite_capacity' && conflict.occupants.length > 1;
+
+        const occupantsCardsHtml = conflict.occupants.map(occ => {
+            const cName = escapeMatrixConflictHtml(occ.client?.name || 'Cliente sin nombre');
+            const cPhone = escapeMatrixConflictHtml(occ.client?.phone || '');
+            const cDate = escapeMatrixConflictHtml(occ.client?.date || 'Sin fecha');
+            const profNote = !conflict.masterData?.isInvite && occ.overlappingNums?.length > 0
+                ? `<span style="background:rgba(255,149,0,0.16); color:#FF9500; font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px;">Perfil ${escapeMatrixConflictHtml(occ.overlappingNums.join(', '))}</span>`
+                : `<span style="background:rgba(255,149,0,0.16); color:#FF9500; font-size:11px; font-weight:800; padding:2px 8px; border-radius:999px;">Ocupado</span>`;
+
+            return `
+                <div style="padding:10px 12px; border-radius:10px; background:var(--mac-surface-elevated, rgba(142,142,147,0.1)); border:1px solid var(--mac-border); display:flex; flex-direction:column; gap:4px; text-align:left;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <strong style="font-size:13.5px; color:var(--mac-text-main); overflow-wrap:anywhere;">👤 ${cName}</strong>
+                        ${profNote}
+                    </div>
+                    <div style="font-size:12px; color:var(--mac-text-secondary); display:flex; flex-wrap:wrap; gap:10px;">
+                        ${cPhone ? `<span>📱 ${cPhone}</span>` : ''}
+                        <span>📅 Vence: ${cDate}</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        const selectorHtml = isMultiInviteChoice ? `
+            <div style="margin-top:10px; text-align:left;">
+                <label for="swal-evict-occupant-select" style="display:block; font-size:12px; font-weight:700; color:var(--mac-text-main); margin-bottom:5px;">
+                    Selecciona a qué cliente retirar para liberar 1 cupo:
+                </label>
+                <select id="swal-evict-occupant-select" style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--mac-border); background:var(--mac-surface); color:var(--mac-text-main); font-size:13px; box-sizing:border-box;">
+                    ${conflict.occupants.map((occ, idx) => `<option value="${idx}">👤 ${escapeMatrixConflictHtml(occ.client?.name || 'Cliente')} (Vence: ${escapeMatrixConflictHtml(occ.client?.date || '-')})</option>`).join('')}
+                </select>
+            </div>
+        ` : '';
+
+        const decision = await Swal.fire({
+            icon: 'warning',
+            title: '⚠️ Perfil / Espacio Ocupado',
+            html: `
+                <div style="text-align:left; font-size:13px; line-height:1.45; display:flex; flex-direction:column; gap:10px;">
+                    <div style="padding:10px 12px; border-radius:10px; background:rgba(255,149,0,0.1); border:1px solid rgba(255,149,0,0.32);">
+                        <div style="font-weight:800; color:var(--mac-text-main); margin-bottom:2px;">${matPlat} · <span style="font-weight:600; overflow-wrap:anywhere;">${matMail}</span></div>
+                        <div style="color:#FF9500; font-weight:800; font-size:13.5px;">Espacio en conflicto: ${seatText}</div>
+                    </div>
+                    <div style="font-size:12.5px; color:var(--mac-text-secondary); font-weight:600;">
+                        Actualmente ocupado por:
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:7px; max-height:185px; overflow-y:auto; padding-right:2px;">
+                        ${occupantsCardsHtml}
+                    </div>
+                    ${selectorHtml}
+                    <p style="margin:2px 0 0 0; font-size:12px; color:var(--mac-text-secondary);">
+                        ¿Deseas desvincular al cliente actual de este espacio y asignarlo al nuevo?
+                    </p>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, sacar al actual y asignar nuevo',
+            cancelButtonText: 'No, fue un error',
+            confirmButtonColor: '#FF9500',
+            cancelButtonColor: '#6B7280',
+            reverseButtons: false,
+            customClass: {
+                popup: 'swal-matrix-conflict-popup',
+                actions: 'swal-matrix-conflict-actions',
+                confirmButton: 'swal-matrix-conflict-confirm',
+                cancelButton: 'swal-matrix-conflict-cancel'
+            },
+            background: isDark ? '#1c1c1e' : '#ffffff',
+            color: isDark ? '#ffffff' : '#000000',
+            preConfirm: () => {
+                if (isMultiInviteChoice) {
+                    const selIdx = parseInt(document.getElementById('swal-evict-occupant-select')?.value, 10) || 0;
+                    return { selectedIdx: selIdx };
+                }
+                return { selectedIdx: -1 };
+            }
+        });
+
+        if (!decision.isConfirmed) {
+            return { confirmed: false, evictedCount: 0 };
+        }
+
+        const chosenOccupants = (isMultiInviteChoice && decision.value?.selectedIdx >= 0 && conflict.occupants[decision.value.selectedIdx])
+            ? [conflict.occupants[decision.value.selectedIdx]]
+            : conflict.occupants;
+
+        evictionPlan.push({
+            conflict,
+            occupantsToEvict: chosenOccupants
+        });
+    }
+
+    let evictedCount = 0;
+    for (const step of evictionPlan) {
+        const { conflict, occupantsToEvict } = step;
+        const evictAllOnMaster = Boolean(conflict.masterData?.isInvite || conflict.isFullSale);
+
+        for (const occ of occupantsToEvict) {
+            await unlinkOccupantFromMatrixSlot(occ, {
+                masterId: conflict.masterId,
+                overlappingNums: conflict.overlappingNums || [],
+                evictAllOnMaster
+            });
+            evictedCount++;
+        }
+
+        if (!window.isDemoMode && currentUser?.uid) {
+            await updateDoc(doc(db, "masterAccounts", conflict.masterId), { lastReassignedAt: Date.now() }).catch(() => { });
+        }
+
+        await window.removeOccupiedMatrixProfilesFromInventory(
+            conflict.masterData?.platform || '',
+            conflict.masterData?.email || '',
+            conflict.isFullSale ? 'all' : conflict.requestedProfile,
+            { masterId: conflict.masterId }
+        );
+    }
+
+    if (typeof window.renderTable === 'function') window.renderTable();
+    if (typeof window.renderInventory === 'function') window.renderInventory();
+    if (document.getElementById('matricesSection')?.classList.contains('active-section') && typeof window.renderMasterAccounts === 'function') {
+        await window.renderMasterAccounts();
+    }
+
+    return { confirmed: true, evictedCount };
+};
+
+// 7. ACCIÓN PARA SALTAR AL FORMULARIO DE CLIENTE DESDE LA MATRIZ (CON VALIDACIÓN DE OCUPACIÓN Y LIMPIEZA DE STOCK)
 window.vincularClienteAMatriz = async (masterId, platform, email, pass, profileNum, matCost = 0, matMaxProfiles = 1) => {
+    try {
+        const { masterMap, activeClients } = await fetchMasterAccountsAndActiveClients();
+        const matData = masterMap[masterId] || {
+            id: masterId,
+            platform,
+            email,
+            pass,
+            cost: matCost,
+            maxProfiles: matMaxProfiles,
+            isInvite: profileNum === 'Invitación'
+        };
+
+        const slotConflict = findMatrixSeatOrProfileConflict({
+            masterId,
+            masterData: matData,
+            requestedProfile: String(profileNum ?? ''),
+            isFullSale: false,
+            excludeClientId: null,
+            activeClients
+        });
+
+        if (slotConflict.isConflict) {
+            if (window.checkDemo && window.checkDemo()) return;
+            const evictRes = await window.confirmAndEvictOccupiedMatrixConflicts([slotConflict]);
+            if (!evictRes.confirmed) return;
+        }
+    } catch (err) {
+        console.error("Error verificando disponibilidad en matriz:", err);
+    }
+
     variablesEnlaceMatriz.masterId = masterId;
     variablesEnlaceMatriz.profileNum = profileNum;
 
@@ -9874,7 +10433,39 @@ window.openLinkModal = async (clientId, clientPlatform) => {
 
         if (formValues && formValues.length > 0) {
             if (window.checkDemo && window.checkDemo()) return;
-            let multiAccounts = c.multiAccounts || {};
+
+            // Verificar antes de guardar si alguno de los perfiles/cupos elegidos ya está ocupado por otro cliente activo
+            const { activeClients: linkActiveClients } = await fetchMasterAccountsAndActiveClients();
+            const linkConflicts = [];
+
+            for (const vinculo of formValues) {
+                if (!vinculo.matrizId) continue;
+                const matrizSeleccionada = masterDataMap[vinculo.matrizId];
+                if (!matrizSeleccionada) continue;
+                const existingAccForPlat = (c.multiAccounts && c.multiAccounts[vinculo.plataforma]) ? c.multiAccounts[vinculo.plataforma] : {};
+                const isFullSale = existingAccForPlat.saleType === 'Cuenta Completa' || existingAccForPlat.saleType === 'Completa';
+
+                const conflict = findMatrixSeatOrProfileConflict({
+                    masterId: vinculo.matrizId,
+                    masterData: matrizSeleccionada,
+                    requestedProfile: vinculo.perfil,
+                    isFullSale,
+                    excludeClientId: clientId,
+                    activeClients: linkActiveClients
+                });
+                if (conflict.isConflict) {
+                    linkConflicts.push(conflict);
+                }
+            }
+
+            if (linkConflicts.length > 0) {
+                const evictRes = await window.confirmAndEvictOccupiedMatrixConflicts(linkConflicts);
+                if (!evictRes.confirmed) {
+                    return;
+                }
+            }
+
+            let multiAccounts = c.multiAccounts ? JSON.parse(JSON.stringify(c.multiAccounts)) : {};
 
             if (!c.multiAccounts) {
                 plataformas.forEach(p => {
@@ -9902,14 +10493,18 @@ window.openLinkModal = async (clientId, clientPlatform) => {
                     const matrizSeleccionada = masterDataMap[vinculo.matrizId];
                     multiAccounts[vinculo.plataforma].masterAccountId = vinculo.matrizId;
                     multiAccounts[vinculo.plataforma].profile = vinculo.perfil;
-                    multiAccounts[vinculo.plataforma].email = matrizSeleccionada.email;
-                    multiAccounts[vinculo.plataforma].password = matrizSeleccionada.pass;
+                    if (!matrizSeleccionada.isInvite) {
+                        multiAccounts[vinculo.plataforma].email = matrizSeleccionada.email;
+                        multiAccounts[vinculo.plataforma].password = matrizSeleccionada.pass;
+                    }
 
                     if (vinculo.plataforma === formValues[0].plataforma) {
                         rootUpdates.linkedMasterId = vinculo.matrizId;
                         rootUpdates.accountProfile = vinculo.perfil;
-                        rootUpdates.accountEmail = matrizSeleccionada.email;
-                        rootUpdates.accountPassword = matrizSeleccionada.pass;
+                        if (!matrizSeleccionada.isInvite) {
+                            rootUpdates.accountEmail = matrizSeleccionada.email;
+                            rootUpdates.accountPassword = matrizSeleccionada.pass;
+                        }
                     }
                 }
             });
@@ -9919,20 +10514,24 @@ window.openLinkModal = async (clientId, clientPlatform) => {
                 ...rootUpdates
             });
 
-            // Dar de baja automáticamente del inventario cualquier perfil/cupo recién vinculado a una matriz
+            // Sincronizar marca de actualización en matrices vinculadas y dar de baja del inventario cualquier perfil/cupo ocupado
+            const refreshedActiveClients = clients.filter(cl => cl && !cl.archived);
             for (const vinculo of formValues) {
                 if (!vinculo.matrizId) continue;
                 const matrizSeleccionada = masterDataMap[vinculo.matrizId];
                 if (!matrizSeleccionada) continue;
+                await updateDoc(doc(db, "masterAccounts", vinculo.matrizId), { lastAssignedAt: Date.now() }).catch(() => { });
+
                 const accLinked = multiAccounts[vinculo.plataforma] || {};
                 const isFullSale = accLinked.saleType === 'Cuenta Completa' || accLinked.saleType === 'Completa';
                 let slotsToClean = isFullSale ? 'all' : vinculo.perfil;
 
                 if (matrizSeleccionada.isInvite) {
-                    const prevOccupied = matrizSeleccionada.ocupados || 0;
-                    const wasAlreadyLinkedHere = (c.multiAccounts && c.multiAccounts[vinculo.plataforma]?.masterAccountId === vinculo.matrizId) || c.linkedMasterId === vinculo.matrizId;
-                    const newOccupiedCount = wasAlreadyLinkedHere ? prevOccupied : (prevOccupied + 1);
-                    if (newOccupiedCount >= (parseInt(matrizSeleccionada.maxProfiles, 10) || 1)) {
+                    const currentOccupied = refreshedActiveClients.filter(cl =>
+                        cl.id === clientId
+                        || getClientEntriesLinkedToMaster(cl, vinculo.matrizId, matrizSeleccionada).length > 0
+                    ).length;
+                    if (currentOccupied >= (parseInt(matrizSeleccionada.maxProfiles, 10) || 1)) {
                         slotsToClean = 'all';
                     }
                 }
@@ -9946,8 +10545,9 @@ window.openLinkModal = async (clientId, clientPlatform) => {
             }
 
             window.showNotification("✅ Vínculos guardados y datos actualizados.");
-            loadUserClients();
-            if (document.getElementById('matricesSection')?.classList.contains('active-section') && typeof window.renderMasterAccounts === 'function') {
+            await loadUserClients();
+            if (typeof window.renderInventory === 'function') window.renderInventory();
+            if (typeof window.renderMasterAccounts === 'function' && document.getElementById('masterAccountsList')) {
                 window.renderMasterAccounts();
             }
         }
