@@ -856,7 +856,7 @@ function startDemoExpirationWatcher() {
 
 window.doLogout = async () => {
     stopDemoExpirationWatcher();
-    document.body.classList.remove('vip-platinum-profile');
+    _activeImapEngineTab = 'imapTabEnlace';
     window.isDemoMode = false;
     window._demoExpiryModalOpen = false;
     window.isGoogleSignup = false;
@@ -925,7 +925,6 @@ onAuthStateChanged(auth, async (user) => {
                 // 👑 VALIDACIÓN Y ASIGNACIÓN DE PRIVILEGIOS TOTALES DE ADMINISTRADOR
                 const isAdmin = isMasterAdminEmail || window.isUserAdmin(currentUserData, user);
                 if (isAdmin) {
-                    document.body.classList.remove('vip-platinum-profile');
                     currentUserData.role = 'admin';
                     currentUserData.plan_actual = 'elite';
                     currentUserData.active = true;
@@ -980,9 +979,8 @@ onAuthStateChanged(auth, async (user) => {
 
                 if (document.getElementById('brandName')) document.getElementById('brandName').innerText = currentUserData.name || 'Mi Panel';
 
-                // --- 1. LÓGICA DE LA INSIGNIA ORIGINAL (MÓVIL / CABECERA) + PERFIL PLATINO VIP ---
+                // --- 1. LÓGICA DE LA INSIGNIA ORIGINAL (MÓVIL / CABECERA) ---
                 const activeUserPlan = (currentUserData.plan_actual || 'demo').toLowerCase();
-                document.body.classList.toggle('vip-platinum-profile', !isAdmin && activeUserPlan === 'vip');
 
                 const planBadge = document.getElementById('userPlanBadge');
                 if (planBadge && !isAdmin) {
@@ -12566,8 +12564,6 @@ window.startVisualDemo = (plan) => {
     const mobileName = document.getElementById('mobileBrandName');
     if (mobileName) mobileName.innerText = 'Usuario Demo';
 
-    document.body.classList.toggle('vip-platinum-profile', plan === 'vip');
-
     const planBadgeHeader = document.getElementById('userPlanBadge');
     if (planBadgeHeader) {
         planBadgeHeader.removeAttribute('style');
@@ -16242,10 +16238,15 @@ let _editingMailboxBackup = null;
 let _editingMailboxIsNew = false;
 
 let _tempCodeRules = [];
+let _editingRuleIndex = -1;
+let _editingRuleBackup = null;
+let _editingRuleIsNew = false;
+
 let _tempCodeEmailBindings = [];
 let _editingBindingIndex = -1;
 let _editingBindingBackup = null;
 let _editingBindingIsNew = false;
+let _activeImapEngineTab = 'imapTabEnlace';
 let _publicCodesSellerData = null;
 let _selectedPublicRuleId = '';
 
@@ -16476,6 +16477,26 @@ const getUserPlatformOptions = () => {
     return names;
 };
 
+window.switchImapEngineTab = (tabId, tabEl = null) => {
+    const validTabs = ['imapTabEnlace', 'imapTabBuzones', 'imapTabVinculacion', 'imapTabReglas'];
+    const targetTabId = validTabs.includes(tabId) ? tabId : 'imapTabEnlace';
+    _activeImapEngineTab = targetTabId;
+
+    document.querySelectorAll('#accessManagerSection .imap-engine-tab-pane').forEach(pane => {
+        pane.style.display = pane.id === targetTabId ? 'block' : 'none';
+    });
+
+    document.querySelectorAll('#imapEngineTabsBar .chrome-tab').forEach(btn => {
+        const isMatch = tabEl ? (btn === tabEl) : (btn.getAttribute('data-imap-tab') === targetTabId);
+        btn.classList.toggle('active', isMatch);
+    });
+
+    const sharedSaveWrap = document.getElementById('imapSharedSaveWrap');
+    if (sharedSaveWrap) {
+        sharedSaveWrap.style.display = targetTabId === 'imapTabEnlace' ? 'none' : 'block';
+    }
+};
+
 window.initImapEnginePanel = () => {
     if (!currentUserData) return;
     const isDemo = window.isDemoMode === true;
@@ -16490,6 +16511,7 @@ window.initImapEnginePanel = () => {
     window.initImapMailboxesEditor();
     window.initCodeEmailBindingsEditor();
     window.initCodeRulesEditor();
+    window.switchImapEngineTab(_activeImapEngineTab || 'imapTabEnlace');
 };
 
 const serializeCleanImapMailboxes = (list) => {
@@ -17153,8 +17175,54 @@ window.deleteCodeEmailBinding = async (index) => {
 
 window.removeCodeEmailBinding = window.deleteCodeEmailBinding;
 
+const serializeCleanCodeRules = (list) => {
+    return (Array.isArray(list) ? list : [])
+        .filter(r => r && String(r.plataforma || '').trim() !== '')
+        .map((r, i) => {
+            const cleanLen = ['4', '6', '8', 'auto', 'link'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto';
+            const fallbackName = cleanLen === 'link'
+                ? `${r.plataforma} - Enlace de Verificación`
+                : `${r.plataforma} - Código de Verificación`;
+            const rawBlocked = r.frasesBloqueadas !== undefined && r.frasesBloqueadas !== null
+                ? String(r.frasesBloqueadas).trim()
+                : (cleanLen === 'link' ? DEFAULT_BLOCKED_LINK_PHRASES : DEFAULT_BLOCKED_CODE_PHRASES);
+            return {
+                id: String(r.id || `rule_${Date.now()}_${i}`).trim(),
+                enabled: r.enabled !== false,
+                nombre: String(r.nombre || fallbackName).trim(),
+                plataforma: String(r.plataforma || 'Streaming').trim(),
+                remitenteFiltro: String(r.remitenteFiltro || '').trim(),
+                frasesObligatorias: String(r.frasesObligatorias || '').trim(),
+                frasesBloqueadas: rawBlocked,
+                longitudCodigo: cleanLen
+            };
+        });
+};
+
+const persistCodeRulesQuietly = async () => {
+    if (window.isDemoMode === true || !currentUser || !currentUser.uid) return;
+    try {
+        const cleanRules = serializeCleanCodeRules(_tempCodeRules);
+        await updateDoc(doc(db, "users", currentUser.uid), { codeRules: cleanRules });
+        if (currentUserData) currentUserData.codeRules = cleanRules;
+    } catch (err) {
+        console.error("Error guardando reglas de códigos IMAP:", err);
+    }
+};
+
+const formatRuleLengthBadgeLabel = (lenVal) => {
+    const v = String(lenVal || 'auto');
+    if (v === '4') return '4 dígitos';
+    if (v === '6') return '6 dígitos';
+    if (v === '8') return '8 dígitos';
+    if (v === 'link') return 'Enlace (URL)';
+    return 'Auto';
+};
+
 window.focusOrCreateRuleForPlatform = (platName) => {
     if (!platName) return;
+    window.switchImapEngineTab('imapTabReglas');
+
     let ruleIdx = (_tempCodeRules || []).findIndex(r => platformsMatchForBinding(r.plataforma, platName));
     if (ruleIdx < 0) {
         const meta = getPlatformBrandMeta(platName);
@@ -17169,9 +17237,15 @@ window.focusOrCreateRuleForPlatform = (platName) => {
             longitudCodigo: '6'
         });
         ruleIdx = _tempCodeRules.length - 1;
+        _editingRuleIndex = ruleIdx;
+        _editingRuleBackup = null;
+        _editingRuleIsNew = true;
         window.renderCodeRulesEditor();
         window.renderCodeEmailBindingsEditor();
+    } else {
+        window.openCodeRuleEditor(ruleIdx);
     }
+
     setTimeout(() => {
         const cardEl = document.getElementById(`codeRuleCard_${ruleIdx}`);
         if (cardEl) {
@@ -17186,6 +17260,10 @@ window.initCodeRulesEditor = () => {
     const saved = Array.isArray(currentUserData?.codeRules)
         ? JSON.parse(JSON.stringify(currentUserData.codeRules))
         : [];
+
+    _editingRuleIndex = -1;
+    _editingRuleBackup = null;
+    _editingRuleIsNew = false;
 
     _tempCodeRules = saved.map((r, idx) => {
         const lenVal = ['4', '6', '8', 'auto', 'link'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto';
@@ -17210,23 +17288,58 @@ window.renderCodeRulesEditor = () => {
     if (!container) return;
 
     if (!Array.isArray(_tempCodeRules) || _tempCodeRules.length === 0) {
-        container.innerHTML = `<p class="code-rule-locked-hint" style="text-align:center;">Aún no tienes reglas. Pulsa <b>+ Nueva Regla</b> y elige primero la plataforma de tu perfil.</p>`;
+        container.innerHTML = `<p class="code-rule-locked-hint" style="text-align:center; margin:0;">Aún no tienes reglas creadas. Pulsa <b>+ Nueva Regla</b> para configurar la extracción de tu primera plataforma.</p>`;
         return;
     }
 
     const baseOptions = getUserPlatformOptions();
 
     container.innerHTML = _tempCodeRules.map((rule, idx) => {
+        const isEditing = _editingRuleIndex === idx;
         const hasPlatform = String(rule.plataforma || '').trim() !== '';
+        const color = getPlatformColor(rule.plataforma);
+        const titleText = rule.nombre || rule.plataforma || 'Nueva regla';
+
+        // VISTA COMPACTA (UNA SOLA FILA/TARJETA CORTA CON EDITAR Y ELIMINAR)
+        if (!isEditing) {
+            const lenBadgeText = formatRuleLengthBadgeLabel(rule.longitudCodigo);
+            const isLinkMode = rule.longitudCodigo === 'link';
+            const statusBadge = rule.enabled
+                ? `<span class="code-binding-pwd-badge is-custom"><i class='bx bx-check-circle'></i> Activa</span>`
+                : `<span class="code-binding-pwd-badge is-shared"><i class='bx bx-pause-circle'></i> Inactiva</span>`;
+
+            return `
+            <div id="codeRuleCard_${idx}" class="code-binding-compact-row code-rule-compact-row ${rule.enabled ? '' : 'is-disabled'}">
+                <div class="code-binding-compact-info">
+                    <div class="code-binding-compact-primary">
+                        <span class="code-rule-logo-badge is-compact" style="--plat-color: ${color};"><i class='${getPlatformIconClass(rule.plataforma)}'></i></span>
+                        <span class="code-binding-email-text">${escapeCodeUiHtml(titleText)}</span>
+                    </div>
+                    <div class="code-binding-tags-inline">
+                        <span class="code-binding-mini-tag"><i class='${getPlatformIconClass(rule.plataforma)}'></i> ${escapeCodeUiHtml(rule.plataforma || 'Sin plataforma')}</span>
+                        <span class="code-binding-pwd-badge ${isLinkMode ? 'is-domain' : 'is-shared'}"><i class='bx ${isLinkMode ? 'bx-link' : 'bx-dialpad-alt'}'></i> ${escapeCodeUiHtml(lenBadgeText)}</span>
+                        ${statusBadge}
+                    </div>
+                </div>
+                <div class="code-binding-compact-actions">
+                    <button type="button" class="action-btn code-binding-btn-edit" onclick="window.openCodeRuleEditor(${idx})">
+                        <i class='bx bx-edit-alt'></i> Editar
+                    </button>
+                    <button type="button" class="action-btn btn-del code-binding-btn-del" onclick="window.deleteCodeRuleItem(${idx})">
+                        <i class='bx bx-trash'></i> Eliminar
+                    </button>
+                </div>
+            </div>`;
+        }
+
+        // PANEL DE EDICIÓN DESPLEGADO (SOLO PARA LA REGLA ACTIVA)
         const options = [...baseOptions];
         if (hasPlatform && !options.some(o => o.toLowerCase() === rule.plataforma.toLowerCase())) options.push(rule.plataforma);
         const optionsHtml = `<option value="">Selecciona la plataforma...</option>` +
             options.map(o => `<option value="${escapeCodeUiHtml(o)}" ${o.toLowerCase() === String(rule.plataforma).toLowerCase() ? 'selected' : ''}>${escapeCodeUiHtml(o)}</option>`).join('');
-        const color = getPlatformColor(rule.plataforma);
-        const titleText = rule.nombre || rule.plataforma || 'Nueva regla';
 
         const detailHtml = hasPlatform ? `
-            <div class="code-rule-grid-4">
+            <div class="code-rule-grid-4" style="margin-top: 10px;">
                 <div class="imap-field">
                     <label>Nombre visible al cliente:</label>
                     <input type="text" class="imap-input" value="${escapeCodeUiHtml(rule.nombre)}"
@@ -17269,33 +17382,87 @@ window.renderCodeRulesEditor = () => {
                     <span class="code-rule-hint">Si aparece alguna de estas palabras en asunto o cuerpo, bloquea la entrega.</span>
                 </div>
             </div>` : `
-            <div class="code-rule-locked-hint">👆 Selecciona primero la plataforma. Solo aparecen las plataformas que tienes registradas en tu perfil.</div>`;
+            <div class="code-rule-locked-hint" style="margin-top: 10px;">👆 Selecciona primero la plataforma. Solo aparecen las plataformas que tienes registradas en tu perfil.</div>`;
 
         return `
-        <div id="codeRuleCard_${idx}" class="code-rule-editor-card ${rule.enabled ? '' : 'is-disabled'}">
-            <div class="code-rule-editor-top">
-                <div class="code-rule-badge-title">
-                    <span class="code-rule-logo-badge" style="--plat-color: ${color};"><i class='${getPlatformIconClass(rule.plataforma)}'></i></span>
-                    <span>Regla #${idx + 1}: ${escapeCodeUiHtml(titleText)}</span>
+        <div id="codeRuleCard_${idx}" class="code-binding-editor-panel">
+            <div class="code-rule-editor-header-bar">
+                <div class="code-binding-editor-header">
+                    <span><i class='bx ${_editingRuleIsNew ? 'bx-plus-circle' : 'bx-edit-alt'}'></i> ${_editingRuleIsNew ? 'Nueva regla de extracción' : `Editando regla: ${escapeCodeUiHtml(titleText)}`}</span>
                 </div>
-                <div class="code-rule-editor-actions">
-                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:var(--mac-text-main); cursor:pointer;">
-                        <span>Habilitada</span>
-                        <input type="checkbox" ${rule.enabled ? 'checked' : ''} onchange="window.updateCodeRuleField(${idx}, 'enabled', this.checked); window.renderCodeRulesEditor();">
-                    </label>
-                    <button type="button" class="action-btn btn-del" style="padding: 5px 9px; font-size: 14px; width: auto; margin: 0;" title="Eliminar regla" onclick="window.removeCodeRuleItem(${idx})">
-                        <i class='bx bx-trash'></i>
-                    </button>
-                </div>
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:var(--mac-text-main); cursor:pointer;">
+                    <span>Regla activa</span>
+                    <input type="checkbox" ${rule.enabled ? 'checked' : ''} onchange="window.updateCodeRuleField(${idx}, 'enabled', this.checked)">
+                </label>
             </div>
 
             <div class="imap-field">
-                <label>Plataforma de esta regla:</label>
-                <select class="imap-input" onchange="window.onCodeRulePlatformChange(${idx}, this.value)">${optionsHtml}</select>
+                <label for="codeRulePlatSelect_${idx}">Plataforma de esta regla:</label>
+                <select id="codeRulePlatSelect_${idx}" class="imap-input" onchange="window.onCodeRulePlatformChange(${idx}, this.value)">${optionsHtml}</select>
             </div>
             ${detailHtml}
+
+            <div class="code-binding-editor-actions">
+                <button type="button" class="btn-secondary" onclick="window.cancelCodeRuleEdit(${idx})">Cancelar</button>
+                <button type="button" class="btn-primary" onclick="window.saveCodeRuleRow(${idx})"><i class='bx bx-check'></i> Guardar Regla</button>
+            </div>
         </div>`;
     }).join('');
+};
+
+window.openCodeRuleEditor = (index) => {
+    if (index < 0 || index >= _tempCodeRules.length) return;
+    if (_editingRuleIndex >= 0 && _editingRuleIndex !== index) {
+        if (_editingRuleIsNew && !String(_tempCodeRules[_editingRuleIndex]?.plataforma || '').trim()) {
+            const removedIdx = _editingRuleIndex;
+            _tempCodeRules.splice(removedIdx, 1);
+            if (index > removedIdx) index--;
+        } else if (_editingRuleBackup && _tempCodeRules[_editingRuleIndex]) {
+            _tempCodeRules[_editingRuleIndex] = JSON.parse(JSON.stringify(_editingRuleBackup));
+        }
+    }
+    _editingRuleIndex = index;
+    _editingRuleBackup = JSON.parse(JSON.stringify(_tempCodeRules[index]));
+    _editingRuleIsNew = false;
+    window.renderCodeRulesEditor();
+};
+
+window.cancelCodeRuleEdit = (index) => {
+    if (_editingRuleIndex !== index) return;
+    if (_editingRuleIsNew) {
+        _tempCodeRules.splice(index, 1);
+    } else if (_editingRuleBackup && _tempCodeRules[index]) {
+        _tempCodeRules[index] = JSON.parse(JSON.stringify(_editingRuleBackup));
+    }
+    _editingRuleIndex = -1;
+    _editingRuleBackup = null;
+    _editingRuleIsNew = false;
+    window.renderCodeRulesEditor();
+};
+
+window.saveCodeRuleRow = async (index) => {
+    const rule = _tempCodeRules[index];
+    if (!rule) return;
+    if (!String(rule.plataforma || '').trim()) {
+        document.getElementById(`codeRulePlatSelect_${index}`)?.focus();
+        return window.showNotification("⚠️ Selecciona la plataforma de esta regla antes de guardar.");
+    }
+    if (!String(rule.nombre || '').trim()) {
+        rule.nombre = rule.longitudCodigo === 'link'
+            ? `${rule.plataforma} - Restablecer Contraseña`
+            : `${rule.plataforma} - Código de Verificación`;
+    }
+
+    _editingRuleIndex = -1;
+    _editingRuleBackup = null;
+    _editingRuleIsNew = false;
+    window.renderCodeRulesEditor();
+    window.renderCodeEmailBindingsEditor();
+
+    if (window.checkDemo && window.checkDemo()) return;
+    await persistCodeRulesQuietly();
+    if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
+    window.showNotification("✅ Regla de extracción guardada.");
 };
 
 window.updateCodeRuleField = (index, field, value) => {
@@ -17330,11 +17497,14 @@ window.onCodeRulePlatformChange = (index, newPlatform) => {
     if (!rule) return;
     const prevPlat = String(rule.plataforma || '');
     const prevAutoName = prevPlat ? `${prevPlat} - Código de Verificación` : '';
+    const prevAutoLinkName = prevPlat ? `${prevPlat} - Restablecer Contraseña` : '';
     rule.plataforma = String(newPlatform || '');
 
     if (rule.plataforma) {
-        if (!rule.nombre || rule.nombre === prevAutoName) {
-            rule.nombre = `${rule.plataforma} - Código de Verificación`;
+        if (!rule.nombre || rule.nombre === prevAutoName || rule.nombre === prevAutoLinkName) {
+            rule.nombre = rule.longitudCodigo === 'link'
+                ? `${rule.plataforma} - Restablecer Contraseña`
+                : `${rule.plataforma} - Código de Verificación`;
         }
         if (!rule.remitenteFiltro) {
             const meta = getPlatformBrandMeta(rule.plataforma);
@@ -17348,6 +17518,16 @@ window.addNewCodeRule = () => {
     if (getUserPlatformOptions().length === 0) {
         return window.showNotification("⚠️ Primero agrega servicios en Mi Perfil → Datos y Marca.");
     }
+    window.switchImapEngineTab('imapTabReglas');
+
+    if (_editingRuleIndex >= 0 && _editingRuleIsNew && !String(_tempCodeRules[_editingRuleIndex]?.plataforma || '').trim()) {
+        document.getElementById(`codeRulePlatSelect_${_editingRuleIndex}`)?.focus();
+        return;
+    }
+    if (_editingRuleIndex >= 0 && _editingRuleBackup && _tempCodeRules[_editingRuleIndex]) {
+        _tempCodeRules[_editingRuleIndex] = JSON.parse(JSON.stringify(_editingRuleBackup));
+    }
+
     _tempCodeRules.push({
         id: 'rule_' + Date.now(),
         enabled: true,
@@ -17358,14 +17538,50 @@ window.addNewCodeRule = () => {
         frasesBloqueadas: DEFAULT_BLOCKED_CODE_PHRASES,
         longitudCodigo: '6'
     });
+    _editingRuleIndex = _tempCodeRules.length - 1;
+    _editingRuleBackup = null;
+    _editingRuleIsNew = true;
     window.renderCodeRulesEditor();
+    setTimeout(() => document.getElementById(`codeRulePlatSelect_${_editingRuleIndex}`)?.focus(), 40);
 };
 
-window.removeCodeRuleItem = (index) => {
+window.deleteCodeRuleItem = async (index) => {
     if (index < 0 || index >= _tempCodeRules.length) return;
+    const rule = _tempCodeRules[index];
+    const label = rule?.nombre || rule?.plataforma || 'esta regla';
+
+    const res = await Swal.fire({
+        title: '¿Eliminar regla de extracción?',
+        text: `Se eliminará "${label}" de tus reglas de códigos.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, eliminar',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#FF3B30',
+        background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+        color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+    });
+    if (!res.isConfirmed) return;
+
     _tempCodeRules.splice(index, 1);
+    if (_editingRuleIndex === index) {
+        _editingRuleIndex = -1;
+        _editingRuleBackup = null;
+        _editingRuleIsNew = false;
+    } else if (_editingRuleIndex > index) {
+        _editingRuleIndex--;
+    }
+
     window.renderCodeRulesEditor();
+    window.renderCodeEmailBindingsEditor();
+
+    if (window.checkDemo && window.checkDemo()) return;
+    await persistCodeRulesQuietly();
+    if (typeof window.playAgcSound === 'function') window.playAgcSound('sweep');
+    window.showNotification("🗑️ Regla de extracción eliminada.");
 };
+
+window.removeCodeRuleItem = window.deleteCodeRuleItem;
 
 window.showImapHelpModal = (topic = 'gmail16') => {
     const isDark = document.body.classList.contains('dark-mode');
@@ -17454,30 +17670,14 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
     _editingBindingIsNew = false;
 
     if ((_tempCodeRules || []).some(r => !String(r.plataforma || '').trim())) {
+        window.switchImapEngineTab('imapTabReglas');
         return window.showNotification("⚠️ Selecciona la plataforma en todas las reglas (o elimina la regla vacía).");
     }
 
-    const cleanRules = (_tempCodeRules || [])
-        .map((r, i) => {
-            const cleanLen = ['4', '6', '8', 'auto', 'link'].includes(String(r.longitudCodigo)) ? String(r.longitudCodigo) : 'auto';
-            const fallbackName = cleanLen === 'link'
-                ? `${r.plataforma} - Enlace de Verificación`
-                : `${r.plataforma} - Código de Verificación`;
-            const rawBlocked = r.frasesBloqueadas !== undefined && r.frasesBloqueadas !== null
-                ? String(r.frasesBloqueadas).trim()
-                : (cleanLen === 'link' ? DEFAULT_BLOCKED_LINK_PHRASES : DEFAULT_BLOCKED_CODE_PHRASES);
-            return {
-                id: String(r.id || `rule_${Date.now()}_${i}`).trim(),
-                enabled: r.enabled !== false,
-                nombre: String(r.nombre || fallbackName).trim(),
-                plataforma: String(r.plataforma || 'Streaming').trim(),
-                remitenteFiltro: String(r.remitenteFiltro || '').trim(),
-                frasesObligatorias: String(r.frasesObligatorias || '').trim(),
-                frasesBloqueadas: rawBlocked,
-                longitudCodigo: cleanLen
-            };
-        })
-        .filter(r => r.nombre || r.plataforma);
+    const cleanRules = serializeCleanCodeRules(_tempCodeRules);
+    _editingRuleIndex = -1;
+    _editingRuleBackup = null;
+    _editingRuleIsNew = false;
 
     const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
     if (triggerBtn) {
@@ -17507,6 +17707,7 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
         if (typeof window.playAgcSound === 'function') window.playAgcSound('save');
         window.renderImapMailboxesEditor();
         window.renderCodeEmailBindingsEditor();
+        window.renderCodeRulesEditor();
         window.showNotification("✅ Buzones IMAP, vinculaciones y reglas guardados.");
     } catch (err) {
         console.error("Error guardando Motor de Códigos IMAP:", err);

@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=29">
+    <link rel="stylesheet" href="style.css?v=30">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1279,7 +1279,7 @@
                     <article class="auth-feature-card is-vip-highlight">
                         <div class="auth-feature-icon is-platinum"><i class='bx bx-bot'></i></div>
                         <div class="auth-feature-body">
-                            <h3>Agente IA 24/7 en WhatsApp <span class="badge-vip-platinum auth-vip-mini">VIP</span></h3>
+                            <h3>Agente IA 24/7 en WhatsApp <span class="badge-vip-platinum auth-vip-mini">PLAN VIP</span></h3>
                             <p>Responde precios, stock o encargos, atiende soporte y se pausa solo cuando contestas tú.</p>
                         </div>
                     </article>
@@ -2308,97 +2308,123 @@
                         <span><b>Vista de demostración:</b> así se verá tu Motor de Códigos. Crea tu cuenta para conectar tu buzón real y publicar tu enlace de consulta.</span>
                     </div>
 
+                    <!-- PESTAÑAS (VENTANAS) ESTILO TIENDITA WEB -->
+                    <div id="imapEngineTabsBar" class="chrome-tabs-container imap-chrome-tabs">
+                        <div class="chrome-tab active" data-imap-tab="imapTabEnlace" onclick="window.switchImapEngineTab('imapTabEnlace', this)">
+                            <i class='bx bx-link-external'></i> Enlace Externo
+                        </div>
+                        <div class="chrome-tab" data-imap-tab="imapTabBuzones" onclick="window.switchImapEngineTab('imapTabBuzones', this)">
+                            <i class='bx bx-envelope'></i> Buzones IMAP
+                        </div>
+                        <div class="chrome-tab" data-imap-tab="imapTabVinculacion" onclick="window.switchImapEngineTab('imapTabVinculacion', this)">
+                            <i class='bx bx-at'></i> Vinculación
+                        </div>
+                        <div class="chrome-tab" data-imap-tab="imapTabReglas" onclick="window.switchImapEngineTab('imapTabReglas', this)">
+                            <i class='bx bx-shield-quarter'></i> Reglas
+                        </div>
+                    </div>
+
                     <div class="imap-engine-wrapper">
 
-                        <!-- 1. ENLACE EXTERNO DE CÓDIGOS (?codigos=ALIAS_O_UID) -->
-                        <div class="imap-engine-card">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-link-external'></i> Enlace Externo Directo de Códigos</h4>
-                                    <p class="imap-card-subtitle">Compártelo con compradores externos o de otras plataformas para que consulten códigos autorizados sin ver tu contraseña IMAP.</p>
+                        <!-- VENTANA 1: ENLACE EXTERNO DE CÓDIGOS (?codigos=ALIAS_O_UID) -->
+                        <div id="imapTabEnlace" class="imap-engine-tab-pane" style="display: block;">
+                            <div class="imap-engine-card">
+                                <div class="imap-card-header">
+                                    <div>
+                                        <h4 class="imap-card-title"><i class='bx bx-link-external'></i> Enlace Externo Directo de Códigos</h4>
+                                        <p class="imap-card-subtitle">Compártelo con compradores externos o de otras plataformas para que consulten códigos autorizados sin ver tu contraseña IMAP.</p>
+                                    </div>
                                 </div>
-                            </div>
-                            <div class="imap-link-row">
-                                <input type="text" id="publicCodesUrlInput" readonly class="imap-input" value=""
-                                    autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                                    data-lpignore="true" data-form-type="other">
-                                <div class="imap-link-actions">
-                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.copyPublicCodesUrl()">
-                                        <i class='bx bx-copy'></i> Copiar Enlace
-                                    </button>
-                                    <button type="button" class="btn-secondary imap-btn-inline" onclick="window.openPublicCodesPreview()">
-                                        <i class='bx bx-show'></i> Probar Vista
-                                    </button>
+                                <div class="imap-link-row">
+                                    <input type="text" id="publicCodesUrlInput" readonly class="imap-input" value=""
+                                        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                                        data-lpignore="true" data-form-type="other">
+                                    <div class="imap-link-actions">
+                                        <button type="button" class="btn-primary imap-btn-inline" onclick="window.copyPublicCodesUrl()">
+                                            <i class='bx bx-copy'></i> Copiar Enlace
+                                        </button>
+                                        <button type="button" class="btn-secondary imap-btn-inline" onclick="window.openPublicCodesPreview()">
+                                            <i class='bx bx-show'></i> Probar Vista
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- 2. BUZONES RECEPTORES IMAP (MULTI-BUZÓN COMPACTO Y EDITABLE) -->
-                        <div class="imap-engine-card" id="imapMailboxesCard">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-envelope'></i> Buzones Receptores IMAP</h4>
-                                    <p class="imap-card-subtitle">Agrega uno o varios correos matrices reales donde recibes los códigos (directos o reenviados). Tus claves de 16 dígitos se usan solo en el servidor.</p>
+                        <!-- VENTANA 2: BUZONES RECEPTORES IMAP (MULTI-BUZÓN COMPACTO Y EDITABLE) -->
+                        <div id="imapTabBuzones" class="imap-engine-tab-pane" style="display: none;">
+                            <div class="imap-engine-card" id="imapMailboxesCard">
+                                <div class="imap-card-header">
+                                    <div>
+                                        <h4 class="imap-card-title"><i class='bx bx-envelope'></i> Buzones Receptores IMAP</h4>
+                                        <p class="imap-card-subtitle">Agrega uno o varios correos matrices reales donde recibes los códigos (directos o reenviados). Tus claves de 16 dígitos se usan solo en el servidor.</p>
+                                    </div>
+                                    <div class="imap-rules-toolbar">
+                                        <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewImapMailbox()">
+                                            <i class='bx bx-plus'></i> Agregar Buzón
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="imap-rules-toolbar">
-                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewImapMailbox()">
-                                        <i class='bx bx-plus'></i> Agregar Buzón
-                                    </button>
+
+                                <div id="imapMailboxesListContainer" class="code-email-bindings-list"></div>
+
+                                <div class="imap-window-global-row">
+                                    <label for="imapWindowMinutesInput"><i class='bx bx-time-five'></i> Ventana global de búsqueda reciente:</label>
+                                    <select id="imapWindowMinutesInput" class="imap-input imap-window-select" onchange="window.onImapWindowMinutesChange && window.onImapWindowMinutesChange(this.value)">
+                                        <option value="10">Últimos 10 minutos</option>
+                                        <option value="15" selected>Últimos 15 minutos (Recomendado)</option>
+                                        <option value="20">Últimos 20 minutos</option>
+                                        <option value="30">Últimos 30 minutos</option>
+                                    </select>
                                 </div>
-                            </div>
-
-                            <div id="imapMailboxesListContainer" class="code-email-bindings-list"></div>
-
-                            <div class="imap-window-global-row">
-                                <label for="imapWindowMinutesInput"><i class='bx bx-time-five'></i> Ventana global de búsqueda reciente:</label>
-                                <select id="imapWindowMinutesInput" class="imap-input imap-window-select" onchange="window.onImapWindowMinutesChange && window.onImapWindowMinutesChange(this.value)">
-                                    <option value="10">Últimos 10 minutos</option>
-                                    <option value="15" selected>Últimos 15 minutos (Recomendado)</option>
-                                    <option value="20">Últimos 20 minutos</option>
-                                    <option value="30">Últimos 30 minutos</option>
-                                </select>
                             </div>
                         </div>
 
-                        <!-- 3. VINCULACIÓN DE CORREOS / DOMINIOS POR PLATAFORMA -->
-                        <div class="imap-engine-card" id="codeEmailBindingsCard">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-at'></i> Vinculación de Correos / Dominios por Plataforma</h4>
-                                    <p class="imap-card-subtitle">Vincula correos exactos (ej. <code>cuenta@tudominio.com</code>) o dominios completos (ej. <code>@tudominio.com</code>), elige a qué Buzón Receptor llegan y a qué plataforma(s) aplican.</p>
+                        <!-- VENTANA 3: VINCULACIÓN DE CORREOS / DOMINIOS POR PLATAFORMA -->
+                        <div id="imapTabVinculacion" class="imap-engine-tab-pane" style="display: none;">
+                            <div class="imap-engine-card" id="codeEmailBindingsCard">
+                                <div class="imap-card-header">
+                                    <div>
+                                        <h4 class="imap-card-title"><i class='bx bx-at'></i> Vinculación de Correos / Dominios por Plataforma</h4>
+                                        <p class="imap-card-subtitle">Vincula correos exactos (ej. <code>cuenta@tudominio.com</code>) o dominios completos (ej. <code>@tudominio.com</code>), elige a qué Buzón Receptor llegan y a qué plataforma(s) aplican.</p>
+                                    </div>
+                                    <div class="imap-rules-toolbar">
+                                        <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeEmailBinding()">
+                                            <i class='bx bx-plus'></i> Agregar Vinculación
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="imap-rules-toolbar">
-                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeEmailBinding()">
-                                        <i class='bx bx-plus'></i> Agregar Vinculación
-                                    </button>
-                                </div>
+
+                                <div id="codeEmailBindingsListContainer" class="code-email-bindings-list"></div>
+
+                                <p class="code-binding-footnote">
+                                    <i class='bx bx-info-circle'></i>
+                                    <span>Si vinculas un dominio como <code>@tudominio.com</code>, cualquier correo de ese dominio quedará autorizado y se buscará en el <b>Buzón Receptor</b> asignado (también reconoce variantes con puntos en Gmail).</span>
+                                </p>
                             </div>
-
-                            <div id="codeEmailBindingsListContainer" class="code-email-bindings-list"></div>
-
-                            <p class="code-binding-footnote">
-                                <i class='bx bx-info-circle'></i>
-                                <span>Si vinculas un dominio como <code>@tudominio.com</code>, cualquier correo de ese dominio quedará autorizado y se buscará en el <b>Buzón Receptor</b> asignado (también reconoce variantes con puntos en Gmail).</span>
-                            </p>
                         </div>
 
-                        <!-- 4. REGLAS DE EXTRACCIÓN PERSONALIZADAS (MULTI-IDIOMA + ANTI-ROBO) -->
-                        <div class="imap-engine-card">
-                            <div class="imap-card-header">
-                                <div>
-                                    <h4 class="imap-card-title"><i class='bx bx-shield-quarter'></i> Reglas de Extracción por Plataforma</h4>
-                                    <p class="imap-card-subtitle">Elige primero la plataforma. El correo debe contener al menos una <b>frase obligatoria</b> (español, alemán, inglés, etc.) y ninguna <b>frase bloqueada</b> para entregar el código.</p>
+                        <!-- VENTANA 4: REGLAS DE EXTRACCIÓN PERSONALIZADAS (COMPACTAS CON EDITAR Y ELIMINAR) -->
+                        <div id="imapTabReglas" class="imap-engine-tab-pane" style="display: none;">
+                            <div class="imap-engine-card">
+                                <div class="imap-card-header">
+                                    <div>
+                                        <h4 class="imap-card-title"><i class='bx bx-shield-quarter'></i> Reglas de Extracción por Plataforma</h4>
+                                        <p class="imap-card-subtitle">Gestiona tus reglas por servicio. Pulsa <b>Editar</b> en cualquier regla para ajustar su remitente, frases obligatorias, bloqueos o formato.</p>
+                                    </div>
+                                    <div class="imap-rules-toolbar">
+                                        <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeRule()">
+                                            <i class='bx bx-plus'></i> Nueva Regla
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="imap-rules-toolbar">
-                                    <button type="button" class="btn-primary imap-btn-inline" onclick="window.addNewCodeRule()">
-                                        <i class='bx bx-plus'></i> Nueva Regla
-                                    </button>
-                                </div>
+
+                                <div id="codeRulesListContainer" class="code-email-bindings-list"></div>
                             </div>
+                        </div>
 
-                            <div id="codeRulesListContainer" class="code-rules-list-container"></div>
-
-                            <button type="button" class="btn-primary imap-save-btn" onclick="window.saveImapCodeEngine(this)">
+                        <div id="imapSharedSaveWrap" style="display: none;">
+                            <button type="button" class="btn-primary imap-save-btn" style="margin-top: 0;" onclick="window.saveImapCodeEngine(this)">
                                 <i class='bx bx-save'></i> Guardar Motor de Códigos IMAP
                             </button>
                         </div>
@@ -4269,9 +4295,8 @@
                     <i class='bx bxs-crown'></i> EDICIÓN PLATINO • IA 24/7
                 </div>
 
-                <h2 style="font-size: 22px; font-weight: 800; margin: 15px 0 5px 0; color: var(--mac-text-main); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    <span>Plan VIP</span>
-                    <span class="badge-vip-platinum">PLATINO</span>
+                <h2 style="font-size: 22px; font-weight: 800; margin: 15px 0 5px 0; color: var(--mac-text-main); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span class="badge-vip-platinum" style="font-size: 13px; padding: 5px 11px;">PLAN VIP</span>
                 </h2>
                 <p style="font-size: 12px; color: var(--mac-text-secondary); margin: 0 0 18px 0;">
                     Tu negocio atendiendo, vendiendo y resolviendo soporte solo las 24 horas.
@@ -4824,7 +4849,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=41"></script>
+    <script type="module" src="app.js?v=42"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
