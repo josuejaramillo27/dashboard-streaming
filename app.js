@@ -16655,6 +16655,7 @@ window.renderImapMailboxesEditor = () => {
 };
 
 window.addNewImapMailbox = () => {
+    window.switchImapEngineTab('imapTabBuzones');
     if (_editingMailboxIndex >= 0 && _tempImapMailboxes[_editingMailboxIndex]) {
         const cur = _tempImapMailboxes[_editingMailboxIndex];
         if (!String(cur.email || '').trim()) {
@@ -16940,7 +16941,7 @@ window.renderCodeEmailBindingsEditor = () => {
         const selectedMboxId = resolvedMbox ? resolvedMbox.id : '';
         const mailboxSelectOptionsHtml = availableMailboxes.length > 0
             ? availableMailboxes.map(m => `<option value="${escapeCodeUiHtml(m.id)}" ${m.id === selectedMboxId ? 'selected' : ''}>📥 ${escapeCodeUiHtml(m.email)}</option>`).join('')
-            : `<option value="">⚠️ Primero agrega un Buzón Receptor arriba</option>`;
+            : `<option value="">⚠️ Primero agrega un Buzón Receptor en Buzones IMAP</option>`;
 
         const bridgePlatforms = binding.allPlatforms
             ? Array.from(new Set((_tempCodeRules || []).map(r => r.plataforma).filter(Boolean).concat(allOptions.slice(0, 4))))
@@ -17008,10 +17009,11 @@ window.renderCodeEmailBindingsEditor = () => {
 window.addNewCodeEmailBinding = () => {
     const validMailboxes = (_tempImapMailboxes || []).filter(m => String(m.email || '').trim().includes('@'));
     if (validMailboxes.length === 0) {
-        window.showNotification("⚠️ Primero agrega al menos un Buzón Receptor IMAP arriba.");
+        window.showNotification("⚠️ Primero agrega al menos un Buzón Receptor en la pestaña Buzones IMAP.");
         window.addNewImapMailbox();
         return;
     }
+    window.switchImapEngineTab('imapTabVinculacion');
     if (_editingBindingIndex >= 0 && _tempCodeEmailBindings[_editingBindingIndex]) {
         const cur = _tempCodeEmailBindings[_editingBindingIndex];
         if (!String(cur.email || '').trim()) {
@@ -17642,9 +17644,11 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
 
     const nonEmptyMailboxes = (_tempImapMailboxes || []).filter(m => String(m?.email || '').trim() !== '');
     if (nonEmptyMailboxes.some(m => !String(m.email || '').trim().includes('@') || String(m.email || '').trim().startsWith('@'))) {
+        window.switchImapEngineTab('imapTabBuzones');
         return window.showNotification("⚠️ Revisa que cada Buzón Receptor tenga un correo real válido (ej. tucorreo@gmail.com).");
     }
     if (nonEmptyMailboxes.some(m => !String(m.appPassword || '').trim())) {
+        window.switchImapEngineTab('imapTabBuzones');
         return window.showNotification("⚠️ Todos los Buzones Receptores requieren su contraseña de aplicación de 16 dígitos.");
     }
     const cleanMailboxes = serializeCleanImapMailboxes(nonEmptyMailboxes);
@@ -17652,12 +17656,15 @@ window.saveImapCodeEngine = async (triggerBtn = null) => {
 
     const nonEmptyBindings = (_tempCodeEmailBindings || []).filter(b => String(b?.email || '').trim() !== '');
     if (nonEmptyBindings.some(b => !isValidEmailOrDomainPattern(b.email))) {
+        window.switchImapEngineTab('imapTabVinculacion');
         return window.showNotification("⚠️ Revisa que cada vinculación sea un correo válido (cuenta@tudominio.com) o un dominio completo (@tudominio.com).");
     }
     if (nonEmptyBindings.length > 0 && cleanMailboxes.length === 0) {
-        return window.showNotification("⚠️ Agrega al menos un Buzón Receptor IMAP arriba para tus vinculaciones.");
+        window.switchImapEngineTab('imapTabBuzones');
+        return window.showNotification("⚠️ Agrega al menos un Buzón Receptor en la pestaña Buzones IMAP para tus vinculaciones.");
     }
     if (nonEmptyBindings.some(b => !b.allPlatforms && (!Array.isArray(b.platforms) || b.platforms.length === 0))) {
+        window.switchImapEngineTab('imapTabVinculacion');
         return window.showNotification("⚠️ Marca al menos una plataforma (o 'Todas las plataformas') en cada vinculación.");
     }
 
