@@ -1625,7 +1625,24 @@ window.sendMassCampaign = async () => {
     let finalRecipients = [];
     const today = new Date(); today.setHours(0, 0, 0, 0);
 
-    if (dbFilter !== 'none') {
+    if (dbFilter === 'list_clientes' || dbFilter === 'list_soporte') {
+        const listKey = dbFilter === 'list_soporte' ? 'soporte' : 'clientes';
+        const taggedList = Array.isArray(currentUserData?.contactLists?.[listKey])
+            ? currentUserData.contactLists[listKey]
+            : [];
+        taggedList.forEach(entry => {
+            if (!entry) return;
+            const entryPhone = String(entry.phone || '').trim();
+            const entryJid = String(entry.jid || '').trim();
+            if (entryPhone || entryJid) {
+                finalRecipients.push({
+                    phone: entryPhone,
+                    jid: entryJid,
+                    name: entry.name || 'amigo'
+                });
+            }
+        });
+    } else if (dbFilter !== 'none') {
         clients.forEach(c => {
             const exp = new Date(c.date); exp.setMinutes(exp.getMinutes() + exp.getTimezoneOffset()); exp.setHours(0, 0, 0, 0);
             const diffDays = Math.ceil((exp - today) / 86400000);
@@ -1658,12 +1675,14 @@ window.sendMassCampaign = async () => {
         });
     }
 
-    // 3. Quitar duplicados por teléfono
+    // 3. Quitar duplicados por teléfono o JID (@lid / @s.whatsapp.net)
     const uniqueRecipients = [];
-    const seenPhones = new Set();
+    const seenKeys = new Set();
     finalRecipients.forEach(r => {
-        if (!seenPhones.has(r.phone)) {
-            seenPhones.add(r.phone);
+        const digits = String(r.phone || '').replace(/\D/g, '');
+        const dedupKey = digits.length >= 7 ? `tel:${digits.slice(-9)}` : (r.jid ? `jid:${String(r.jid).toLowerCase()}` : '');
+        if (dedupKey && !seenKeys.has(dedupKey)) {
+            seenKeys.add(dedupKey);
             uniqueRecipients.push(r);
         }
     });
@@ -3347,6 +3366,14 @@ window.saveClientData = async () => {
         window.closeClientFormMobile?.();
         window.renderTable();
         window.playAgcSound('save');
+
+        if (isNewClient && !unirAlExistente) {
+            window.upsertSellerContactListEntry(currentUser.uid, 'clientes', {
+                phone,
+                name: data.name || 'Cliente',
+                source: 'registro_panel'
+            }).catch(() => { });
+        }
 
         if (isNewClient) {
             window.promptStoreReference(checked[0]);
@@ -6762,6 +6789,106 @@ window.removeOccupiedMatrixProfilesFromInventory = async (platform, email, occup
     return removedCount;
 };
 
+function phonesMatchLooseFront(phoneA, phoneB) {
+    const a = String(phoneA || '').replace(/\D/g, '');
+    const b = String(phoneB || '').replace(/\D/g, '');
+    if (!a || !b || a.length < 7 || b.length < 7) return false;
+    if (a === b) return true;
+    const tailLen = Math.min(9, a.length, b.length);
+    return tailLen >= 8 && a.slice(-tailLen) === b.slice(-tailLen);
+}
+
+function normalizeContactJidFront(rawJid) {
+    const clean = String(rawJid || '').trim().toLowerCase();
+    if (!clean || !clean.includes('@')) return '';
+    const [u, d] = clean.split('@');
+    const baseU = u.split(':')[0].trim();
+    return (baseU && d) ? `${baseU}@${d}` : '';
+}
+
+window.buildUpsertedContactListClient = (existingList, { jid = '', phone = '', name = '', source = 'panel' } = {}) => {
+    const list = Array.isArray(existingList) ? existingList.filter(x => x && typeof x === 'object').map(x => ({ ...x })) : [];
+    const pStr = String(phone || '').trim();
+    const digits = (!pStr.endsWith('@lid')) ? pStr.split('@')[0].split(':')[0].replace(/\D/g, '') : '';
+    const validDigits = (digits.length >= 7 && digits.length <= 15) ? digits : '';
+    const formattedPhone = validDigits ? `+${validDigits}` : '';
+    let cleanJid = normalizeContactJidFront(jid);
+    if (!cleanJid && validDigits) {
+        cleanJid = `${validDigits}@s.whatsapp.net`;
+    }
+    if (!cleanJid && !formattedPhone) return list;
+
+    const genericSet = new Set(['', 'cliente', 'cliente nuevo', 'contacto whatsapp', 'usuario whatsapp', 'amigo']);
+    const cleanName = String(name || '').trim() || 'Cliente';
+    const cleanSource = String(source || 'panel').trim();
+    const nowTs = Date.now();
+
+    const idx = list.findIndex(item => {
+        const itemJid = normalizeContactJidFront(item.jid);
+        if (cleanJid && itemJid && itemJid === cleanJid) return true;
+        if (validDigits && item.phone && phonesMatchLooseFront(item.phone, validDigits)) return true;
+        return false;
+    });
+
+    if (idx >= 0) {
+        const prev = list[idx];
+        const useNewName = !genericSet.has(cleanName.toLowerCase()) || genericSet.has(String(prev.name || '').trim().toLowerCase());
+        const prevDigitsRaw = String(prev.phone || '').replace(/\D/g, '');
+        const bestDigits = (prevDigitsRaw.length > validDigits.length) ? prevDigitsRaw : validDigits;
+        const bestPhone = bestDigits ? `+${bestDigits}` : (formattedPhone || String(prev.phone || '').trim());
+        const prevJidNorm = normalizeContactJidFront(prev.jid);
+        let bestJid = cleanJid || prevJidNorm || '';
+        if (cleanJid.endsWith('@s.whatsapp.net') && prevJidNorm.endsWith('@s.whatsapp.net') && prevDigitsRaw.length > validDigits.length) {
+            bestJid = prevJidNorm;
+        }
+        list[idx] = {
+            jid: bestJid,
+            phone: bestPhone,
+            name: useNewName ? cleanName : (prev.name || 'Cliente'),
+            source: cleanSource || prev.source || 'panel',
+            updatedAt: nowTs
+        };
+    } else {
+        list.push({
+            jid: cleanJid,
+            phone: formattedPhone,
+            name: cleanName,
+            source: cleanSource,
+            updatedAt: nowTs
+        });
+    }
+    return list;
+};
+
+window.upsertSellerContactListEntry = async (vendedorId, listKey, entry, preloadedSellerData = null) => {
+    if (window.isDemoMode === true || !vendedorId || !['clientes', 'soporte'].includes(listKey)) return;
+    try {
+        const userRef = doc(db, "users", vendedorId);
+        let baseData = preloadedSellerData;
+        if (!baseData) {
+            if (currentUser?.uid === vendedorId && currentUserData) {
+                baseData = currentUserData;
+            } else {
+                const snap = await getDoc(userRef);
+                if (!snap.exists()) return;
+                baseData = snap.data() || {};
+            }
+        }
+        const prevList = Array.isArray(baseData?.contactLists?.[listKey]) ? baseData.contactLists[listKey] : [];
+        const updatedList = window.buildUpsertedContactListClient(prevList, entry);
+        await updateDoc(userRef, { [`contactLists.${listKey}`]: updatedList });
+
+        if (currentUser?.uid === vendedorId && currentUserData) {
+            if (!currentUserData.contactLists || typeof currentUserData.contactLists !== 'object') {
+                currentUserData.contactLists = {};
+            }
+            currentUserData.contactLists[listKey] = updatedList;
+        }
+    } catch (err) {
+        console.warn(`No se pudo actualizar contactLists.${listKey}:`, err);
+    }
+};
+
 function deductDeliveredAccountsFromStock(stockList, cuentasEntregar) {
     let stock = Array.isArray(stockList) ? [...stockList] : [];
     for (const cuenta of (cuentasEntregar || [])) {
@@ -7151,10 +7278,17 @@ async function executeOcrAutoApprovedSale({ vendedorId, dataTienda, checkoutItem
 
     const newSalesCount = (sellerData.storeSalesCount || 0) + 1;
     const newRevenue = (sellerData.storeRevenue || 0) + precioTotal;
+    const updatedClientsContacts = window.buildUpsertedContactListClient(sellerData?.contactLists?.clientes, {
+        jid: numeroLimpio ? `${numeroLimpio}@s.whatsapp.net` : '',
+        phone: numeroBonito,
+        name: finalClientName,
+        source: 'venta_tienda_auto'
+    });
     await updateDoc(userRef, {
         inventory: updatedStock,
         storeSalesCount: newSalesCount,
-        storeRevenue: newRevenue
+        storeRevenue: newRevenue,
+        'contactLists.clientes': updatedClientsContacts
     });
 
     if (window.publicStoreDataCache && window.publicStoreDataCache.uid === vendedorId) {
@@ -8611,6 +8745,12 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         }
 
         await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+        await window.upsertSellerContactListEntry(currentUser.uid, 'clientes', {
+            jid: numeroLimpio ? `${numeroLimpio}@s.whatsapp.net` : '',
+            phone: numeroBonito,
+            name: finalClientName,
+            source: 'pedido_aprobado'
+        });
         window.playAgcSound('sale');
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
             window.updatePendingOrdersBellBadge();
