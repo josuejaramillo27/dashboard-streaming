@@ -9020,18 +9020,13 @@ body.dark-mode .code-binding-pwd-badge.is-domain {
 }
 
 /* =========================================================
-   TIENDITA WEB FLOTANTE SIN CAJAS + ALTO CONTRASTE CLARO/OSCURO + NIEVE SUTIL
+   TIENDITA WEB FLOTANTE SIN CAJAS + BRILLO LIMPIO EN TÍTULOS + NIEVE SUTIL
    ========================================================= */
-@supports (overflow-x: clip) {
-    html,
-    body {
-        overflow-x: clip !important;
-    }
-}
-
-/* 1. Secciones y bloques de servicios 100% flotantes sin recuadros contenedores */
+/* 1. Secciones, barra de categorías y bloques de servicios 100% flotantes sin recuadros contenedores */
 #publicStoreView,
 #storeAppFiltersWrapper,
+#publicStoreCategoryFilters,
+#dynamicCategoryTitle,
 #publicStoreCatalog,
 #publicStoreCatalog > .store-category-section,
 .store-category-section,
@@ -9049,41 +9044,38 @@ body.dark-mode .code-binding-pwd-badge.is-domain {
 }
 
 #storeAppFiltersWrapper {
-    margin-bottom: 10px !important;
+    margin-bottom: 18px !important;
+}
+
+/* Barra de categorías unificada en PC y móvil (sin franja ni caja trasera) */
+#publicStoreCategoryFilters.spotify-category-scroll {
+    position: static !important;
+    top: auto !important;
+    z-index: auto !important;
+    width: 100%;
+    margin: 0 !important;
+    padding: 2px 0 6px 0 !important;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    border-radius: 0 !important;
+}
+
+#publicStoreCategoryFilters.spotify-category-scroll::-webkit-scrollbar {
+    display: none;
 }
 
 .store-category-section {
     padding: 0 !important;
     border-radius: 0 !important;
     margin: 0 0 38px 0 !important;
-    scroll-margin-top: 72px;
 }
 
-/* Barra horizontal sticky de categorías */
-#publicStoreCategoryFilters.public-store-sticky-cats {
-    position: sticky;
-    top: 0;
-    z-index: 45;
-    max-width: 1000px;
-    margin: 0 auto 14px auto;
-    padding: 9px 20px;
-    box-sizing: border-box;
-    align-items: center;
-    border-radius: 0;
-    transition: background 0.22s ease;
-}
-
-#publicStoreCategoryFilters.public-store-sticky-cats.is-stuck {
-    background: rgba(244, 245, 248, 0.84) !important;
-    backdrop-filter: blur(14px) !important;
-    -webkit-backdrop-filter: blur(14px) !important;
-}
-
-body.dark-mode #publicStoreCategoryFilters.public-store-sticky-cats.is-stuck {
-    background: rgba(9, 10, 15, 0.84) !important;
-}
-
-/* 2. Contraste claro/oscuro nítido para identificar sección/tipo/categoría activa */
+/* 2. Contraste claro/oscuro nítido en los filtros/chips activos (cambio solo por clic) */
 /* --- MODO CLARO: texto e ícono profundos/oscuros sobre indicador claro marcado --- */
 body:not(.dark-mode) #publicStoreFilters .spotify-type-btn:not(.active),
 body:not(.dark-mode) #publicStoreCategoryFilters .spotify-chip-btn:not(.active) {
@@ -9132,196 +9124,118 @@ body.dark-mode #publicStoreCategoryFilters .spotify-chip-btn.active i {
     color: #FFFFFF !important;
 }
 
-/* Píldora indicadora de sección actual (#dynamicCategoryTitle) */
+/* 3. Brillo limpio y elegante en el título de categoría (#dynamicCategoryTitle y .store-category-title) sin cajas ni badges */
 #dynamicCategoryTitle {
     margin: 4px 0 24px 0 !important;
 }
 
-.dynamic-cat-pill {
+.dynamic-cat-title-wrap {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    padding: 7px 20px;
-    border-radius: 999px;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
     max-width: 100%;
-    box-sizing: border-box;
-    transition: background 0.22s ease, border-color 0.22s ease, color 0.22s ease;
 }
 
-body:not(.dark-mode) .dynamic-cat-pill {
-    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%);
-    border: 1.5px solid #2563EB;
-    color: #0F172A;
-    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.14);
-}
-
-body.dark-mode .dynamic-cat-pill {
-    background: linear-gradient(135deg, rgba(37, 99, 235, 0.34) 0%, rgba(79, 70, 229, 0.38) 100%);
-    border: 1.5px solid rgba(147, 197, 253, 0.78);
-    color: #FFFFFF;
-    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.32);
+.dynamic-cat-icon,
+.store-category-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    flex-shrink: 0;
 }
 
 .dynamic-cat-icon {
-    font-size: 17px;
-    line-height: 1;
-    display: inline-flex;
-    align-items: center;
+    font-size: 18px;
+}
+
+.store-category-icon {
+    font-size: 21px;
+}
+
+.dynamic-cat-icon .bx,
+.store-category-icon .bx {
+    margin: 0;
 }
 
 body:not(.dark-mode) .dynamic-cat-icon,
-body:not(.dark-mode) .dynamic-cat-icon i {
-    color: #1D4ED8 !important;
+body:not(.dark-mode) .dynamic-cat-icon i,
+body:not(.dark-mode) .store-category-icon,
+body:not(.dark-mode) .store-category-icon i {
+    color: #2563EB !important;
+    filter: drop-shadow(0 0 7px rgba(37, 99, 235, 0.25));
 }
 
 body.dark-mode .dynamic-cat-icon,
-body.dark-mode .dynamic-cat-icon i {
-    color: #FFFFFF !important;
+body.dark-mode .dynamic-cat-icon i,
+body.dark-mode .store-category-icon,
+body.dark-mode .store-category-icon i {
+    color: #60A5FA !important;
+    filter: drop-shadow(0 0 9px rgba(96, 165, 250, 0.48));
 }
 
 .dynamic-cat-heading {
     margin: 0;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 800;
-    letter-spacing: 0.45px;
-    line-height: 1.25;
+    letter-spacing: 0.65px;
+    line-height: 1.3;
 }
 
 body:not(.dark-mode) .dynamic-cat-heading {
     color: #0F172A !important;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 14px rgba(37, 99, 235, 0.22), 0 2px 8px rgba(59, 130, 246, 0.12);
 }
 
 body:not(.dark-mode) .dynamic-cat-prefix {
-    color: #1E3A8A;
+    color: #1D4ED8;
     font-weight: 700;
-    opacity: 0.88;
 }
 
 body.dark-mode .dynamic-cat-heading {
-    color: #FFFFFF !important;
+    color: #F8FAFC !important;
+    text-shadow: 0 0 12px rgba(96, 165, 250, 0.44), 0 0 26px rgba(59, 130, 246, 0.22);
 }
 
 body.dark-mode .dynamic-cat-prefix {
-    color: #DBEAFE;
+    color: #93C5FD;
     font-weight: 700;
 }
 
-/* Cabeceras flotantes de cada sección de categoría */
+/* Cabecera limpia de cada sección de categoría con brillo sutil en el título */
 .store-category-header {
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 10px;
     margin-bottom: 18px;
     padding: 0 0 8px 0;
-    border-bottom: 1.5px solid rgba(148, 163, 184, 0.22);
-    transition: border-color 0.22s ease;
-}
-
-.store-category-icon-box {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.22s ease;
-}
-
-.store-category-icon-box .bx {
-    font-size: 18px;
-    margin: 0;
-}
-
-body:not(.dark-mode) .store-category-icon-box {
-    background: rgba(15, 23, 42, 0.06);
-    color: #334155;
-    border: 1px solid rgba(15, 23, 42, 0.1);
-}
-
-body.dark-mode .store-category-icon-box {
-    background: rgba(255, 255, 255, 0.07);
-    color: #CBD5E1;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 
 .store-category-title {
     margin: 0;
-    font-size: 19px;
-    font-weight: 800;
-    letter-spacing: 0.3px;
-    color: var(--mac-text-main);
-    transition: color 0.22s ease;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 0.45px;
+    line-height: 1.25;
 }
 
-.store-category-current-badge {
-    display: none;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.4px;
-    text-transform: uppercase;
-    margin-left: auto;
-    white-space: nowrap;
+body:not(.dark-mode) .store-category-title {
+    color: #0F172A !important;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.95), 0 0 16px rgba(37, 99, 235, 0.24), 0 2px 10px rgba(59, 130, 246, 0.14);
 }
 
-.store-category-current-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
-    display: inline-block;
+body.dark-mode .store-category-title {
+    color: #FFFFFF !important;
+    text-shadow: 0 0 14px rgba(96, 165, 250, 0.48), 0 0 30px rgba(59, 130, 246, 0.24);
 }
 
-.store-category-section.is-current-section .store-category-current-badge {
-    display: inline-flex;
-}
-
-body:not(.dark-mode) .store-category-section.is-current-section .store-category-header {
-    border-bottom-color: rgba(37, 99, 235, 0.55);
-}
-
-body:not(.dark-mode) .store-category-section.is-current-section .store-category-icon-box {
-    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%);
-    color: #0F172A;
-    border: 1.5px solid #2563EB;
-}
-
-body:not(.dark-mode) .store-category-section.is-current-section .store-category-title {
-    color: #0F172A;
-}
-
-body:not(.dark-mode) .store-category-section.is-current-section .store-category-current-badge {
-    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%);
-    color: #0F172A;
-    border: 1.5px solid #2563EB;
-}
-
-body.dark-mode .store-category-section.is-current-section .store-category-header {
-    border-bottom-color: rgba(96, 165, 250, 0.6);
-}
-
-body.dark-mode .store-category-section.is-current-section .store-category-icon-box {
-    background: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%);
-    color: #FFFFFF;
-    border: 1.5px solid rgba(191, 219, 254, 0.85);
-}
-
-body.dark-mode .store-category-section.is-current-section .store-category-title {
-    color: #FFFFFF;
-}
-
-body.dark-mode .store-category-section.is-current-section .store-category-current-badge {
-    background: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%);
-    color: #FFFFFF;
-    border: 1px solid rgba(191, 219, 254, 0.8);
-}
-
-/* 3. Controles superiores discretos (Tema + Botón de Nieve) en las 3 vistas públicas */
+/* 4. Controles superiores discretos (Tema + Botón de Nieve) en las 3 vistas públicas */
 .public-top-controls {
     position: absolute;
     z-index: 100;
@@ -9405,7 +9319,7 @@ body.dark-mode .store-category-section.is-current-section .store-category-curren
     opacity: 0.62;
 }
 
-/* 4. Capa de nieve navideña sutil (solo vistas públicas) */
+/* 5. Capa de nieve navideña sutil (solo vistas públicas) */
 .public-snow-overlay {
     pointer-events: none !important;
     position: fixed;
@@ -9463,27 +9377,22 @@ body:not(.dark-mode) .public-snowflake {
         padding: 0 !important;
     }
 
-    #publicStoreCategoryFilters.public-store-sticky-cats {
-        padding: 7px 2px !important;
-        margin-bottom: 8px !important;
-    }
-
-    .dynamic-cat-pill {
-        padding: 5px 14px;
-        gap: 6px;
+    #publicStoreCategoryFilters.spotify-category-scroll {
+        gap: 8px !important;
+        padding: 2px 0 4px 0 !important;
     }
 
     .dynamic-cat-heading {
-        font-size: 11.5px;
+        font-size: 12.5px;
     }
 
     .store-category-header {
         margin-bottom: 14px;
-        gap: 9px;
+        gap: 8px;
     }
 
     .store-category-title {
-        font-size: 17px;
+        font-size: 17.5px;
     }
 
     .public-store-top-controls,

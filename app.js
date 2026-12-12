@@ -5825,7 +5825,6 @@ window.filterStoreType = (type, event) => {
             (type === 'Servicio' && btnText === 'Servicios');
         btn.classList.toggle('active', Boolean(event ? btn === event.currentTarget : matches));
     });
-    window._lastScrollSpyActiveCat = null;
     window.renderPublicCatalog();
 };
 
@@ -5836,17 +5835,7 @@ window.filterStoreCategory = (cat, event) => {
         btn.classList.toggle('active', chipVal === cat);
     });
     if (event && event.currentTarget) event.currentTarget.classList.add('active');
-    window._lastScrollSpyActiveCat = cat;
     window.renderPublicCatalog();
-
-    const catalogBox = document.getElementById('publicStoreCatalog');
-    if (catalogBox) {
-        const rect = catalogBox.getBoundingClientRect();
-        if (rect.top < 54) {
-            const targetY = Math.max(0, window.scrollY + rect.top - 64);
-            window.scrollTo({ top: targetY, behavior: 'smooth' });
-        }
-    }
 };
 // EL DETECTOR DEL CLIENTE PÚBLICO (MÓDULO DE TIENDITA OPTIMIZADO)
 const checkPublicStore = async () => {
@@ -12404,7 +12393,7 @@ window.updateDynamicCategoryTitleUI = (overrideCat) => {
 
     if (rawSearch) {
         titleContainer.innerHTML = `
-            <div class="dynamic-cat-pill">
+            <div class="dynamic-cat-title-wrap">
                 <span class="dynamic-cat-icon"><i class='bx bx-search-alt-2'></i></span>
                 <h2 class="dynamic-cat-heading">
                     <span class="dynamic-cat-prefix">RESULTADOS:</span> "${escapeStoreUiHtml(rawSearch)}"
@@ -12417,7 +12406,7 @@ window.updateDynamicCategoryTitleUI = (overrideCat) => {
     const isSpecificCat = catF && catF !== 'Todas';
     const titlePrefix = typeF === 'Combo'
         ? 'COMBOS ·'
-        : (typeF === 'Servicio' ? 'SERVICIOS ·' : (isSpecificCat ? 'SECCIÓN ·' : 'EXPLORAR ·'));
+        : (typeF === 'Servicio' ? 'SERVICIOS ·' : (isSpecificCat ? 'CATEGORÍA ·' : 'EXPLORAR ·'));
     const rawCat = isSpecificCat ? String(catF) : 'TODO EL CATÁLOGO';
 
     const emojiRegex = /([\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF])/g;
@@ -12426,7 +12415,7 @@ window.updateDynamicCategoryTitleUI = (overrideCat) => {
     const cleanText = (rawCat.replace(emojiRegex, '').trim() || rawCat.trim()).toUpperCase();
 
     titleContainer.innerHTML = `
-        <div class="dynamic-cat-pill">
+        <div class="dynamic-cat-title-wrap">
             <span class="dynamic-cat-icon">${iconHtml}</span>
             <h2 class="dynamic-cat-heading">
                 <span class="dynamic-cat-prefix">${titlePrefix}</span> ${escapeStoreUiHtml(cleanText)}
@@ -12507,14 +12496,13 @@ window.renderPublicCatalog = () => {
         itemsMostrados += itemsEnCategoria.length;
 
         const sectionDiv = document.createElement('div');
-        sectionDiv.className = `store-category-section${catF !== 'Todas' && !searchTerm ? ' is-current-section' : ''}`;
+        sectionDiv.className = 'store-category-section';
         sectionDiv.dataset.category = categoriaActual;
 
         sectionDiv.innerHTML = `
             <div class="store-category-header">
-                <div class="store-category-icon-box"><i class='bx bx-category'></i></div>
+                <span class="store-category-icon"><i class='bx bx-category'></i></span>
                 <h2 class="store-category-title">${escapeStoreUiHtml(categoriaActual.toUpperCase())}</h2>
-                <span class="store-category-current-badge"><span class="store-category-current-dot"></span> Sección actual</span>
             </div>
             <div class="category-items-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px;"></div>
         `;
@@ -12669,10 +12657,6 @@ window.renderPublicCatalog = () => {
 
     if (itemsMostrados === 0) {
         catalogBox.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); width: 100%; grid-column: 1/-1; padding: 40px 0; font-weight: 500;">No hay productos que coincidan con la búsqueda o filtro.</p>';
-    }
-
-    if (typeof window.schedulePublicStoreScrollSpy === 'function') {
-        window.schedulePublicStoreScrollSpy();
     }
 };
 
@@ -19174,11 +19158,9 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
 window.checkPublicCodesView();
 
 /* =========================================================
-   SCROLL-SPY AUTOMÁTICO DE CATEGORÍAS EN TIENDITA WEB + NIEVE SUTIL EN VISTAS PÚBLICAS
+   NIEVE SUTIL Y DISCRETA EN LAS 3 VISTAS PÚBLICAS
 ========================================================= */
 (() => {
-    let _storeScrollRafId = 0;
-
     const isViewDisplayed = (id) => {
         const el = document.getElementById(id);
         if (!el) return false;
@@ -19190,124 +19172,6 @@ window.checkPublicCodesView();
         }
     };
 
-    const centerActiveCategoryChipHorizontally = (catContainer, activeBtn) => {
-        if (!catContainer || !activeBtn) return;
-        if (catContainer.scrollWidth <= catContainer.clientWidth + 4) return;
-        const containerRect = catContainer.getBoundingClientRect();
-        const btnRect = activeBtn.getBoundingClientRect();
-        const margin = 24;
-        if (btnRect.left >= containerRect.left + margin && btnRect.right <= containerRect.right - margin) {
-            return;
-        }
-        const targetLeft = activeBtn.offsetLeft - Math.max(0, (catContainer.clientWidth - activeBtn.offsetWidth) / 2);
-        catContainer.scrollTo({
-            left: Math.max(0, targetLeft),
-            behavior: 'smooth'
-        });
-    };
-
-    const evaluatePublicStoreScrollSpy = () => {
-        _storeScrollRafId = 0;
-        if (!isViewDisplayed('publicStoreView')) return;
-
-        const catContainer = document.getElementById('publicStoreCategoryFilters');
-        if (catContainer && catContainer.style.display !== 'none') {
-            const catRect = catContainer.getBoundingClientRect();
-            catContainer.classList.toggle('is-stuck', catRect.top <= 4 && window.scrollY > 36);
-        }
-
-        const searchInput = document.getElementById('publicStoreSearchInput');
-        const searchTerm = searchInput ? searchInput.value.trim() : '';
-        if (searchTerm) return;
-
-        const catalogBox = document.getElementById('publicStoreCatalog');
-        if (!catalogBox) return;
-        const sections = Array.from(catalogBox.querySelectorAll('.store-category-section'));
-        if (sections.length === 0) return;
-
-        const catFilter = window.currentStoreCatFilter || 'Todas';
-        if (catFilter !== 'Todas') {
-            sections.forEach((sec, idx) => sec.classList.toggle('is-current-section', idx === 0));
-            return;
-        }
-
-        const scrollY = window.scrollY || window.pageYOffset || 0;
-        const firstRect = sections[0].getBoundingClientRect();
-
-        // Cuando el visitante está arriba del todo antes de entrar a las secciones, dejamos activo "Todo el Catálogo"
-        if (scrollY < 32 && firstRect.top > 155) {
-            sections.forEach(sec => sec.classList.remove('is-current-section'));
-            if (window._lastScrollSpyActiveCat !== 'Todas') {
-                window._lastScrollSpyActiveCat = 'Todas';
-                if (catContainer) {
-                    let activeBtn = null;
-                    catContainer.querySelectorAll('.spotify-chip-btn').forEach(btn => {
-                        const chipVal = btn.dataset.catChip || (btn.textContent === 'Todo el Catálogo' ? 'Todas' : btn.textContent);
-                        const isMatch = chipVal === 'Todas';
-                        btn.classList.toggle('active', isMatch);
-                        if (isMatch) activeBtn = btn;
-                    });
-                    centerActiveCategoryChipHorizontally(catContainer, activeBtn);
-                }
-                if (typeof window.updateDynamicCategoryTitleUI === 'function') {
-                    window.updateDynamicCategoryTitleUI('Todas');
-                }
-            }
-            return;
-        }
-
-        const viewportH = window.innerHeight || document.documentElement.clientHeight || 720;
-        const docH = Math.max(
-            document.body ? document.body.scrollHeight : 0,
-            document.documentElement ? document.documentElement.scrollHeight : 0
-        );
-        const nearPageBottom = scrollY > 60 && (viewportH + scrollY >= docH - 24);
-
-        let activeSection = sections[0];
-        if (nearPageBottom) {
-            activeSection = sections[sections.length - 1];
-        } else {
-            const triggerY = Math.max(115, Math.min(240, Math.round(viewportH * 0.27)));
-            for (let i = 0; i < sections.length; i++) {
-                const rect = sections[i].getBoundingClientRect();
-                if (rect.top <= triggerY) {
-                    activeSection = sections[i];
-                } else {
-                    break;
-                }
-            }
-        }
-
-        sections.forEach(sec => sec.classList.toggle('is-current-section', sec === activeSection));
-
-        const detectedCat = activeSection.dataset.category || 'Todas';
-        if (window._lastScrollSpyActiveCat !== detectedCat) {
-            window._lastScrollSpyActiveCat = detectedCat;
-            if (catContainer) {
-                let activeBtn = null;
-                catContainer.querySelectorAll('.spotify-chip-btn').forEach(btn => {
-                    const chipVal = btn.dataset.catChip || (btn.textContent === 'Todo el Catálogo' ? 'Todas' : btn.textContent);
-                    const isMatch = chipVal === detectedCat;
-                    btn.classList.toggle('active', isMatch);
-                    if (isMatch) activeBtn = btn;
-                });
-                centerActiveCategoryChipHorizontally(catContainer, activeBtn);
-            }
-            if (typeof window.updateDynamicCategoryTitleUI === 'function') {
-                window.updateDynamicCategoryTitleUI(detectedCat);
-            }
-        }
-    };
-
-    window.schedulePublicStoreScrollSpy = () => {
-        if (_storeScrollRafId) return;
-        _storeScrollRafId = window.requestAnimationFrame(evaluatePublicStoreScrollSpy);
-    };
-
-    window.addEventListener('scroll', window.schedulePublicStoreScrollSpy, { passive: true });
-    window.addEventListener('resize', window.schedulePublicStoreScrollSpy, { passive: true });
-
-    // --- NIEVE NAVIDEÑA SUTIL Y DISCRETA (SOLO EN LAS 3 VISTAS PÚBLICAS) ---
     const PUBLIC_SNOW_STORAGE_KEY = 'agc_public_snow_paused';
     const PUBLIC_SNOW_VIEWS = ['publicStoreView', 'clientPortalView', 'publicCodesView'];
     const PRIVATE_PANEL_VIEWS = ['appView', 'adminView'];
@@ -19388,7 +19252,6 @@ window.checkPublicCodesView();
 
     const bindPublicViewsObserver = () => {
         window.syncPublicSnowVisibility();
-        window.schedulePublicStoreScrollSpy();
 
         if (typeof MutationObserver !== 'function') return;
         const watchedIds = [
@@ -19403,7 +19266,6 @@ window.checkPublicCodesView();
         ];
         const observer = new MutationObserver(() => {
             window.syncPublicSnowVisibility();
-            window.schedulePublicStoreScrollSpy();
         });
         watchedIds.forEach(id => {
             const el = document.getElementById(id);
