@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=32">
+    <link rel="stylesheet" href="style.css?v=33">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -3982,15 +3982,22 @@
             </div>
         </div>
     </div>
+    <!-- CAPA DE NIEVE NAVIDEÑA SUTIL (SOLO VISTAS PÚBLICAS: TIENDITA, PORTAL, CÓDIGOS) -->
+    <div id="publicSnowOverlay" class="public-snow-overlay" aria-hidden="true" style="display: none;"></div>
+
     <!-- ==============================================
      VISTA DEL CATÁLOGO PÚBLICO (TIENDITA CLIENTE)
 =================================================== -->
     <div id="publicStoreView"
         style="display: none; width: 100%; max-width: 1000px; margin: 0 auto; padding: 0 0 50px 0; position: relative;">
-        <button class="theme-toggle public-store-theme-btn" onclick="window.toggleTheme()"
-            style="position: absolute; top: 15px; left: 15px; z-index: 100; background: var(--mac-surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--mac-text-main); font-size: 12px; height: 36px; padding: 0 16px; border-radius: 20px; font-weight: 600; border: 1px solid var(--mac-border); box-shadow: var(--glass-shadow); cursor: pointer; transition: all 0.2s ease; display: inline-flex; align-items: center; gap: 6px;">
-            <i class='bx bx-moon'></i> Modo oscuro
-        </button>
+        <div class="public-top-controls public-store-top-controls">
+            <button type="button" class="theme-toggle public-store-theme-btn" onclick="window.toggleTheme()">
+                <i class='bx bx-moon'></i> Modo oscuro
+            </button>
+            <button type="button" class="public-snow-toggle-btn" onclick="window.togglePublicSnow()" title="Pausar / activar nieve" aria-label="Pausar o activar nieve">
+                <i class='bx bx-cloud-snow'></i>
+            </button>
+        </div>
         <div class="store-cover-banner" id="publicStoreBanner" style="display: none;"></div>
         <div id="publicStoreHeaderProfile"
             style="text-align: center; margin-bottom: 20px; padding: 0 20px; position: relative; transition: all 0.3s;">
@@ -4053,10 +4060,10 @@
                 </div>
             </div>
 
-            <!-- FILA INFERIOR: Categorías -->
-            <div class="spotify-category-scroll" id="publicStoreCategoryFilters" style="display: none;"></div>
-
         </div>
+
+        <!-- FILA INFERIOR STICKY: Categorías (auto-resaltado al hacer scroll) -->
+        <div class="spotify-category-scroll public-store-sticky-cats" id="publicStoreCategoryFilters" style="display: none;"></div>
 
         <!-- 🪄 TÍTULO DINÁMICO ELEGANTE -->
         <div id="dynamicCategoryTitle"
@@ -4370,10 +4377,14 @@
 =================================================== -->
     <div id="clientPortalView" class="container portal-container" style="display: none; position: relative;">
 
-        <button class="theme-toggle" onclick="window.toggleTheme()"
-            style="position: absolute; top: 15px; left: 15px; z-index: 100; background: rgba(0,0,0,0.5); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: white; font-size: 11px; padding: 6px 14px; border-radius: 20px; font-weight: bold; border: 1px solid rgba(255,255,255,0.15); box-shadow: 0 4px 15px rgba(0,0,0,0.3); cursor: pointer; transition: 0.3s;">
-            <i class='bx bx-moon'></i> Modo oscuro
-        </button>
+        <div class="public-top-controls public-portal-top-controls">
+            <button type="button" class="theme-toggle public-portal-theme-btn" onclick="window.toggleTheme()">
+                <i class='bx bx-moon'></i> Modo oscuro
+            </button>
+            <button type="button" class="public-snow-toggle-btn" onclick="window.togglePublicSnow()" title="Pausar / activar nieve" aria-label="Pausar o activar nieve">
+                <i class='bx bx-cloud-snow'></i>
+            </button>
+        </div>
 
         <div class="portal-header-block" style="text-align: center; margin-bottom: 20px; margin-top: 15px;">
             <img id="portalStoreLogo" src=""
@@ -4425,9 +4436,14 @@
      VISTA PÚBLICA EXTERNA DE CÓDIGOS (?codigos=ALIAS_O_UID)
 =================================================== -->
     <div id="publicCodesView" class="public-codes-container" style="display: none; position: relative;">
-        <button type="button" class="theme-toggle public-codes-theme-btn" onclick="window.toggleTheme()">
-            <i class='bx bx-moon'></i> Modo oscuro
-        </button>
+        <div class="public-top-controls public-codes-top-controls">
+            <button type="button" class="public-snow-toggle-btn" onclick="window.togglePublicSnow()" title="Pausar / activar nieve" aria-label="Pausar o activar nieve">
+                <i class='bx bx-cloud-snow'></i>
+            </button>
+            <button type="button" class="theme-toggle public-codes-theme-btn" onclick="window.toggleTheme()">
+                <i class='bx bx-moon'></i> Modo oscuro
+            </button>
+        </div>
 
         <div class="public-codes-header">
             <img id="publicCodesLogo" src="" alt="Logo Tienda" class="public-codes-logo" style="display: none;">
@@ -4851,7 +4867,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=45"></script>
+    <script type="module" src="app.js?v=46"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

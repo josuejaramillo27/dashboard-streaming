@@ -4397,28 +4397,24 @@ body.dark-mode .portal-platforms-grid>div {
     }
 }
 
-/* Blindaje de tarjetas de la tienda pública */
+/* Blindaje de tarjetas de producto de la tienda pública (sin envolver secciones con cajas) */
 #publicStoreCatalog .store-item-card,
-#publicStoreCatalog>div {
+#publicStoreCatalog .store-product-card {
     background: var(--mac-surface) !important;
-    /* Fondo sólido obligatorio */
     position: relative !important;
     z-index: 10 !important;
-    /* Por encima del canvas */
     opacity: 1 !important;
-    /* Anular cualquier opacidad previa */
     backdrop-filter: none !important;
-    /* Quitar efecto vidrio si lo hay */
 }
 
 /* Evitar que el hover vuelva transparente el producto en PC */
-#publicStoreCatalog .store-item-card:hover,
-#publicStoreCatalog>div:hover {
-    opacity: 1 !important;
-    background: var(--mac-surface) !important;
-    transform: translateY(-3px);
-    /* Mantener solo la elevación, no la transparencia */
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4) !important;
+@media (hover: hover) and (pointer: fine) {
+    #publicStoreCatalog .store-item-card:hover {
+        opacity: 1 !important;
+        background: var(--mac-surface) !important;
+        transform: translateY(-3px);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4) !important;
+    }
 }
 
 /* Asegurar que el canvas animado (partículas/araña) se quede al fondo */
@@ -5341,19 +5337,18 @@ body {
         white-space: nowrap !important;
     }
 
-    #dynamicCategoryTitle:not(.has-search-term) {
-        display: none !important;
-    }
-
-    #dynamicCategoryTitle.has-search-term {
-        margin: 4px 0 12px 0 !important;
-        padding: 0 !important;
+    #dynamicCategoryTitle {
+        margin: 2px 0 14px 0 !important;
+        padding: 0 4px !important;
     }
 
     .store-category-section {
-        padding: 14px 12px !important;
-        border-radius: 20px !important;
-        margin-bottom: 20px !important;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        margin-bottom: 28px !important;
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
     }
 
     .category-items-grid {
@@ -9022,6 +9017,505 @@ body.dark-mode .code-binding-pwd-badge.is-domain {
     line-height: 1.3 !important;
     white-space: normal !important;
     box-sizing: border-box !important;
+}
+
+/* =========================================================
+   TIENDITA WEB FLOTANTE SIN CAJAS + ALTO CONTRASTE CLARO/OSCURO + NIEVE SUTIL
+   ========================================================= */
+@supports (overflow-x: clip) {
+    html,
+    body {
+        overflow-x: clip !important;
+    }
+}
+
+/* 1. Secciones y bloques de servicios 100% flotantes sin recuadros contenedores */
+#publicStoreView,
+#storeAppFiltersWrapper,
+#publicStoreCatalog,
+#publicStoreCatalog > .store-category-section,
+.store-category-section,
+.category-items-grid {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+#publicStoreCatalog {
+    padding: 0 20px;
+    box-sizing: border-box;
+}
+
+#storeAppFiltersWrapper {
+    margin-bottom: 10px !important;
+}
+
+.store-category-section {
+    padding: 0 !important;
+    border-radius: 0 !important;
+    margin: 0 0 38px 0 !important;
+    scroll-margin-top: 72px;
+}
+
+/* Barra horizontal sticky de categorías */
+#publicStoreCategoryFilters.public-store-sticky-cats {
+    position: sticky;
+    top: 0;
+    z-index: 45;
+    max-width: 1000px;
+    margin: 0 auto 14px auto;
+    padding: 9px 20px;
+    box-sizing: border-box;
+    align-items: center;
+    border-radius: 0;
+    transition: background 0.22s ease;
+}
+
+#publicStoreCategoryFilters.public-store-sticky-cats.is-stuck {
+    background: rgba(244, 245, 248, 0.84) !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+}
+
+body.dark-mode #publicStoreCategoryFilters.public-store-sticky-cats.is-stuck {
+    background: rgba(9, 10, 15, 0.84) !important;
+}
+
+/* 2. Contraste claro/oscuro nítido para identificar sección/tipo/categoría activa */
+/* --- MODO CLARO: texto e ícono profundos/oscuros sobre indicador claro marcado --- */
+body:not(.dark-mode) #publicStoreFilters .spotify-type-btn:not(.active),
+body:not(.dark-mode) #publicStoreCategoryFilters .spotify-chip-btn:not(.active) {
+    background: rgba(15, 23, 42, 0.055) !important;
+    color: #475569 !important;
+    border: 1.5px solid rgba(15, 23, 42, 0.09) !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+}
+
+body:not(.dark-mode) #publicStoreFilters .spotify-type-btn.active,
+body:not(.dark-mode) #publicStoreCategoryFilters .spotify-chip-btn.active {
+    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%) !important;
+    color: #0F172A !important;
+    border: 2px solid #2563EB !important;
+    font-weight: 800 !important;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.2) !important;
+}
+
+body:not(.dark-mode) #publicStoreFilters .spotify-type-btn.active i,
+body:not(.dark-mode) #publicStoreCategoryFilters .spotify-chip-btn.active i {
+    color: #1D4ED8 !important;
+}
+
+/* --- MODO OSCURO: texto e ícono blancos/claros nítidos sobre indicador marcado --- */
+body.dark-mode #publicStoreFilters .spotify-type-btn:not(.active),
+body.dark-mode #publicStoreCategoryFilters .spotify-chip-btn:not(.active) {
+    background: rgba(255, 255, 255, 0.055) !important;
+    color: #94A3B8 !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.1) !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+}
+
+body.dark-mode #publicStoreFilters .spotify-type-btn.active,
+body.dark-mode #publicStoreCategoryFilters .spotify-chip-btn.active {
+    background: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%) !important;
+    color: #FFFFFF !important;
+    border: 1.5px solid rgba(191, 219, 254, 0.85) !important;
+    font-weight: 800 !important;
+    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45) !important;
+}
+
+body.dark-mode #publicStoreFilters .spotify-type-btn.active i,
+body.dark-mode #publicStoreCategoryFilters .spotify-chip-btn.active i {
+    color: #FFFFFF !important;
+}
+
+/* Píldora indicadora de sección actual (#dynamicCategoryTitle) */
+#dynamicCategoryTitle {
+    margin: 4px 0 24px 0 !important;
+}
+
+.dynamic-cat-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 7px 20px;
+    border-radius: 999px;
+    max-width: 100%;
+    box-sizing: border-box;
+    transition: background 0.22s ease, border-color 0.22s ease, color 0.22s ease;
+}
+
+body:not(.dark-mode) .dynamic-cat-pill {
+    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%);
+    border: 1.5px solid #2563EB;
+    color: #0F172A;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.14);
+}
+
+body.dark-mode .dynamic-cat-pill {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.34) 0%, rgba(79, 70, 229, 0.38) 100%);
+    border: 1.5px solid rgba(147, 197, 253, 0.78);
+    color: #FFFFFF;
+    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.32);
+}
+
+.dynamic-cat-icon {
+    font-size: 17px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+}
+
+body:not(.dark-mode) .dynamic-cat-icon,
+body:not(.dark-mode) .dynamic-cat-icon i {
+    color: #1D4ED8 !important;
+}
+
+body.dark-mode .dynamic-cat-icon,
+body.dark-mode .dynamic-cat-icon i {
+    color: #FFFFFF !important;
+}
+
+.dynamic-cat-heading {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.45px;
+    line-height: 1.25;
+}
+
+body:not(.dark-mode) .dynamic-cat-heading {
+    color: #0F172A !important;
+}
+
+body:not(.dark-mode) .dynamic-cat-prefix {
+    color: #1E3A8A;
+    font-weight: 700;
+    opacity: 0.88;
+}
+
+body.dark-mode .dynamic-cat-heading {
+    color: #FFFFFF !important;
+}
+
+body.dark-mode .dynamic-cat-prefix {
+    color: #DBEAFE;
+    font-weight: 700;
+}
+
+/* Cabeceras flotantes de cada sección de categoría */
+.store-category-header {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-bottom: 18px;
+    padding: 0 0 8px 0;
+    border-bottom: 1.5px solid rgba(148, 163, 184, 0.22);
+    transition: border-color 0.22s ease;
+}
+
+.store-category-icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.22s ease;
+}
+
+.store-category-icon-box .bx {
+    font-size: 18px;
+    margin: 0;
+}
+
+body:not(.dark-mode) .store-category-icon-box {
+    background: rgba(15, 23, 42, 0.06);
+    color: #334155;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+}
+
+body.dark-mode .store-category-icon-box {
+    background: rgba(255, 255, 255, 0.07);
+    color: #CBD5E1;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.store-category-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    color: var(--mac-text-main);
+    transition: color 0.22s ease;
+}
+
+.store-category-current-badge {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    margin-left: auto;
+    white-space: nowrap;
+}
+
+.store-category-current-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    display: inline-block;
+}
+
+.store-category-section.is-current-section .store-category-current-badge {
+    display: inline-flex;
+}
+
+body:not(.dark-mode) .store-category-section.is-current-section .store-category-header {
+    border-bottom-color: rgba(37, 99, 235, 0.55);
+}
+
+body:not(.dark-mode) .store-category-section.is-current-section .store-category-icon-box {
+    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%);
+    color: #0F172A;
+    border: 1.5px solid #2563EB;
+}
+
+body:not(.dark-mode) .store-category-section.is-current-section .store-category-title {
+    color: #0F172A;
+}
+
+body:not(.dark-mode) .store-category-section.is-current-section .store-category-current-badge {
+    background: linear-gradient(135deg, #DBEAFE 0%, #E0E7FF 100%);
+    color: #0F172A;
+    border: 1.5px solid #2563EB;
+}
+
+body.dark-mode .store-category-section.is-current-section .store-category-header {
+    border-bottom-color: rgba(96, 165, 250, 0.6);
+}
+
+body.dark-mode .store-category-section.is-current-section .store-category-icon-box {
+    background: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%);
+    color: #FFFFFF;
+    border: 1.5px solid rgba(191, 219, 254, 0.85);
+}
+
+body.dark-mode .store-category-section.is-current-section .store-category-title {
+    color: #FFFFFF;
+}
+
+body.dark-mode .store-category-section.is-current-section .store-category-current-badge {
+    background: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%);
+    color: #FFFFFF;
+    border: 1px solid rgba(191, 219, 254, 0.8);
+}
+
+/* 3. Controles superiores discretos (Tema + Botón de Nieve) en las 3 vistas públicas */
+.public-top-controls {
+    position: absolute;
+    z-index: 100;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.public-store-top-controls,
+.public-portal-top-controls {
+    top: 15px;
+    left: 15px;
+}
+
+.public-codes-top-controls {
+    top: 14px;
+    right: 16px;
+    z-index: 25;
+}
+
+.public-top-controls .public-store-theme-btn,
+.public-top-controls .public-portal-theme-btn,
+.public-top-controls .public-codes-theme-btn {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    margin: 0 !important;
+    width: auto !important;
+    background: var(--mac-surface);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: var(--mac-text-main);
+    font-size: 12px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-weight: 700;
+    border: 1px solid var(--mac-border);
+    box-shadow: var(--glass-shadow);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.2s ease;
+}
+
+.public-snow-toggle-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 50% !important;
+    background: var(--mac-surface) !important;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--mac-border) !important;
+    color: var(--mac-blue) !important;
+    box-shadow: var(--glass-shadow);
+    cursor: pointer;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    transition: transform 0.18s ease, opacity 0.18s ease, color 0.18s ease, border-color 0.18s ease !important;
+    flex-shrink: 0;
+}
+
+.public-snow-toggle-btn .bx {
+    margin: 0 !important;
+    font-size: 17px !important;
+}
+
+.public-snow-toggle-btn:hover {
+    transform: translateY(-1px);
+    border-color: var(--mac-blue) !important;
+}
+
+.public-snow-toggle-btn.is-paused {
+    color: var(--mac-text-secondary) !important;
+    opacity: 0.62;
+}
+
+/* 4. Capa de nieve navideña sutil (solo vistas públicas) */
+.public-snow-overlay {
+    pointer-events: none !important;
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    overflow: hidden;
+}
+
+.public-snow-overlay.is-paused {
+    display: none !important;
+}
+
+.public-snowflake {
+    pointer-events: none !important;
+    position: absolute;
+    top: -14px;
+    border-radius: 50%;
+    will-change: transform;
+    animation-name: publicSnowFall;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+}
+
+body.dark-mode .public-snowflake {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.88) 0%, rgba(191, 219, 254, 0.36) 70%, transparent 100%);
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.2);
+}
+
+body:not(.dark-mode) .public-snowflake {
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.96) 0%, rgba(147, 197, 253, 0.78) 55%, rgba(100, 116, 139, 0.2) 100%);
+    box-shadow: 0 1px 4px rgba(37, 99, 235, 0.16);
+}
+
+@keyframes publicSnowFall {
+    0% {
+        transform: translate3d(0, -2vh, 0);
+    }
+    50% {
+        transform: translate3d(var(--snow-drift, 14px), 52vh, 0);
+    }
+    100% {
+        transform: translate3d(calc(var(--snow-drift, 14px) * -0.45), 106vh, 0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .public-snowflake {
+        animation: none !important;
+        display: none !important;
+    }
+}
+
+@media (max-width: 768px) {
+    #publicStoreCatalog {
+        padding: 0 !important;
+    }
+
+    #publicStoreCategoryFilters.public-store-sticky-cats {
+        padding: 7px 2px !important;
+        margin-bottom: 8px !important;
+    }
+
+    .dynamic-cat-pill {
+        padding: 5px 14px;
+        gap: 6px;
+    }
+
+    .dynamic-cat-heading {
+        font-size: 11.5px;
+    }
+
+    .store-category-header {
+        margin-bottom: 14px;
+        gap: 9px;
+    }
+
+    .store-category-title {
+        font-size: 17px;
+    }
+
+    .public-store-top-controls,
+    .public-portal-top-controls {
+        top: 10px !important;
+        left: 10px !important;
+        gap: 6px !important;
+    }
+
+    .public-codes-top-controls {
+        top: 10px !important;
+        right: 12px !important;
+        gap: 6px !important;
+    }
+
+    .public-top-controls .public-store-theme-btn,
+    .public-top-controls .public-portal-theme-btn,
+    .public-top-controls .public-codes-theme-btn {
+        height: 32px !important;
+        padding: 0 11px !important;
+        font-size: 11px !important;
+    }
+
+    .public-snow-toggle-btn {
+        width: 32px !important;
+        height: 32px !important;
+        min-width: 32px !important;
+    }
+
+    .public-snow-toggle-btn .bx {
+        font-size: 15px !important;
+    }
 }
 
 

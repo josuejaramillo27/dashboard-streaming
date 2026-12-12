@@ -5818,16 +5818,35 @@ window.searchPublicStore = () => {
 
 window.filterStoreType = (type, event) => {
     window.currentStoreTypeFilter = type;
-    document.querySelectorAll('#publicStoreFilters .spotify-type-btn').forEach(btn => btn.classList.remove('active'));
-    if (event) event.currentTarget.classList.add('active');
+    document.querySelectorAll('#publicStoreFilters .spotify-type-btn').forEach(btn => {
+        const btnText = (btn.textContent || '').trim();
+        const matches = (type === 'Todos' && btnText === 'Todos') ||
+            (type === 'Combo' && btnText === 'Combos') ||
+            (type === 'Servicio' && btnText === 'Servicios');
+        btn.classList.toggle('active', Boolean(event ? btn === event.currentTarget : matches));
+    });
+    window._lastScrollSpyActiveCat = null;
     window.renderPublicCatalog();
 };
 
 window.filterStoreCategory = (cat, event) => {
     window.currentStoreCatFilter = cat;
-    document.querySelectorAll('#publicStoreCategoryFilters .spotify-chip-btn').forEach(btn => btn.classList.remove('active'));
-    if (event) event.currentTarget.classList.add('active');
+    document.querySelectorAll('#publicStoreCategoryFilters .spotify-chip-btn').forEach(btn => {
+        const chipVal = btn.dataset.catChip || (btn.textContent === 'Todo el Catálogo' ? 'Todas' : btn.textContent);
+        btn.classList.toggle('active', chipVal === cat);
+    });
+    if (event && event.currentTarget) event.currentTarget.classList.add('active');
+    window._lastScrollSpyActiveCat = cat;
     window.renderPublicCatalog();
+
+    const catalogBox = document.getElementById('publicStoreCatalog');
+    if (catalogBox) {
+        const rect = catalogBox.getBoundingClientRect();
+        if (rect.top < 54) {
+            const targetY = Math.max(0, window.scrollY + rect.top - 64);
+            window.scrollTo({ top: targetY, behavior: 'smooth' });
+        }
+    }
 };
 // EL DETECTOR DEL CLIENTE PÚBLICO (MÓDULO DE TIENDITA OPTIMIZADO)
 const checkPublicStore = async () => {
@@ -12363,8 +12382,59 @@ window.toggleStoreCurrency = () => {
 };
 
 /* =========================================================
-   MÓDULO: RENDERIZADO DE TIENDA POR "VENTANAS" (SECCIONES)
+   MÓDULO: RENDERIZADO DE TIENDA POR "VENTANAS" (SECCIONES FLOTANTES)
 ========================================================= */
+const escapeStoreUiHtml = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+window.updateDynamicCategoryTitleUI = (overrideCat) => {
+    const titleContainer = document.getElementById('dynamicCategoryTitle');
+    if (!titleContainer) return;
+
+    const searchInput = document.getElementById('publicStoreSearchInput');
+    const rawSearch = searchInput ? searchInput.value.trim() : '';
+    const typeF = window.currentStoreTypeFilter || 'Todos';
+    const catF = overrideCat || window.currentStoreCatFilter || 'Todas';
+
+    titleContainer.classList.toggle('has-search-term', Boolean(rawSearch));
+
+    if (rawSearch) {
+        titleContainer.innerHTML = `
+            <div class="dynamic-cat-pill">
+                <span class="dynamic-cat-icon"><i class='bx bx-search-alt-2'></i></span>
+                <h2 class="dynamic-cat-heading">
+                    <span class="dynamic-cat-prefix">RESULTADOS:</span> "${escapeStoreUiHtml(rawSearch)}"
+                </h2>
+            </div>
+        `;
+        return;
+    }
+
+    const isSpecificCat = catF && catF !== 'Todas';
+    const titlePrefix = typeF === 'Combo'
+        ? 'COMBOS ·'
+        : (typeF === 'Servicio' ? 'SERVICIOS ·' : (isSpecificCat ? 'SECCIÓN ·' : 'EXPLORAR ·'));
+    const rawCat = isSpecificCat ? String(catF) : 'TODO EL CATÁLOGO';
+
+    const emojiRegex = /([\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF])/g;
+    const emojiMatch = rawCat.match(emojiRegex);
+    const iconHtml = emojiMatch ? escapeStoreUiHtml(emojiMatch[0]) : "<i class='bx bx-category'></i>";
+    const cleanText = (rawCat.replace(emojiRegex, '').trim() || rawCat.trim()).toUpperCase();
+
+    titleContainer.innerHTML = `
+        <div class="dynamic-cat-pill">
+            <span class="dynamic-cat-icon">${iconHtml}</span>
+            <h2 class="dynamic-cat-heading">
+                <span class="dynamic-cat-prefix">${titlePrefix}</span> ${escapeStoreUiHtml(cleanText)}
+            </h2>
+        </div>
+    `;
+};
+
 window.renderPublicCatalog = () => {
     const catalogBox = document.getElementById('publicStoreCatalog');
     if (!catalogBox) return;
@@ -12375,7 +12445,7 @@ window.renderPublicCatalog = () => {
     if (!data) return;
 
     const isStoreOpen = data.storeActive !== false;
-    const searchTerm = document.getElementById('publicStoreSearchInput') ? document.getElementById('publicStoreSearchInput').value.toLowerCase() : '';
+    const searchTerm = document.getElementById('publicStoreSearchInput') ? document.getElementById('publicStoreSearchInput').value.toLowerCase().trim() : '';
 
     // Valores por defecto seguros para evitar que se quede en blanco
     const typeF = window.currentStoreTypeFilter || 'Todos';
@@ -12385,53 +12455,41 @@ window.renderPublicCatalog = () => {
     const allCategories = [...new Set(catalog.map(i => i.category).filter(c => c && c !== ''))];
     const catContainer = document.getElementById('publicStoreCategoryFilters');
 
-    if (allCategories.length > 0) {
+    if (catContainer && allCategories.length > 0) {
         catContainer.style.display = 'flex';
-        // Solo repintamos los botones si cambió la lista de categorías
-        if (catContainer.children.length !== allCategories.length + 1) {
-            catContainer.innerHTML = `<button class="spotify-chip-btn ${catF === 'Todas' ? 'active' : ''}" onclick="window.filterStoreCategory('Todas', event)">Todo el Catálogo</button>`;
+        const catsSignature = allCategories.join('\u0001');
+        if (catContainer.dataset.catsSig !== catsSignature || catContainer.children.length !== allCategories.length + 1) {
+            catContainer.dataset.catsSig = catsSignature;
+            catContainer.innerHTML = '';
+
+            const buildChip = (val, label) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `spotify-chip-btn ${catF === val ? 'active' : ''}`;
+                btn.dataset.catChip = val;
+                btn.textContent = label;
+                btn.addEventListener('click', (ev) => window.filterStoreCategory(val, ev));
+                return btn;
+            };
+
+            catContainer.appendChild(buildChip('Todas', 'Todo el Catálogo'));
             allCategories.forEach(cat => {
-                catContainer.innerHTML += `<button class="spotify-chip-btn ${catF === cat ? 'active' : ''}" onclick="window.filterStoreCategory('${cat}', event)">${cat}</button>`;
+                catContainer.appendChild(buildChip(cat, cat));
             });
         } else {
-            // Actualizar clases activas visualmente
             catContainer.querySelectorAll('.spotify-chip-btn').forEach(btn => {
-                btn.classList.toggle('active', btn.innerText === catF || (btn.innerText === 'Todo el Catálogo' && catF === 'Todas'));
+                const chipVal = btn.dataset.catChip || (btn.textContent === 'Todo el Catálogo' ? 'Todas' : btn.textContent);
+                btn.classList.toggle('active', chipVal === catF);
             });
         }
-    } else {
-        if (catContainer) catContainer.style.display = 'none';
+    } else if (catContainer) {
+        catContainer.style.display = 'none';
     }
 
-    // 2. Generamos el Título Dinámico
-    const titleContainer = document.getElementById('dynamicCategoryTitle');
-    if (titleContainer) {
-        titleContainer.classList.toggle('has-search-term', Boolean(searchTerm));
-        if (searchTerm) {
-            titleContainer.innerHTML = `<span style="font-size: 13px; color: var(--mac-text-secondary); font-weight:bold;">Resultados para: "${searchTerm}"</span>`;
-        } else {
-            let titlePrefix = typeF === 'Combo' ? 'COMBOS DE' : (typeF === 'Servicio' ? 'SERVICIOS DE' : 'EXPLORAR');
-            let rawCat = catF === 'Todas' ? 'TODO EL CATÁLOGO' : catF;
+    // 2. Generamos el Título Dinámico con alto contraste claro/oscuro
+    window.updateDynamicCategoryTitleUI(catF);
 
-            const emojiRegex = /([\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF])/g;
-            let emojiMatch = rawCat.match(emojiRegex);
-            let emoji = emojiMatch ? emojiMatch[0] : "<i class='bx bx-category'></i>";
-            let cleanText = rawCat.replace(emojiRegex, '').trim().toUpperCase();
-
-            let iconStyle = emojiMatch ? "filter: contrast(0) sepia(100%) hue-rotate(200deg) brightness(1.2) saturate(3);" : "";
-
-            titleContainer.innerHTML = `
-                <div style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--mac-surface); border: 1px solid var(--mac-border); padding: 8px 24px; border-radius: 30px; box-shadow: var(--glass-shadow);">
-                    <span style="font-size: 20px; ${iconStyle} transform: translateY(-1px);">${emoji}</span>
-                    <h2 style="margin: 0; font-size: 14px; color: var(--mac-text-main); font-weight: 800; letter-spacing: 0.5px;">
-                        <span style="color: var(--mac-text-secondary); font-weight: 600;">${titlePrefix}</span> ${cleanText}
-                    </h2>
-                </div>
-            `;
-        }
-    }
-
-    // 3. Renderizar las "Ventanas" por Categoría
+    // 3. Renderizar las Secciones Flotantes por Categoría (sin cajas contenedoras)
     let activeCategoriesToRender = catF === 'Todas' ? [...new Set(catalog.map(i => i.category || 'Otros'))] : [catF];
     let itemsMostrados = 0;
 
@@ -12449,13 +12507,14 @@ window.renderPublicCatalog = () => {
         itemsMostrados += itemsEnCategoria.length;
 
         const sectionDiv = document.createElement('div');
-        sectionDiv.className = 'store-category-section';
-        sectionDiv.style.cssText = "margin-bottom: 40px; background: rgba(255, 255, 255, 0.02); padding: 20px; border-radius: 24px; border: 1px solid var(--mac-border); box-shadow: 0 10px 30px rgba(0,0,0,0.1);";
+        sectionDiv.className = `store-category-section${catF !== 'Todas' && !searchTerm ? ' is-current-section' : ''}`;
+        sectionDiv.dataset.category = categoriaActual;
 
         sectionDiv.innerHTML = `
-            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 20px; border-bottom: 1px solid var(--mac-border); padding-bottom: 10px;">
-                <div style="background: var(--mac-blue); padding: 8px; border-radius: 10px; color: white;"><i class='bx bx-category' style="font-size: 20px; margin: 0;"></i></div>
-                <h2 style="margin: 0; font-size: 20px; color: var(--mac-text-main); font-weight: 800;">${categoriaActual.toUpperCase()}</h2>
+            <div class="store-category-header">
+                <div class="store-category-icon-box"><i class='bx bx-category'></i></div>
+                <h2 class="store-category-title">${escapeStoreUiHtml(categoriaActual.toUpperCase())}</h2>
+                <span class="store-category-current-badge"><span class="store-category-current-dot"></span> Sección actual</span>
             </div>
             <div class="category-items-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px;"></div>
         `;
@@ -12610,6 +12669,10 @@ window.renderPublicCatalog = () => {
 
     if (itemsMostrados === 0) {
         catalogBox.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); width: 100%; grid-column: 1/-1; padding: 40px 0; font-weight: 500;">No hay productos que coincidan con la búsqueda o filtro.</p>';
+    }
+
+    if (typeof window.schedulePublicStoreScrollSpy === 'function') {
+        window.schedulePublicStoreScrollSpy();
     }
 };
 
@@ -19109,3 +19172,248 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
 };
 
 window.checkPublicCodesView();
+
+/* =========================================================
+   SCROLL-SPY AUTOMÁTICO DE CATEGORÍAS EN TIENDITA WEB + NIEVE SUTIL EN VISTAS PÚBLICAS
+========================================================= */
+(() => {
+    let _storeScrollRafId = 0;
+
+    const isViewDisplayed = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return false;
+        if (el.style && el.style.display === 'none') return false;
+        try {
+            return window.getComputedStyle(el).display !== 'none';
+        } catch (_) {
+            return el.style.display !== 'none';
+        }
+    };
+
+    const centerActiveCategoryChipHorizontally = (catContainer, activeBtn) => {
+        if (!catContainer || !activeBtn) return;
+        if (catContainer.scrollWidth <= catContainer.clientWidth + 4) return;
+        const containerRect = catContainer.getBoundingClientRect();
+        const btnRect = activeBtn.getBoundingClientRect();
+        const margin = 24;
+        if (btnRect.left >= containerRect.left + margin && btnRect.right <= containerRect.right - margin) {
+            return;
+        }
+        const targetLeft = activeBtn.offsetLeft - Math.max(0, (catContainer.clientWidth - activeBtn.offsetWidth) / 2);
+        catContainer.scrollTo({
+            left: Math.max(0, targetLeft),
+            behavior: 'smooth'
+        });
+    };
+
+    const evaluatePublicStoreScrollSpy = () => {
+        _storeScrollRafId = 0;
+        if (!isViewDisplayed('publicStoreView')) return;
+
+        const catContainer = document.getElementById('publicStoreCategoryFilters');
+        if (catContainer && catContainer.style.display !== 'none') {
+            const catRect = catContainer.getBoundingClientRect();
+            catContainer.classList.toggle('is-stuck', catRect.top <= 4 && window.scrollY > 36);
+        }
+
+        const searchInput = document.getElementById('publicStoreSearchInput');
+        const searchTerm = searchInput ? searchInput.value.trim() : '';
+        if (searchTerm) return;
+
+        const catalogBox = document.getElementById('publicStoreCatalog');
+        if (!catalogBox) return;
+        const sections = Array.from(catalogBox.querySelectorAll('.store-category-section'));
+        if (sections.length === 0) return;
+
+        const catFilter = window.currentStoreCatFilter || 'Todas';
+        if (catFilter !== 'Todas') {
+            sections.forEach((sec, idx) => sec.classList.toggle('is-current-section', idx === 0));
+            return;
+        }
+
+        const scrollY = window.scrollY || window.pageYOffset || 0;
+        const firstRect = sections[0].getBoundingClientRect();
+
+        // Cuando el visitante está arriba del todo antes de entrar a las secciones, dejamos activo "Todo el Catálogo"
+        if (scrollY < 32 && firstRect.top > 155) {
+            sections.forEach(sec => sec.classList.remove('is-current-section'));
+            if (window._lastScrollSpyActiveCat !== 'Todas') {
+                window._lastScrollSpyActiveCat = 'Todas';
+                if (catContainer) {
+                    let activeBtn = null;
+                    catContainer.querySelectorAll('.spotify-chip-btn').forEach(btn => {
+                        const chipVal = btn.dataset.catChip || (btn.textContent === 'Todo el Catálogo' ? 'Todas' : btn.textContent);
+                        const isMatch = chipVal === 'Todas';
+                        btn.classList.toggle('active', isMatch);
+                        if (isMatch) activeBtn = btn;
+                    });
+                    centerActiveCategoryChipHorizontally(catContainer, activeBtn);
+                }
+                if (typeof window.updateDynamicCategoryTitleUI === 'function') {
+                    window.updateDynamicCategoryTitleUI('Todas');
+                }
+            }
+            return;
+        }
+
+        const viewportH = window.innerHeight || document.documentElement.clientHeight || 720;
+        const docH = Math.max(
+            document.body ? document.body.scrollHeight : 0,
+            document.documentElement ? document.documentElement.scrollHeight : 0
+        );
+        const nearPageBottom = scrollY > 60 && (viewportH + scrollY >= docH - 24);
+
+        let activeSection = sections[0];
+        if (nearPageBottom) {
+            activeSection = sections[sections.length - 1];
+        } else {
+            const triggerY = Math.max(115, Math.min(240, Math.round(viewportH * 0.27)));
+            for (let i = 0; i < sections.length; i++) {
+                const rect = sections[i].getBoundingClientRect();
+                if (rect.top <= triggerY) {
+                    activeSection = sections[i];
+                } else {
+                    break;
+                }
+            }
+        }
+
+        sections.forEach(sec => sec.classList.toggle('is-current-section', sec === activeSection));
+
+        const detectedCat = activeSection.dataset.category || 'Todas';
+        if (window._lastScrollSpyActiveCat !== detectedCat) {
+            window._lastScrollSpyActiveCat = detectedCat;
+            if (catContainer) {
+                let activeBtn = null;
+                catContainer.querySelectorAll('.spotify-chip-btn').forEach(btn => {
+                    const chipVal = btn.dataset.catChip || (btn.textContent === 'Todo el Catálogo' ? 'Todas' : btn.textContent);
+                    const isMatch = chipVal === detectedCat;
+                    btn.classList.toggle('active', isMatch);
+                    if (isMatch) activeBtn = btn;
+                });
+                centerActiveCategoryChipHorizontally(catContainer, activeBtn);
+            }
+            if (typeof window.updateDynamicCategoryTitleUI === 'function') {
+                window.updateDynamicCategoryTitleUI(detectedCat);
+            }
+        }
+    };
+
+    window.schedulePublicStoreScrollSpy = () => {
+        if (_storeScrollRafId) return;
+        _storeScrollRafId = window.requestAnimationFrame(evaluatePublicStoreScrollSpy);
+    };
+
+    window.addEventListener('scroll', window.schedulePublicStoreScrollSpy, { passive: true });
+    window.addEventListener('resize', window.schedulePublicStoreScrollSpy, { passive: true });
+
+    // --- NIEVE NAVIDEÑA SUTIL Y DISCRETA (SOLO EN LAS 3 VISTAS PÚBLICAS) ---
+    const PUBLIC_SNOW_STORAGE_KEY = 'agc_public_snow_paused';
+    const PUBLIC_SNOW_VIEWS = ['publicStoreView', 'clientPortalView', 'publicCodesView'];
+    const PRIVATE_PANEL_VIEWS = ['appView', 'adminView'];
+    const SNOWFLAKE_COUNT = 20;
+    let _snowParticlesInitialized = false;
+
+    window.isPublicSnowPaused = () => {
+        try {
+            return localStorage.getItem(PUBLIC_SNOW_STORAGE_KEY) === 'true';
+        } catch (_) {
+            return false;
+        }
+    };
+
+    const ensurePublicSnowParticles = (overlay) => {
+        if (_snowParticlesInitialized || !overlay) return;
+        _snowParticlesInitialized = true;
+        overlay.innerHTML = '';
+        const frag = document.createDocumentFragment();
+
+        for (let i = 0; i < SNOWFLAKE_COUNT; i++) {
+            const flake = document.createElement('span');
+            flake.className = 'public-snowflake';
+            const leftPct = ((i * 100) / SNOWFLAKE_COUNT + ((i * 7) % 5) + 1.5) % 97 + 1.5;
+            const sizePx = 3.2 + ((i * 3) % 4) * 0.85; // 3.2px a 5.75px
+            const durationSec = 14 + ((i * 5) % 10);   // 14s a 23s (caída lenta y elegante)
+            const delaySec = -((i * 3.7) % durationSec);
+            const opacityVal = (0.28 + ((i * 3) % 5) * 0.065).toFixed(2); // 0.28 a 0.54
+            const driftPx = ((i % 2 === 0 ? 1 : -1) * (10 + (i * 3) % 14));
+
+            flake.style.left = `${leftPct.toFixed(2)}%`;
+            flake.style.width = `${sizePx.toFixed(2)}px`;
+            flake.style.height = `${sizePx.toFixed(2)}px`;
+            flake.style.opacity = opacityVal;
+            flake.style.animationDuration = `${durationSec}s`;
+            flake.style.animationDelay = `${delaySec.toFixed(2)}s`;
+            flake.style.setProperty('--snow-drift', `${driftPx}px`);
+            frag.appendChild(flake);
+        }
+        overlay.appendChild(frag);
+    };
+
+    window.updatePublicSnowButtonsUI = () => {
+        const paused = window.isPublicSnowPaused();
+        document.querySelectorAll('.public-snow-toggle-btn').forEach(btn => {
+            btn.classList.toggle('is-paused', paused);
+            btn.setAttribute('aria-pressed', String(!paused));
+            btn.title = paused ? 'Activar nieve navideña' : 'Pausar nieve navideña';
+        });
+    };
+
+    window.syncPublicSnowVisibility = () => {
+        const overlay = document.getElementById('publicSnowOverlay');
+        window.updatePublicSnowButtonsUI();
+        if (!overlay) return;
+
+        const inPrivatePanel = PRIVATE_PANEL_VIEWS.some(id => isViewDisplayed(id));
+        const inAllowedPublicView = !inPrivatePanel && PUBLIC_SNOW_VIEWS.some(id => isViewDisplayed(id));
+
+        if (!inAllowedPublicView) {
+            overlay.style.display = 'none';
+            return;
+        }
+
+        ensurePublicSnowParticles(overlay);
+        const paused = window.isPublicSnowPaused();
+        overlay.classList.toggle('is-paused', paused);
+        overlay.style.display = paused ? 'none' : 'block';
+    };
+
+    window.togglePublicSnow = () => {
+        const nextPaused = !window.isPublicSnowPaused();
+        try {
+            localStorage.setItem(PUBLIC_SNOW_STORAGE_KEY, nextPaused ? 'true' : 'false');
+        } catch (_) {}
+        window.syncPublicSnowVisibility();
+    };
+
+    const bindPublicViewsObserver = () => {
+        window.syncPublicSnowVisibility();
+        window.schedulePublicStoreScrollSpy();
+
+        if (typeof MutationObserver !== 'function') return;
+        const watchedIds = [
+            'publicStoreView',
+            'clientPortalView',
+            'publicCodesView',
+            'appView',
+            'adminView',
+            'authView',
+            'publicPlanesView',
+            'publicReferencesView'
+        ];
+        const observer = new MutationObserver(() => {
+            window.syncPublicSnowVisibility();
+            window.schedulePublicStoreScrollSpy();
+        });
+        watchedIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) observer.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+        });
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindPublicViewsObserver);
+    } else {
+        bindPublicViewsObserver();
+    }
+})();
