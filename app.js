@@ -3701,7 +3701,7 @@ window.renderTable = () => {
 
     proc.forEach(c => {
         if (filter !== 'all' && c.statusCat !== filter) return;
-        if (search && !c.name.toLowerCase().includes(search) && !c.phone.toLowerCase().includes(search) && !c.platform.toLowerCase().includes(search)) return;
+        if (search && !String(c.name || '').toLowerCase().includes(search) && !String(c.phone || '').toLowerCase().includes(search) && !String(c.platform || '').toLowerCase().includes(search)) return;
         const stText = c.archived ? 'Archivado' : (c.diffDays > 0 ? `Faltan ${c.diffDays} d` : (c.diffDays === 0 ? 'Hoy' : 'Vencido'));
         const uCount = c.accountUnits || 1; const prof = ((c.price || 0) - (c.cost || 0)) * uCount; const dispUnits = uCount > 1 ? `<span style="font-size:11px;color:var(--mac-text-secondary);display:block;">(${uCount} unidades)</span>` : ''; // UI de Etiquetas, Notas y Lealtad
         let tagHtml = c.tag ? `<span style="background: ${c.tagColor}15; color: ${c.tagColor}; font-size: 10px; padding: 2px 6px; border-radius: 6px; border: 1px solid ${c.tagColor}50; display:inline-block; margin-top:4px; font-weight:bold;">${c.tag}</span>` : '';
@@ -7566,6 +7566,26 @@ window.savePlatformRule = async () => {
 };
 
 /* --- CONTROLADOR DE VISTAS (CLIENTES VS CUENTAS MATRICES) --- */
+window.currentMainDashboardTab = 'clientes';
+
+window.isMatricesTabActive = () => {
+    const tableCuentas = document.getElementById('accountsTableContainer');
+    if (tableCuentas && tableCuentas.style.display && tableCuentas.style.display !== 'none') {
+        return true;
+    }
+    return window.currentMainDashboardTab === 'cuentas';
+};
+
+window.handleMainSearchInput = () => {
+    if (window.isMatricesTabActive()) {
+        if (typeof window.renderMasterAccounts === 'function') {
+            window.renderMasterAccounts({ useCache: true });
+        }
+    } else if (typeof window.renderTable === 'function') {
+        window.renderTable();
+    }
+};
+
 window.switchMainTab = (tab) => {
     const btnClientes = document.getElementById('btnTabClientes');
     const btnCuentas = document.getElementById('btnTabCuentas');
@@ -7580,6 +7600,7 @@ window.switchMainTab = (tab) => {
     const searchInput = document.getElementById('searchInput');
 
     if (tab === 'clientes') {
+        window.currentMainDashboardTab = 'clientes';
         if (btnClientes) { btnClientes.style.background = 'var(--mac-blue)'; btnClientes.style.color = 'white'; }
         if (btnCuentas) { btnCuentas.style.background = 'transparent'; btnCuentas.style.color = 'var(--mac-text-secondary)'; }
 
@@ -7588,10 +7609,14 @@ window.switchMainTab = (tab) => {
         if (subtitle) subtitle.innerText = 'Gestión de clientes';
 
         if (filterSelect) filterSelect.style.display = 'block';
-        if (searchInput) searchInput.value = '';
+        if (searchInput) {
+            searchInput.value = '';
+            searchInput.placeholder = 'Buscar cliente, WhatsApp o plataforma...';
+        }
         window.renderTable();
 
     } else if (tab === 'cuentas') {
+        window.currentMainDashboardTab = 'cuentas';
         if (btnCuentas) { btnCuentas.style.background = 'var(--mac-blue)'; btnCuentas.style.color = 'white'; }
         if (btnClientes) { btnClientes.style.background = 'transparent'; btnClientes.style.color = 'var(--mac-text-secondary)'; }
 
@@ -7600,7 +7625,10 @@ window.switchMainTab = (tab) => {
         if (subtitle) subtitle.innerText = 'Gestión de cuentas';
 
         if (filterSelect) filterSelect.style.display = 'none';
-        if (searchInput) searchInput.value = '';
+        if (searchInput) {
+            searchInput.value = '';
+            searchInput.placeholder = 'Buscar matriz, correo, proveedor o cliente...';
+        }
         if (typeof window.renderMasterAccounts === 'function') window.renderMasterAccounts();
     }
 };
@@ -9485,14 +9513,27 @@ window.saveMasterAccount = async () => {
     }
 };
 
-// 5. RENDERIZAR LAS TARJETAS CON BUSCADOR Y ALERTAS OPTIMIZADAS
-window.renderMasterAccounts = async () => {
+// 5. RENDERIZAR LAS TARJETAS CON BUSCADOR EN TIEMPO REAL Y ALERTAS OPTIMIZADAS
+const normalizeMasterSearchText = (val) => String(val ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+let _masterAccountsSnapshotCache = { uid: null, masterList: null, listaClientes: null };
+let _masterAccountsRenderSeq = 0;
+
+window.invalidateMasterAccountsCache = () => {
+    _masterAccountsSnapshotCache = { uid: null, masterList: null, listaClientes: null };
+};
+
+window.renderMasterAccounts = async (options = {}) => {
     const container = document.getElementById('masterAccountsList');
     if (!container) return;
-    container.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary);">Cargando tus matrices...</p>';
 
-    const searchInput = document.getElementById('searchInput');
-    const searchTerm = searchInput ? searchInput.value.toLowerCase().trim() : '';
+    const useCache = Boolean(options && options.useCache === true);
+    const renderSeq = ++_masterAccountsRenderSeq;
 
     let alertsContainer = document.getElementById('masterAccountsAlerts');
     if (!alertsContainer) {
@@ -9501,127 +9542,207 @@ window.renderMasterAccounts = async () => {
         alertsContainer.style.cssText = "display: none; flex-direction: column; gap: 8px; margin-bottom: 15px; width: 100%; max-width: 100%; box-sizing: border-box;";
         container.parentNode.insertBefore(alertsContainer, container);
     }
-    alertsContainer.style.display = 'none';
 
     try {
-        let masterDocsList = [];
+        let masterList = [];
         let listaClientes = [];
 
         if (window.isDemoMode === true) {
-            masterDocsList = (window.demoMasterAccounts || []).map(m => ({ id: m.id, data: () => m }));
+            masterList = (window.demoMasterAccounts || []).map(m => ({ id: m.id, data: { ...m } }));
             listaClientes = Array.isArray(clients) ? clients.filter(c => !c.archived) : [];
         } else {
-            const qMat = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid));
-            const snapMat = await getDocs(qMat);
-            masterDocsList = snapMat.docs;
+            const uid = currentUser?.uid || '';
+            if (!uid) {
+                container.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); font-size:13px; padding:2px 0;">Inicia sesión para ver tus cuentas matrices.</p>';
+                return;
+            }
 
-            const qCli = query(collection(db, "clients"), where("userId", "==", currentUser.uid));
-            const snapCli = await getDocs(qCli);
-            listaClientes = snapCli.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.archived);
+            const canUseWarmCache = useCache &&
+                _masterAccountsSnapshotCache.uid === uid &&
+                Array.isArray(_masterAccountsSnapshotCache.masterList) &&
+                Array.isArray(_masterAccountsSnapshotCache.listaClientes);
+
+            if (canUseWarmCache) {
+                masterList = _masterAccountsSnapshotCache.masterList;
+                listaClientes = _masterAccountsSnapshotCache.listaClientes;
+            } else {
+                if (!container.children.length) {
+                    container.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary);">Cargando tus matrices...</p>';
+                }
+                const [snapMat, snapCli] = await Promise.all([
+                    getDocs(query(collection(db, "masterAccounts"), where("userId", "==", uid))),
+                    getDocs(query(collection(db, "clients"), where("userId", "==", uid)))
+                ]);
+
+                // Si otra llamada más reciente ya empezó, abortar este render obsoleto
+                if (renderSeq !== _masterAccountsRenderSeq) return;
+
+                masterList = snapMat.docs.map(d => ({ id: d.id, data: d.data() || {} }));
+                listaClientes = snapCli.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.archived);
+                _masterAccountsSnapshotCache = { uid, masterList, listaClientes };
+            }
         }
 
-        if (masterDocsList.length === 0) {
+        if (renderSeq !== _masterAccountsRenderSeq) return;
+
+        alertsContainer.style.display = 'none';
+        alertsContainer.innerHTML = '';
+
+        if (masterList.length === 0) {
             container.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); font-size:13px; padding:2px 0;">No tienes cuentas matrices creadas.</p>';
             return;
         }
 
+        // Leer el texto vivo del buscador justo al momento de filtrar (sin desfases asíncronos)
+        const searchInput = document.getElementById('searchInput');
+        const normalizedQuery = normalizeMasterSearchText(searchInput ? searchInput.value : '');
+        const searchTokens = normalizedQuery ? normalizedQuery.split(' ').filter(Boolean) : [];
+
         container.innerHTML = '';
-        alertsContainer.innerHTML = '';
         let alertasVencimiento = [];
         let alertasUnicas = new Set();
-
         let cuentasEncontradas = 0;
 
-        masterDocsList.forEach(docMat => {
-            const acc = docMat.data();
+        masterList.forEach(docMat => {
+            const acc = docMat.data || {};
             const accId = docMat.id;
+            const accPlatform = String(acc.platform || 'Plataforma');
+            const accEmail = String(acc.email || '');
+            const accPass = String(acc.pass || '');
+            const accProvider = String(acc.provider || 'Cuenta Propia');
+            const accProviderName = String(acc.providerName || '');
+            const accExpiryDate = String(acc.expiryDate || '');
+            const maxProfilesNum = Math.max(1, parseInt(acc.maxProfiles, 10) || 1);
+            const accCostNum = parseFloat(acc.cost) || 0;
 
-            if (searchTerm) {
-                const matchPlatform = acc.platform && acc.platform.toLowerCase().includes(searchTerm);
-                const matchEmail = acc.email && acc.email.toLowerCase().includes(searchTerm);
-                if (!matchPlatform && !matchEmail) return;
+            // Resolver clientes vinculados a esta matriz (soporta multiAccounts, linkedMasterId y coincidencia heredada)
+            const clientesDeEstaCuenta = listaClientes.filter(c => {
+                if (typeof getClientEntriesLinkedToMaster === 'function') {
+                    const entries = getClientEntriesLinkedToMaster(c, accId, acc);
+                    if (entries.length > 0) return true;
+                }
+                if (c.linkedMasterId === accId) return true;
+                if (c.multiAccounts && typeof c.multiAccounts === 'object') {
+                    return Object.values(c.multiAccounts).some(mAcc => mAcc && mAcc.masterAccountId === accId);
+                }
+                return false;
+            });
+
+            const cuposOcupados = clientesDeEstaCuenta.length;
+            const cuposDisponibles = maxProfilesNum - cuposOcupados;
+
+            if (searchTokens.length > 0) {
+                const origenTerms = accProvider === 'Proveedor Externo'
+                    ? `proveedor externo ${accProviderName}`
+                    : `cuenta propia ${accProvider} ${accProviderName}`;
+                const modalidadTerms = acc.isInvite
+                    ? 'por invitacion cupos familiar miembro extra'
+                    : 'por perfiles pantallas perfil';
+                const dispTerms = cuposDisponibles > 0 ? 'disponible libre' : 'llena completa ocupada agotada';
+
+                const assignedTerms = clientesDeEstaCuenta.map(c => {
+                    const parts = [c.name || '', c.phone || '', c.accountEmail || '', c.accountProfile || '', c.date || ''];
+                    if (c.multiAccounts && typeof c.multiAccounts === 'object') {
+                        Object.values(c.multiAccounts).forEach(mAcc => {
+                            if (!mAcc) return;
+                            if (mAcc.masterAccountId === accId || (c.linkedMasterId === accId)) {
+                                parts.push(mAcc.email || '', mAcc.profile || '');
+                                const nums = String(mAcc.profile || '').match(/\d+/g);
+                                if (nums) nums.forEach(n => parts.push(`perfil ${parseInt(n, 10)}`));
+                            }
+                        });
+                    } else if (c.accountProfile) {
+                        const nums = String(c.accountProfile).match(/\d+/g);
+                        if (nums) nums.forEach(n => parts.push(`perfil ${parseInt(n, 10)}`));
+                    }
+                    return parts.join(' ');
+                }).join(' ');
+
+                const haystack = normalizeMasterSearchText([
+                    accPlatform,
+                    accEmail,
+                    origenTerms,
+                    modalidadTerms,
+                    dispTerms,
+                    accExpiryDate,
+                    acc.notes || '',
+                    assignedTerms
+                ].join(' '));
+
+                const matchesAllTokens = searchTokens.every(tok => haystack.includes(tok));
+                if (!matchesAllTokens) return;
             }
 
             cuentasEncontradas++;
 
-            // Filtro inteligente que busca en todas las plataformas vinculadas
-            const clientesDeEstaCuenta = listaClientes.filter(c => {
-                if (c.linkedMasterId === accId) return true; // Soporte para cuentas viejas
-                if (c.multiAccounts) {
-                    return Object.values(c.multiAccounts).some(acc => acc.masterAccountId === accId);
-                }
-                return false;
-            });
-            const cuposOcupados = clientesDeEstaCuenta.length;
-            const cuposDisponibles = acc.maxProfiles - cuposOcupados;
             const ingresosTotales = clientesDeEstaCuenta.reduce((sum, c) => sum + (parseFloat(c.price) || 0), 0);
-            const gananciaNeta = ingresosTotales - acc.cost;
+            const gananciaNeta = ingresosTotales - accCostNum;
 
             let infoVencimientoHTML = '';
-            if (acc.provider === 'Proveedor Externo') {
-                const nombreProv = acc.providerName ? ` (${acc.providerName})` : '';
+            if (accProvider === 'Proveedor Externo') {
+                const nombreProv = accProviderName ? ` (${accProviderName})` : '';
 
-                if (acc.expiryDate) {
+                if (accExpiryDate) {
                     const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
-                    const [year, month, day] = acc.expiryDate.split('-');
+                    const [year, month, day] = accExpiryDate.split('-');
                     const fechaVenc = new Date(year, month - 1, day);
                     const diffTime = fechaVenc - hoy;
                     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
                     if (diffDays === 1) {
-                        infoVencimientoHTML = `<br><span style="color: var(--mac-orange); font-size:12px; font-weight:bold;">📅 Vence MAÑANA: ${acc.expiryDate}${nombreProv} ⏳</span>`;
+                        infoVencimientoHTML = `<br><span style="color: var(--mac-orange); font-size:12px; font-weight:bold;">📅 Vence MAÑANA: ${accExpiryDate}${nombreProv} ⏳</span>`;
                         if (!alertasUnicas.has(accId)) {
-                            alertasVencimiento.push(`⚠️ Tu cuenta completa <strong>${acc.platform}</strong> (${acc.email}) vence <strong>mañana</strong>.`);
+                            alertasVencimiento.push(`⚠️ Tu cuenta completa <strong>${accPlatform}</strong> (${accEmail}) vence <strong>mañana</strong>.`);
                             alertasUnicas.add(accId);
                         }
                     } else if (diffDays === 0) {
-                        infoVencimientoHTML = `<br><span style="color: var(--mac-red); font-size:12px; font-weight:bold;">🚨 Vence HOY: ${acc.expiryDate}${nombreProv} ⚠️</span>`;
+                        infoVencimientoHTML = `<br><span style="color: var(--mac-red); font-size:12px; font-weight:bold;">🚨 Vence HOY: ${accExpiryDate}${nombreProv} ⚠️</span>`;
                         if (!alertasUnicas.has(accId)) {
-                            alertasVencimiento.push(`🚨 ¡ATENCIÓN! Tu cuenta completa <strong>${acc.platform}</strong> (${acc.email}) vence <strong>HOY</strong>.`);
+                            alertasVencimiento.push(`🚨 ¡ATENCIÓN! Tu cuenta completa <strong>${accPlatform}</strong> (${accEmail}) vence <strong>HOY</strong>.`);
                             alertasUnicas.add(accId);
                         }
                     } else if (diffDays < 0) {
                         infoVencimientoHTML = `<br><span style="color: var(--mac-red); font-size:12px;">❌ VENCIDA HACE ${Math.abs(diffDays)} DÍAS${nombreProv}</span>`;
                     } else {
-                        infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>${acc.provider}${nombreProv}</strong> | Vence: ${acc.expiryDate}</small>`;
+                        infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>${accProvider}${nombreProv}</strong> | Vence: ${accExpiryDate}</small>`;
                     }
                 } else {
-                    infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>${acc.provider}${nombreProv}</strong> | <span style="color:var(--mac-orange);">Falta fecha</span></small>`;
+                    infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>${accProvider}${nombreProv}</strong> | <span style="color:var(--mac-orange);">Falta fecha</span></small>`;
                 }
             } else {
-                const vencPropia = acc.expiryDate ? ` | Vence: <strong>${acc.expiryDate}</strong>` : '';
+                const vencPropia = accExpiryDate ? ` | Vence: <strong>${accExpiryDate}</strong>` : '';
                 infoVencimientoHTML = `<br><small style="color: var(--mac-text-secondary);">Origen: <strong>Cuenta Propia</strong>${vencPropia}</small>`;
             }
 
             const card = document.createElement('div');
             card.style.cssText = "background: var(--mac-surface); border: 1px solid var(--mac-border); border-radius: 12px; padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); box-sizing: border-box; width: 100%; max-width: 100%;";
 
-            const pPlat = acc.platform.replace(/'/g, "\\'");
-            const pMail = acc.email.replace(/'/g, "\\'");
-            const pPass = acc.pass.replace(/'/g, "\\'");
-            const pProv = acc.provider.replace(/'/g, "\\'");
-            const pExp = (acc.expiryDate || '').replace(/'/g, "\\'");
-            const pPName = (acc.providerName || '').replace(/'/g, "\\'");
+            const pPlat = accPlatform.replace(/'/g, "\\'");
+            const pMail = accEmail.replace(/'/g, "\\'");
+            const pPass = accPass.replace(/'/g, "\\'");
+            const pProv = accProvider.replace(/'/g, "\\'");
+            const pExp = accExpiryDate.replace(/'/g, "\\'");
+            const pPName = accProviderName.replace(/'/g, "\\'");
 
             let headerHTML = `
                 <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid var(--mac-border); padding-bottom: 12px; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
                     <div style="flex: 1 1 200px; min-width: 0; max-width: 100%;">
                         <div style="display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 5px;">
-                            <span style="background: var(--mac-blue); color: white; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 20px; display: inline-block;">${acc.platform}</span>
+                            <span style="background: var(--mac-blue); color: white; font-size: 11px; font-weight: bold; padding: 3px 8px; border-radius: 20px; display: inline-block;">${accPlatform}</span>
                             ${acc.isInvite ? `<span style="background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; display: inline-block;">📩 Por Invitación / Cupos</span>` : `<span style="background: rgba(0, 122, 255, 0.1); color: var(--mac-blue); border: 1px solid rgba(0, 122, 255, 0.25); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; display: inline-block;">👥 Por Perfiles</span>`}
                         </div>
-                        <h4 style="margin: 0; color: var(--mac-text-main); font-size: 16px; overflow-wrap: anywhere; word-break: break-word;">📧 ${acc.email} <span style="font-weight:normal; color:var(--mac-text-secondary); font-size:13px;">(Clave: ${acc.pass})</span></h4>
+                        <h4 style="margin: 0; color: var(--mac-text-main); font-size: 16px; overflow-wrap: anywhere; word-break: break-word;">📧 ${accEmail} <span style="font-weight:normal; color:var(--mac-text-secondary); font-size:13px;">(Clave: ${accPass})</span></h4>
                         <div style="overflow-wrap: anywhere; word-break: break-word;">${infoVencimientoHTML}</div>
                     </div>
                     <div style="text-align: right; min-width: 120px;">
-                        <span style="color: ${cuposDisponibles > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; font-weight: bold; font-size: 14px;">Disponibles: ${cuposDisponibles}/${acc.maxProfiles}</span><br>
+                        <span style="color: ${cuposDisponibles > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; font-weight: bold; font-size: 14px;">Disponibles: ${cuposDisponibles}/${maxProfilesNum}</span><br>
                         <span style="color: var(--mac-green); font-weight: 900; font-size: 13px;">Ganancia Neta: ${globalCurrency}${gananciaNeta.toFixed(2)}</span>
                         
                         <div class="master-card-actions">
                             <button type="button" class="btn-renew-master" onclick="window.renewMasterAccount('${accId}', '${pPlat}', '${pExp}')" title="Renovar fecha de vencimiento de esta matriz">
                                 <i class='bx bx-refresh'></i> Renovar
                             </button>
-                            <button onclick="window.editMasterAccount('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${acc.maxProfiles}, ${acc.cost}, '${pProv}', '${pExp}', '${pPName}', ${Boolean(acc.isInvite)})" style="background: var(--mac-gray); border: 1px solid var(--mac-border); color: var(--mac-text-main); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Editar Cuenta Matriz"><i class='bx bx-edit'></i></button>
+                            <button onclick="window.editMasterAccount('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${maxProfilesNum}, ${accCostNum}, '${pProv}', '${pExp}', '${pPName}', ${Boolean(acc.isInvite)})" style="background: var(--mac-gray); border: 1px solid var(--mac-border); color: var(--mac-text-main); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Editar Cuenta Matriz"><i class='bx bx-edit'></i></button>
                             <button onclick="window.deleteMasterAccount('${accId}')" style="background: rgba(255, 59, 48, 0.1); border: 1px solid var(--mac-red); color: var(--mac-red); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Eliminar Cuenta Matriz"><i class='bx bx-trash'></i></button>
                             ${!acc.isInvite ? `<button onclick="window.sendFreeProfilesToInventory('${accId}')" style="background: rgba(52, 199, 89, 0.1); border: 1px solid var(--mac-green); color: var(--mac-green); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: 0.2s;" title="Enviar perfiles libres al inventario"><i class='bx bx-archive-in'></i></button>` : ''}
                         </div>
@@ -9632,7 +9753,7 @@ window.renderMasterAccounts = async () => {
             let perfilesHTML = '';
 
             if (acc.isInvite) {
-                const totalCupos = Math.max(1, parseInt(acc.maxProfiles) || 1);
+                const totalCupos = maxProfilesNum;
                 const libresSeguros = Math.max(0, cuposDisponibles);
                 const porcentajeOcupado = Math.min(100, Math.round((cuposOcupados / totalCupos) * 100));
 
@@ -9647,11 +9768,11 @@ window.renderMasterAccounts = async () => {
                     listaOcupadosHTML = `
                         <div style="display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; padding-right: 4px;">
                             ${clientesDeEstaCuenta.map(c => {
-                        let destEmail = c.accountEmail || acc.email || '-';
+                        let destEmail = c.accountEmail || accEmail || '-';
                         if (c.multiAccounts) {
-                            const linkedAcc = Object.values(c.multiAccounts).find(a => a.masterAccountId === accId);
+                            const linkedAcc = Object.values(c.multiAccounts).find(a => a && a.masterAccountId === accId);
                             if (linkedAcc && linkedAcc.email) destEmail = linkedAcc.email;
-                            else if (c.multiAccounts[acc.platform]?.email) destEmail = c.multiAccounts[acc.platform].email;
+                            else if (c.multiAccounts[accPlatform]?.email) destEmail = c.multiAccounts[accPlatform].email;
                         }
                         return `
                                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--mac-surface-elevated); border: 1px solid var(--mac-border); border-left: 3px solid var(--mac-blue); border-radius: 8px; flex-wrap: wrap;">
@@ -9674,7 +9795,7 @@ window.renderMasterAccounts = async () => {
                     <div style="display: flex; flex-direction: column; gap: 12px;">
                         <div style="background: var(--mac-bg); border: 1px solid var(--mac-border); border-radius: 10px; padding: 12px 14px;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
-                                <span style="font-size: 13px; font-weight: 700; color: var(--mac-text-main);">Cupos Disponibles: <span style="color: ${libresSeguros > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'};">${libresSeguros} de ${acc.maxProfiles}</span></span>
+                                <span style="font-size: 13px; font-weight: 700; color: var(--mac-text-main);">Cupos Disponibles: <span style="color: ${libresSeguros > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'};">${libresSeguros} de ${maxProfilesNum}</span></span>
                                 <span style="font-size: 12px; color: var(--mac-text-secondary); font-weight: 600;">Ocupados: ${cuposOcupados} (${porcentajeOcupado}%)</span>
                             </div>
                             <div style="width: 100%; height: 8px; background: rgba(142, 142, 147, 0.2); border-radius: 999px; overflow: hidden;">
@@ -9685,7 +9806,7 @@ window.renderMasterAccounts = async () => {
                         ${listaOcupadosHTML}
 
                         <div style="display: flex; justify-content: flex-end; margin-top: 2px;">
-                            <button type="button" style="font-size: 13px; padding: 10px 16px; width: 100%; margin: 0; text-align: center; background: ${libresSeguros > 0 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255, 149, 0, 0.14)'}; color: ${libresSeguros > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; border: 1px solid ${libresSeguros > 0 ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 149, 0, 0.35)'}; font-weight: 700; border-radius: 10px; cursor: pointer; transition: all 0.2s;" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', 'Invitación', ${acc.cost}, ${acc.maxProfiles})">
+                            <button type="button" style="font-size: 13px; padding: 10px 16px; width: 100%; margin: 0; text-align: center; background: ${libresSeguros > 0 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255, 149, 0, 0.14)'}; color: ${libresSeguros > 0 ? 'var(--mac-green)' : 'var(--mac-orange)'}; border: 1px solid ${libresSeguros > 0 ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 149, 0, 0.35)'}; font-weight: 700; border-radius: 10px; cursor: pointer; transition: all 0.2s;" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', 'Invitación', ${accCostNum}, ${maxProfilesNum})">
                                 ${libresSeguros > 0 ? '+ Asignar Cupo Libre' : '⇄ Reasignar Cupo (Matriz llena)'}
                             </button>
                         </div>
@@ -9694,19 +9815,19 @@ window.renderMasterAccounts = async () => {
             } else {
                 perfilesHTML = `<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px;">`;
 
-                for (let i = 1; i <= acc.maxProfiles; i++) {
+                for (let i = 1; i <= maxProfilesNum; i++) {
                     // NUEVA LÓGICA MULTI-PLATAFORMA Y MULTI-PERFIL CORREGIDA
                     const clienteEnPerfil = clientesDeEstaCuenta.find(c => {
                         let pName = null;
                         if (c.multiAccounts) {
                             // 🔥 Búsqueda exacta: Solo mirar la cuenta vinculada a ESTA matriz
-                            const linkedAcc = Object.values(c.multiAccounts).find(a => a.masterAccountId === accId);
+                            const linkedAcc = Object.values(c.multiAccounts).find(a => a && a.masterAccountId === accId);
 
                             if (linkedAcc) {
                                 pName = linkedAcc.profile;
-                            } else if (c.linkedMasterId === accId && c.multiAccounts[acc.platform]) {
+                            } else if (c.linkedMasterId === accId && c.multiAccounts[accPlatform]) {
                                 // Fallback de seguridad para clientes antiguos
-                                pName = c.multiAccounts[acc.platform].profile;
+                                pName = c.multiAccounts[accPlatform].profile;
                             }
                         } else {
                             pName = c.accountProfile;
@@ -9731,7 +9852,7 @@ window.renderMasterAccounts = async () => {
                                 <span style="font-weight: 700; font-size: 13.5px; color: var(--mac-text-main); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${clienteEnPerfil.name}</span>
                                 <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
                                     <small style="color: var(--mac-text-secondary); font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;"><i class='bx bx-calendar' style="font-size: 13px; color: var(--mac-blue);"></i> ${clienteEnPerfil.date}</small>
-                                    <button type="button" class="btn-matrix-reassign-slot" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${i}, ${acc.cost}, ${acc.maxProfiles})" title="Reemplazar y asignar nuevo cliente en este perfil">
+                                    <button type="button" class="btn-matrix-reassign-slot" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${i}, ${accCostNum}, ${maxProfilesNum})" title="Reemplazar y asignar nuevo cliente en este perfil">
                                         ⇄ Reasignar
                                     </button>
                                 </div>
@@ -9744,7 +9865,7 @@ window.renderMasterAccounts = async () => {
                                     <span style="width: 7px; height: 7px; border-radius: 50%; background: var(--mac-green); display: inline-block; flex-shrink: 0;"></span>
                                     <span style="color: var(--mac-text-main); font-size: 12px; font-weight: 600;">Perfil ${i} • Disponible</span>
                                 </div>
-                                <button type="button" style="font-size: 12px; padding: 6px 10px; width: 100%; margin: 0; text-align: center; background: rgba(16, 185, 129, 0.12); color: var(--mac-green); border: none; font-weight: 600; border-radius: 8px; cursor: pointer; transition: all 0.2s;" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${i}, ${acc.cost}, ${acc.maxProfiles})">
+                                <button type="button" style="font-size: 12px; padding: 6px 10px; width: 100%; margin: 0; text-align: center; background: rgba(16, 185, 129, 0.12); color: var(--mac-green); border: none; font-weight: 600; border-radius: 8px; cursor: pointer; transition: all 0.2s;" onclick="window.vincularClienteAMatriz('${accId}', '${pPlat}', '${pMail}', '${pPass}', ${i}, ${accCostNum}, ${maxProfilesNum})">
                                     + Asignar
                                 </button>
                             </div>
