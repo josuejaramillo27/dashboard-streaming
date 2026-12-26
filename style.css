@@ -1185,7 +1185,8 @@ body.dark-mode .btn-news-shiny:hover {
 /* 🪄 LA MAGIA: Estado Expandido (Al hacer clic o si ya escribiste algo) */
 .expandable-search input:focus,
 .expandable-search input:not(:placeholder-shown) {
-    width: 280px;
+    width: 365px;
+    max-width: calc(100vw - 40px);
     /* El tamaño de la barra desplegada */
     padding-left: 38px;
     /* El cursor se acomoda a la perfección al lado de la lupa */

@@ -3858,6 +3858,19 @@ window.cancelEdit = () => {
     window.closeClientFormMobile?.();
 };
 /* --- RENDERIZAR TABLA (NOMBRES DE COLORES) --- */
+function clientMatchesAssignedEmail(clientObj, searchLower) {
+    if (!clientObj || !searchLower) return false;
+    if (String(clientObj.accountEmail || '').toLowerCase().includes(searchLower)) {
+        return true;
+    }
+    const multi = clientObj.multiAccounts;
+    if (multi && typeof multi === 'object') {
+        const list = Array.isArray(multi) ? multi : Object.values(multi);
+        return list.some(acc => acc && String(acc.email || '').toLowerCase().includes(searchLower));
+    }
+    return false;
+}
+
 window.renderTable = () => {
     const tbody = document.getElementById('tableBody'); if (!tbody) return; tbody.innerHTML = ''; const today = new Date(); today.setHours(0, 0, 0, 0);
     const search = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
@@ -3876,7 +3889,13 @@ window.renderTable = () => {
 
     proc.forEach(c => {
         if (filter !== 'all' && c.statusCat !== filter) return;
-        if (search && !String(c.name || '').toLowerCase().includes(search) && !String(c.phone || '').toLowerCase().includes(search) && !String(c.platform || '').toLowerCase().includes(search)) return;
+        if (
+            search &&
+            !String(c.name || '').toLowerCase().includes(search) &&
+            !String(c.phone || '').toLowerCase().includes(search) &&
+            !String(c.platform || '').toLowerCase().includes(search) &&
+            !clientMatchesAssignedEmail(c, search)
+        ) return;
         const stText = c.archived ? 'Archivado' : (c.diffDays > 0 ? `Faltan ${c.diffDays} d` : (c.diffDays === 0 ? 'Hoy' : 'Vencido'));
         const uCount = c.accountUnits || 1; const prof = ((c.price || 0) - (c.cost || 0)) * uCount; const dispUnits = uCount > 1 ? `<span style="font-size:11px;color:var(--mac-text-secondary);display:block;">(${uCount} unidades)</span>` : ''; // UI de Etiquetas, Notas y Lealtad
         let tagHtml = c.tag ? `<span style="background: ${c.tagColor}15; color: ${c.tagColor}; font-size: 10px; padding: 2px 6px; border-radius: 6px; border: 1px solid ${c.tagColor}50; display:inline-block; margin-top:4px; font-weight:bold;">${c.tag}</span>` : '';
@@ -7792,7 +7811,7 @@ window.switchMainTab = (tab) => {
         if (filterSelect) filterSelect.style.display = 'block';
         if (searchInput) {
             searchInput.value = '';
-            searchInput.placeholder = 'Buscar cliente, WhatsApp o plataforma...';
+            searchInput.placeholder = 'Buscar cliente, correo, WhatsApp o plataforma...';
         }
         window.renderTable();
 
