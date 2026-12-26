@@ -9427,6 +9427,30 @@ body:not(.dark-mode) .public-snowflake {
     }
 }
 
+/* Etiquetas discretas para pestañas duplicadas tipo "HBO Max (2)" en Matrices y Modal de Vinculación */
+.matrix-dup-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: rgba(88, 86, 214, 0.14);
+    color: var(--mac-indigo, #5856D6);
+    border: 1px solid rgba(88, 86, 214, 0.28);
+    line-height: 1.3;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.dark-mode .matrix-dup-tab-badge {
+    color: #C7D2FE;
+    background: rgba(99, 102, 241, 0.2);
+    border-color: rgba(165, 180, 252, 0.32);
+}
+
 
 
 
