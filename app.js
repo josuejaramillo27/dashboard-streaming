@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch, increment } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch, increment, onSnapshot } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-storage.js";
 import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-messaging.js";
 import { analizarComprobantePago } from "./ocr-comprobantes.js?v=2";
@@ -309,6 +309,12 @@ window.getCodesUrl = (userData = currentUserData, uid = currentUser?.uid) => {
     return `${window.getCleanBaseUrl()}/?codigos=${alias}`;
 };
 
+window.getOrderTrackingUrl = (userData = currentUserData, uid = currentUser?.uid, pedidoId = '') => {
+    const storeUrl = window.getStoreUrl(userData, uid);
+    const cleanId = String(pedidoId || '').trim();
+    return cleanId ? `${storeUrl}&pedido=${encodeURIComponent(cleanId)}` : storeUrl;
+};
+
 window.syncDynamicLinksUI = () => {
     const storeInput = document.getElementById('storeLinkInput');
     if (storeInput) storeInput.value = window.getStoreUrl();
@@ -394,6 +400,7 @@ window.applyWaVariables = (template, ctx = {}) => {
     const uid = ctx.uid || currentUser?.uid || '';
     const portalUrl = ctx.link || ctx.portal || window.getPortalUrl(userData, uid);
     const storeUrl = ctx.tienda || window.getStoreUrl(userData, uid);
+    const linkPedidoUrl = ctx.linkPedido || (ctx.pedidoId ? window.getOrderTrackingUrl(userData, uid, ctx.pedidoId) : storeUrl);
     const marca = ctx.marca ?? (userData?.name || 'Mi Tienda');
     const moneda = ctx.moneda ?? (userData?.currency || globalCurrency || 'S/');
     const precioVal = ctx.precio !== undefined && ctx.precio !== null ? ctx.precio : '';
@@ -415,6 +422,7 @@ window.applyWaVariables = (template, ctx = {}) => {
         link: portalUrl,
         portal: portalUrl,
         tienda: storeUrl,
+        linkPedido: linkPedidoUrl,
         marca: String(marca),
         numero: ctx.numero ?? '',
         codigo: ctx.codigo ?? 'N/A'
@@ -1399,9 +1407,9 @@ window.switchWaTemplateTab = (tipo) => {
     // 2. Mostrar solo el textarea activo
     const mapTextareas = {
         'recordatorio': { id: 'editWaMessage', label: '📅 Plantilla de Recordatorio de Cobro:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{pago}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] },
-        'entrega': { id: 'editWaDeliveryMessage', label: '🍿 Plantilla de Entrega de Venta:', vars: ['{nombre}', '{plataforma}', '{correo}', '{pass}', '{profile}', '{pin}', '{fecha}', '{reglas}', '{bloqueCuentas}', '{link}', '{portal}', '{tienda}', '{marca}'] },
-        'renovacion': { id: 'editWaRenewMessage', label: '🔄 Plantilla de Renovación Exitosa:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] },
-        'portal': { id: 'editWaPortalMessage', label: '🌐 Plantilla de Link Portal Web:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] }
+        'entrega': { id: 'editWaDeliveryMessage', label: '🍿 Plantilla de Entrega de Venta:', vars: ['{nombre}', '{plataforma}', '{correo}', '{pass}', '{profile}', '{pin}', '{fecha}', '{reglas}', '{bloqueCuentas}', '{linkPedido}', '{link}', '{portal}', '{tienda}', '{codigo}', '{marca}'] },
+        'renovacion': { id: 'editWaRenewMessage', label: '🔄 Plantilla de Renovación Exitosa:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{linkPedido}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'] },
+        'portal': { id: 'editWaPortalMessage', label: '🌐 Plantilla de Link Portal Web:', vars: ['{nombre}', '{plataforma}', '{fecha}', '{link}', '{portal}', '{linkPedido}', '{tienda}', '{marca}', '{numero}', '{codigo}'] }
     };
 
     Object.entries(mapTextareas).forEach(([key, cfg]) => {
@@ -1415,7 +1423,7 @@ window.switchWaTemplateTab = (tipo) => {
     // 3. Renderizar chips clicables de Variables Disponibles
     const varsContainer = document.getElementById('waDynamicVarsContainer');
     if (varsContainer) {
-        const allVars = ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{pago}', '{correo}', '{pass}', '{profile}', '{pin}', '{reglas}', '{bloqueCuentas}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'];
+        const allVars = ['{nombre}', '{plataforma}', '{fecha}', '{precio}', '{moneda}', '{pago}', '{correo}', '{pass}', '{profile}', '{pin}', '{reglas}', '{bloqueCuentas}', '{linkPedido}', '{link}', '{portal}', '{tienda}', '{marca}', '{numero}', '{codigo}'];
         const recommended = mapTextareas[tipo]?.vars || allVars;
         // Mostrar primero las recomendadas de la pestaña y luego el resto
         const orderedVars = [...recommended, ...allVars.filter(v => !recommended.includes(v))];
@@ -5548,6 +5556,15 @@ window.copyStoreLink = () => {
 };
 
 window.openProductDesc = (title, desc) => {
+    if (document.getElementById('publicStoreView')?.style.display === 'block' && typeof window.openProductDetailView === 'function') {
+        const matched = (window.publicCatalogCache || []).find(i =>
+            String(i.platform || '').trim().toLowerCase() === String(title || '').trim().toLowerCase()
+        );
+        if (matched && matched.id) {
+            return window.openProductDetailView(matched.id);
+        }
+    }
+
     document.getElementById('descModalTitle').innerText = title;
     document.getElementById('descModalText').innerText = desc;
     document.getElementById('productDescModal').style.display = 'flex';
@@ -5947,7 +5964,12 @@ if (typeof document !== 'undefined') {
 window.openCheckoutFromCart = () => {
     if (window.storeCart.length === 0) return window.showNotification("Tu carrito está vacío.");
 
-    window.toggleCartPanel(); // Cerramos el panel lateral
+    if (document.getElementById('cartPanel')?.classList.contains('active')) {
+        window.toggleCartPanel(); // Cerramos el panel lateral solo si estaba abierto
+    }
+
+    // Recalcular totales por seguridad (combos / cupones)
+    window.renderCartItems();
 
     const data = window.publicStoreDataCache;
     let totalPrice = 0;
@@ -5956,7 +5978,7 @@ window.openCheckoutFromCart = () => {
     let isCombo = false;
 
     window.storeCart.forEach(item => {
-        totalPrice += item.price;
+        totalPrice += Number(item.price || 0);
         platforms.push(item.platform);
         if (item.requiresInvite) requiresInvite = true;
         if (item.type === 'Combo') isCombo = true;
@@ -5964,6 +5986,9 @@ window.openCheckoutFromCart = () => {
 
     const joinedPlatforms = platforms.join(' + ');
     const finalType = window.storeCart.length > 1 || isCombo ? 'Paquete' : 'Servicio';
+    const effectiveTotal = (typeof window.currentCartFinalTotal === 'number' && Number.isFinite(window.currentCartFinalTotal))
+        ? window.currentCartFinalTotal
+        : totalPrice;
 
     let autoDeliver = true;
     window.storeCart.forEach(item => {
@@ -5971,19 +5996,22 @@ window.openCheckoutFromCart = () => {
     });
     currentCheckoutItem = {
         platform: joinedPlatforms,
-        price: totalPrice,
+        price: effectiveTotal,
         requiresInvite: requiresInvite,
         type: finalType,
         autoDeliver: autoDeliver
     };
 
-    document.getElementById('checkoutItemName').innerText = window.storeCart.length > 1 ? `Paquete (${window.storeCart.length} servicios)` : joinedPlatforms;
-    document.getElementById('cartTotalPrice').innerText = window.formatStorePrice(window.currentCartFinalTotal || totalPrice);
+    const groupedSummary = typeof window.formatCartSummaryTitle === 'function'
+        ? window.formatCartSummaryTitle(window.storeCart)
+        : (window.storeCart.length > 1 ? `Paquete (${window.storeCart.length} servicios)` : joinedPlatforms);
 
-    const emailContainer = document.getElementById('checkoutEmailContainer');
-    if (emailContainer) {
-        emailContainer.style.display = requiresInvite ? 'flex' : 'none';
-        document.getElementById('checkoutClientEmail').value = '';
+    document.getElementById('checkoutItemName').innerText = groupedSummary;
+    if (document.getElementById('checkoutItemPrice')) {
+        document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(effectiveTotal);
+    }
+    if (document.getElementById('cartTotalPrice')) {
+        document.getElementById('cartTotalPrice').innerText = window.formatStorePrice(effectiveTotal);
     }
 
     const renewalBox = document.getElementById('checkoutRenewalSelectorContainer');
@@ -5994,11 +6022,14 @@ window.openCheckoutFromCart = () => {
 
     window.resetCheckoutOcrState();
     window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
-
-    document.getElementById('checkoutPhone').value = '';
-    document.getElementById('checkoutClientName').value = '';
-    document.getElementById('checkoutReceipt').value = '';
-    document.getElementById('checkoutModal').style.display = 'flex';
+    if (typeof window.initCheckout2StepModal === 'function') {
+        window.initCheckout2StepModal({ data, requiresInvite, isRenewal: false });
+    } else {
+        const emailContainer = document.getElementById('checkoutEmailContainer');
+        if (emailContainer) emailContainer.style.display = requiresInvite ? 'flex' : 'none';
+        document.getElementById('checkoutReceipt').value = '';
+        document.getElementById('checkoutModal').style.display = 'flex';
+    }
 };
 /* =========================================================
    SISTEMA DE FILTROS, BUSCADOR Y RENDERIZADO (TIENDITA)
@@ -6200,6 +6231,14 @@ const checkPublicStore = async () => {
             // Primer renderizado general automático
             window.renderPublicCatalog('Todos');
 
+            // Si la URL incluye ?pedido=<pedidoId>, abrir seguimiento en tiempo real; si no, verificar banner de pedido reciente
+            const pedidoUrlId = (urlParams.get('pedido') || urlParams.get('order') || '').trim();
+            if (pedidoUrlId && typeof window.openPublicOrderTracking === 'function') {
+                window.openPublicOrderTracking(pedidoUrlId, { updateUrl: false });
+            } else if (typeof window.refreshPublicStoreActiveOrderBanner === 'function') {
+                window.refreshPublicStoreActiveOrderBanner();
+            }
+
             // Sensei Arcade Companion retirado en Tienda Pública
             const compStore = document.getElementById('arcadeCompanion');
             if (compStore) {
@@ -6222,14 +6261,7 @@ window.openCheckoutModal = (itemId) => {
     if (!currentCheckoutItem) return;
 
     document.getElementById('checkoutItemName').innerText = currentCheckoutItem.platform;
-    document.getElementById('checkoutItemPrice').innerText = `${data.currency || 'S/'}${currentCheckoutItem.price.toFixed(2)}`;
-
-    // Si requiere invitación, pedimos correo
-    const emailContainer = document.getElementById('checkoutEmailContainer');
-    if (emailContainer) {
-        emailContainer.style.display = currentCheckoutItem.requiresInvite ? 'flex' : 'none';
-        document.getElementById('checkoutClientEmail').value = '';
-    }
+    document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(currentCheckoutItem.price);
 
     const renewalBox = document.getElementById('checkoutRenewalSelectorContainer');
     if (renewalBox) {
@@ -6240,9 +6272,20 @@ window.openCheckoutModal = (itemId) => {
     window.resetCheckoutOcrState();
     window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
-    document.getElementById('checkoutPhone').value = '';
-    document.getElementById('checkoutReceipt').value = '';
-    document.getElementById('checkoutModal').style.display = 'flex';
+    if (typeof window.initCheckout2StepModal === 'function') {
+        window.initCheckout2StepModal({
+            data,
+            requiresInvite: Boolean(currentCheckoutItem.requiresInvite),
+            isRenewal: false
+        });
+    } else {
+        const emailContainer = document.getElementById('checkoutEmailContainer');
+        if (emailContainer) {
+            emailContainer.style.display = currentCheckoutItem.requiresInvite ? 'flex' : 'none';
+        }
+        document.getElementById('checkoutReceipt').value = '';
+        document.getElementById('checkoutModal').style.display = 'flex';
+    }
 };
 
 // 🔥 NUEVA FUNCIÓN: Muestra los datos según lo que elija en la lista
@@ -6486,10 +6529,20 @@ window.openRenewFromPortal = (clientId, platform, price) => {
     window.resetCheckoutOcrState();
     window.renderCheckoutPaymentMethods(data, 'checkoutPaymentMethods');
 
-    document.getElementById('checkoutPhone').value = '';
-    document.getElementById('checkoutClientName').value = '';
-    document.getElementById('checkoutReceipt').value = '';
-    document.getElementById('checkoutModal').style.display = 'flex';
+    const prefillClient = matchedSingle?.clientObj || ctx?.allEntries?.[0]?.clientObj || null;
+    if (typeof window.initCheckout2StepModal === 'function') {
+        window.initCheckout2StepModal({
+            data,
+            requiresInvite: false,
+            isRenewal: true,
+            prefillClient
+        });
+    } else {
+        document.getElementById('checkoutPhone').value = prefillClient?.phone || '+51';
+        document.getElementById('checkoutClientName').value = prefillClient?.name || '';
+        document.getElementById('checkoutReceipt').value = '';
+        document.getElementById('checkoutModal').style.display = 'flex';
+    }
 };
 
 /* =========================================================
@@ -6703,7 +6756,7 @@ window.iniciarPagoAutomatico = async (metodo) => {
     try {
         const dataTienda = window.publicStoreDataCache || portalStoreData;
         const vendedorId = dataTienda.uid;
-        const pedidoId = `ped_${Date.now()}`;
+        const pedidoId = `ped_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
         // -- REVERSE LOOKUP Y DETALLE POR ÍTEM --
         const rules = getActiveStoreStockRules(false);
@@ -6735,8 +6788,17 @@ window.iniciarPagoAutomatico = async (metodo) => {
             entregaAutomatica: currentCheckoutItem.autoDeliver || false, // Enviar instrucción al Bot
             estado: 'esperando_pago', // El Webhook de la VPS lo cambiará a 'aprobado'
             fecha: new Date().toISOString()
-
         });
+
+        if (typeof window.saveStoreCustomerProfile === 'function') {
+            window.saveStoreCustomerProfile(dataTienda, {
+                name,
+                phone,
+                email: clienteCorreo || undefined,
+                lastOrderId: pedidoId,
+                lastOrderAt: Date.now()
+            });
+        }
 
         // 2. Hacer fetch a tu VPS en DigitalOcean
         if (metodo === 'binance') {
@@ -6826,12 +6888,19 @@ window.iniciarPagoAutomatico = async (metodo) => {
                 document.getElementById('floatingCartBtn').style.display = 'none';
                 document.getElementById('checkoutModal').style.display = 'none';
 
-                Swal.fire({
-                    title: '¡Pago Confirmado!',
-                    text: 'Tu pago fue verificado correctamente. Tu servicio llegará a tu WhatsApp en unos instantes.',
-                    icon: 'success',
-                    confirmButtonText: 'Excelente'
-                });
+                const inPublicStore = document.getElementById('publicStoreView')?.style.display === 'block';
+                if (inPublicStore && typeof window.openPublicOrderTracking === 'function') {
+                    Swal.close();
+                    window.openPublicOrderTracking(pedidoId, { updateUrl: true });
+                    window.showNotification("✅ ¡Pago confirmado! Tu pedido se está entregando en vivo.");
+                } else {
+                    Swal.fire({
+                        title: '¡Pago Confirmado!',
+                        text: 'Tu pago fue verificado correctamente. Tu servicio llegará a tu WhatsApp en unos instantes.',
+                        icon: 'success',
+                        confirmButtonText: 'Excelente'
+                    });
+                }
             } else {
                 Swal.fire('Error al Verificar', dataResp.error || 'No se encontró tu pago. Revisa el ID e intenta nuevamente.', 'error');
             }
@@ -7651,8 +7720,19 @@ window.submitCheckout = async () => {
             fecha: new Date().toISOString()
         };
 
-        // 1. Guardar primero el pedido en Firestore (sin escribir en clients ni users desde el navegador público)
-        const pedidoDocRef = await addDoc(collection(db, "pedidos"), pedidoDocData);
+        // 1. Guardar primero el pedido con ID único en Firestore (sin escribir en clients ni users desde el navegador público)
+        const pedidoId = `ped_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        await setDoc(doc(db, "pedidos", pedidoId), pedidoDocData);
+
+        if (typeof window.saveStoreCustomerProfile === 'function') {
+            window.saveStoreCustomerProfile(data, {
+                name,
+                phone,
+                email: clienteCorreo || undefined,
+                lastOrderId: pedidoId,
+                lastOrderAt: Date.now()
+            });
+        }
 
         let ocrAutoApproved = false;
 
@@ -7664,7 +7744,7 @@ window.submitCheckout = async () => {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         vendedorId: vendedorId,
-                        pedidoId: pedidoDocRef.id
+                        pedidoId: pedidoId
                     })
                 });
                 const autoJson = await resOcrAuto.json().catch(() => ({}));
@@ -7682,7 +7762,7 @@ window.submitCheckout = async () => {
 
         window.resetCheckoutOcrState();
 
-        // Reemplaza el fetch de notificación por esto:
+        // Notificar nueva solicitud de venta/renovación al vendedor
         fetch('https://bot.panelagc.com/api/notificar-venta', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -7695,18 +7775,31 @@ window.submitCheckout = async () => {
             })
         }).catch(err => console.error("Error enviando alerta de venta:", err));
 
-        document.getElementById('checkoutModal').style.display = 'none';
-        // Vaciar carrito
+        // Vaciar carrito y cerrar modal
         window.storeCart = [];
-        document.getElementById('cartBadge').innerText = '0';
-        document.getElementById('floatingCartBtn').style.display = 'none';
+        if (document.getElementById('cartBadge')) document.getElementById('cartBadge').innerText = '0';
+        if (document.getElementById('floatingCartBtn')) document.getElementById('floatingCartBtn').style.display = 'none';
         document.getElementById('checkoutModal').style.display = 'none';
 
-        // --- NUEVO: REDIRECCIÓN AL WHATSAPP DEL VENDEDOR ---
         const dataTienda = window.publicStoreDataCache || portalStoreData;
         const vendedorNum = dataTienda.phone ? dataTienda.phone.replace(/[^\d]/g, '') : '';
-        const wsText = `Hola, acabo de pagar mi pedido en tu tienda web.\n\n*🛒 Producto:* ${currentCheckoutItem.platform}\n*💰 Total Pagado:* ${window.formatStorePrice(currentCheckoutItem.price)}\n*👤 A nombre de:* ${name}\n\nPor favor, verifica mi comprobante para entregarme el acceso.`;
+        const orderUrlForWa = window.getOrderTrackingUrl(dataTienda, vendedorId, pedidoId);
+        const wsText = `Hola, acabo de pagar mi pedido en tu tienda web.\n\n*🛒 Producto:* ${currentCheckoutItem.platform}\n*💰 Total Pagado:* ${window.formatStorePrice(currentCheckoutItem.price)}\n*👤 A nombre de:* ${name}\n*🔎 Pedido:* ${orderUrlForWa}\n\nPor favor, verifica mi comprobante para entregarme el acceso.`;
         const waUrl = `https://wa.me/${vendedorNum}?text=${encodeURIComponent(wsText)}`;
+
+        const inPublicStore = document.getElementById('publicStoreView')?.style.display === 'block';
+        if (inPublicStore && typeof window.openPublicOrderTracking === 'function') {
+            window.openPublicOrderTracking(pedidoId, {
+                updateUrl: true,
+                waNotifyUrl: waUrl
+            });
+            window.showNotification(
+                ocrAutoApproved
+                    ? "✅ ¡Pago verificado automáticamente! Tus accesos ya están listos."
+                    : "✅ Pedido registrado. Sigue el estado de tu entrega en tiempo real."
+            );
+            return;
+        }
 
         const swalTitle = ocrAutoApproved ? '¡Pago Verificado Automáticamente!' : '¡Pago Enviado con Éxito!';
         const swalHtml = ocrAutoApproved
@@ -7722,13 +7815,15 @@ window.submitCheckout = async () => {
             confirmButtonText: '<i class="bx bxl-whatsapp" style="font-size:20px; vertical-align:middle;"></i> Avisar por WhatsApp',
             confirmButtonColor: '#25D366',
             showCancelButton: true,
-            cancelButtonText: 'Cerrar',
+            cancelButtonText: 'Ver seguimiento del pedido',
             allowOutsideClick: false,
             background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
             color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
         }).then((result) => {
             if (result.isConfirmed) {
                 window.open(waUrl, '_blank');
+            } else if (result.dismiss === Swal.DismissReason.cancel) {
+                window.location.href = orderUrlForWa;
             }
         });
 
@@ -8547,11 +8642,14 @@ window.confirmarRevisionPagoAuto = async (pedidoId) => {
     }
 };
 
-// 3. Rechazar (Eliminar el ticket)
+// 3. Rechazar (Marcar como rechazado para retirar de pendientes sin romper el seguimiento en vivo)
 window.rechazarPedido = async (pedidoId) => {
-    if (!confirm("¿Seguro que deseas rechazar y borrar este comprobante? No se enviará nada al cliente.")) return;
+    if (!confirm("¿Seguro que deseas rechazar este comprobante? No se enviará nada al cliente.")) return;
     try {
-        await deleteDoc(doc(db, "pedidos", pedidoId));
+        await updateDoc(doc(db, "pedidos", pedidoId), {
+            estado: "rechazado",
+            rechazadoAt: new Date().toISOString()
+        });
         window.showNotification("🚫 Solicitud rechazada");
         await window.openPedidosModal();
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
@@ -8816,7 +8914,8 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             }
 
             let reglasStr = rulesText ? `\n⚠️ *Reglas:* ${rulesText}` : "";
-            textoCredenciales = `🎉 *¡Gracias por tu compra!*\n\nLa invitación de *${plataforma}* ha sido enviada con éxito a tu correo: *${clienteCorreo}*.\n\n📅 *Vence el:* ${dateWhatsApp}${reglasStr}\n\n¡Revisa tu bandeja de entrada y acepta la invitación para empezar a disfrutar del servicio! 🍿`;
+            const inviteOrderUrl = window.getOrderTrackingUrl(currentUserData, currentUser.uid, pedidoId);
+            textoCredenciales = `🎉 *¡Gracias por tu compra!*\n\nLa invitación de *${plataforma}* ha sido enviada con éxito a tu correo: *${clienteCorreo}*.\n\n📅 *Vence el:* ${dateWhatsApp}${reglasStr}\n🔎 *Tu pedido y Portal Web:* ${inviteOrderUrl}\n🔑 *Código Web:* ${generatedPortalCode}\n\n¡Revisa tu bandeja de entrada y acepta la invitación para empezar a disfrutar del servicio! 🍿`;
 
         } else {
             // LÓGICA TRADICIONAL (INVENTARIO)
@@ -8945,6 +9044,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             }
 
             textoCredenciales = window.applyWaVariables(templateMsg, {
+                pedidoId: pedidoId,
                 nombre: finalClientName,
                 plataforma: plataformasEntregadasStr,
                 bloqueCuentas: bloqueCuentas,
@@ -8964,6 +9064,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         // Construir bloque del Portal Web
         const basePortalMsg = currentUserData.waPortalMessage || defaultPortal;
         const textoPortal = window.applyWaVariables(basePortalMsg, {
+            pedidoId: pedidoId,
             nombre: finalClientName,
             plataforma: plataformasEntregadasStr,
             fecha: dateWhatsApp || '',
@@ -8981,7 +9082,14 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             textoFinal = textoCredenciales;
         }
 
-        await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+        // Persistir portalCode y metadatos no sensibles en el pedido para que el seguimiento en tiempo real avance a Entregado
+        await updateDoc(doc(db, "pedidos", pedidoId), {
+            estado: "aprobado",
+            portalCode: generatedPortalCode,
+            clienteId: primerClienteId || null,
+            plataformasEntregadas: plataformasEntregadasStr,
+            entregadoAt: new Date().toISOString()
+        });
         await window.upsertSellerContactListEntry(currentUser.uid, 'clientes', {
             jid: numeroLimpio ? `${numeroLimpio}@s.whatsapp.net` : '',
             phone: numeroBonito,
@@ -9197,8 +9305,14 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
             const nuevaFechaBonita = resApply.nuevaFechaBonita;
             const renewedPlatLabel = resApply.renewedPlatformLabel || plataforma;
 
-            // 2. Desaparecemos el pedido
-            await updateDoc(doc(db, "pedidos", pedidoId), { estado: "aprobado" });
+            // 2. Marcar pedido como aprobado y guardar portalCode para el seguimiento en tiempo real
+            await updateDoc(doc(db, "pedidos", pedidoId), {
+                estado: "aprobado",
+                portalCode: resApply.primaryClient?.portalCode || '',
+                clienteId: resApply.primaryClient?.id || primaryClientId || null,
+                plataformasEntregadas: renewedPlatLabel,
+                entregadoAt: new Date().toISOString()
+            });
             window.playAgcSound('renew');
             if (typeof window.updatePendingOrdersBellBadge === 'function') {
                 window.updatePendingOrdersBellBadge();
@@ -9221,6 +9335,7 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
             const cliUpdated = resApply.primaryClient;
 
             let finalMsg = window.applyWaVariables(baseMsg, {
+                pedidoId: pedidoId,
                 nombre: cliUpdated.name,
                 plataforma: renewedPlatLabel,
                 fecha: nuevaFechaBonita,
@@ -11655,6 +11770,18 @@ window.checkClientPortal = async () => {
                 document.getElementById('portalSearchCard').style.display = 'none';
                 window.renderClientPortalData(matchedClients, portalStoreData);
             }
+        } else {
+            const prefillTel = (urlParams.get('tel') || urlParams.get('phone') || '').trim();
+            const prefillCode = (urlParams.get('code') || urlParams.get('codigo') || '').trim().toUpperCase();
+            if (prefillTel && document.getElementById('portalPhoneSearchInput')) {
+                document.getElementById('portalPhoneSearchInput').value = prefillTel;
+            }
+            if (prefillCode && document.getElementById('portalCodeSearchInput')) {
+                document.getElementById('portalCodeSearchInput').value = prefillCode;
+            }
+            if (prefillTel && prefillCode && typeof window.searchPortalByPhone === 'function') {
+                await window.searchPortalByPhone();
+            }
         }
 
         // Sensei Arcade Companion retirado en Portal de Clientes
@@ -12023,6 +12150,23 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
                     </button>`;
             }
 
+            const officialPlat = typeof window.getOfficialPlatformInfo === 'function'
+                ? window.getOfficialPlatformInfo(platName)
+                : null;
+            const openOfficialBtnHtml = (officialPlat && officialPlat.url)
+                ? `<a href="${officialPlat.url}" target="_blank" rel="noopener noreferrer" class="portal-btn-open-platform">
+                        <i class='bx bx-link-external'></i> Abrir ${escapeStoreUiHtml(officialPlat.label)}
+                   </a>`
+                : '';
+            const externalCodesUrl = (storeUserData && hasSellerImapEngine && officialPlat?.needsCode)
+                ? window.getCodesUrl(storeUserData, storeUserData.uid)
+                : '';
+            const externalCodesLinkHtml = externalCodesUrl
+                ? `<a href="${externalCodesUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="width:100%; margin:0; padding:9px 12px; border-radius:11px; font-size:12px; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; box-sizing:border-box;">
+                        <i class='bx bx-shield-quarter'></i> Ir a Web Directa de Códigos
+                   </a>`
+                : '';
+
             accountsHtml += `
                 <div class="portal-platform-card">
                     <div class="portal-plat-header">
@@ -12057,10 +12201,12 @@ window.renderClientPortalData = (clientsArray, storeUserData) => {
                     </div>
 
                     <div class="portal-card-actions">
+                        ${openOfficialBtnHtml}
+                        ${requestCodeBtnHtml}
+                        ${externalCodesLinkHtml}
                         <button type="button" onclick="window.openPlatformRulesPortalModal(window._portalPlatformRulesMap['${ruleMapKey}'].platName, window._portalPlatformRulesMap['${ruleMapKey}'].ruleText)" class="btn-secondary portal-btn-terms">
                             📜 Ver Términos y Condiciones de Uso
                         </button>
-                        ${requestCodeBtnHtml}
                         <button type="button" onclick="window.openReviewModal('${clientObj.id}', '${safePlatArg}', '${safeNameArg}', '${safePhoneArg}')" class="btn-secondary portal-btn-review">
                             <i class='bx bxs-star'></i> Calificar
                         </button>
@@ -12826,8 +12972,14 @@ window.toggleStoreCurrency = () => {
 
     // Recarga las pantallas al instante para que se vea la magia
     if (document.getElementById('publicStoreView').style.display === 'block') window.renderPublicCatalog();
+    if (document.getElementById('publicProductDetailView')?.style.display === 'block' && typeof window.renderPdpViewContent === 'function') {
+        window.renderPdpViewContent();
+    }
+    if (document.getElementById('publicOrderTrackingView')?.style.display === 'block' && window._lastTrackedOrderSnapshot && typeof window.renderOrderTrackingSnapshot === 'function') {
+        window.renderOrderTrackingSnapshot(window._lastTrackedOrderId, window._lastTrackedOrderSnapshot);
+    }
     if (document.getElementById('cartPanel').classList.contains('active')) window.renderCartItems();
-    if (document.getElementById('checkoutModal').style.display === 'flex' && typeof currentCheckoutItem !== 'undefined') {
+    if (document.getElementById('checkoutModal').style.display === 'flex' && typeof currentCheckoutItem !== 'undefined' && currentCheckoutItem) {
         document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(currentCheckoutItem.price);
     }
 };
@@ -13078,8 +13230,8 @@ window.renderPublicCatalog = () => {
             }
 
             const detailsChipText = productReviews.length > 0
-                ? `Ver detalles y reseñas (${productReviews.length})`
-                : `Ver detalles y reseñas`;
+                ? `Ver detalles (${productReviews.length} reseñas)`
+                : `Ver detalles`;
 
             const card = document.createElement('div');
             card.className = `store-product-card ${isAgotado || !isStoreOpen ? 'is-agotado' : ''}`;
@@ -13087,16 +13239,16 @@ window.renderPublicCatalog = () => {
             card.innerHTML = `
                 ${badgesWrapperHtml}
                 <button type="button" class="store-share-btn" onclick="event.stopPropagation(); window.shareProduct('${item.id}')" title="Compartir Oferta"><i class='bx bx-share-alt'></i></button>
-                <div class="store-product-visual" onclick="window.openProductDesc('${titleSafe}', '${descSafe}')">
+                <div class="store-product-visual" onclick="window.openProductDetailView('${item.id}')" style="cursor:pointer;">
                     ${imgHTML}
-                    <div class="store-product-visual-overlay"><span class="view-desc-hint"><i class='bx bx-zoom-in'></i> Detalles y reseñas</span></div>
+                    <div class="store-product-visual-overlay"><span class="view-desc-hint"><i class='bx bx-show'></i> Ver detalles</span></div>
                 </div>
                 <div class="store-product-glass-footer" style="padding: 15px; display: flex; flex-direction: column;">
                     <div class="store-card-body">
                         ${ratingHtml}
-                        <strong class="store-product-title" style="display:block; font-size:18px; line-height:1.3; color: var(--mac-text-main); word-break: break-word; text-align: center; margin-bottom: 6px;">${item.platform}</strong>
+                        <strong class="store-product-title" onclick="window.openProductDetailView('${item.id}')" style="display:block; font-size:18px; line-height:1.3; color: var(--mac-text-main); word-break: break-word; text-align: center; margin-bottom: 6px; cursor: pointer;">${item.platform}</strong>
                         <div class="store-details-row">
-                            <button type="button" class="store-details-trigger" onclick="event.stopPropagation(); window.openProductDesc('${titleSafe}', '${descSafe}')">
+                            <button type="button" class="store-details-trigger" onclick="event.stopPropagation(); window.openProductDetailView('${item.id}')">
                                 <i class='bx bx-info-circle'></i> <span>${detailsChipText}</span>
                             </button>
                         </div>
@@ -13126,12 +13278,13 @@ window.renderPublicCatalog = () => {
 const originalOpenCheckout = window.openCheckoutFromCart;
 window.openCheckoutFromCart = () => {
     originalOpenCheckout();
-    const data = window.publicStoreDataCache;
-    // Sobrescribir el precio con el total calculado
+    const finalTotalVal = (typeof window.currentCartFinalTotal === 'number' && Number.isFinite(window.currentCartFinalTotal))
+        ? window.currentCartFinalTotal
+        : (currentCheckoutItem?.price || 0);
     if (document.getElementById('checkoutItemPrice')) {
-        document.getElementById('checkoutItemPrice').innerText = `${data.currency || 'S/'}${window.currentCartFinalTotal.toFixed(2)}`;
+        document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(finalTotalVal);
     }
-    if (currentCheckoutItem) currentCheckoutItem.price = window.currentCartFinalTotal; // Para que pase a la BD
+    if (currentCheckoutItem) currentCheckoutItem.price = finalTotalVal; // Para que pase a la BD
 };
 /* =========================================================
    MÓDULO: EXPORTADOR DE CATÁLOGO A ESTADOS (IMÁGENES HD)
@@ -14158,6 +14311,15 @@ window.deleteReview = async (id) => {
 // REESCRITURA DE LA FUNCIÓN openProductDesc (PARA MOSTRAR RESEÑAS PÚBLICAS)
 // ---------------------------------------------------------
 window.openProductDesc = (title, desc) => {
+    if (document.getElementById('publicStoreView')?.style.display === 'block' && typeof window.openProductDetailView === 'function') {
+        const matched = (window.publicCatalogCache || []).find(i =>
+            String(i.platform || '').trim().toLowerCase() === String(title || '').trim().toLowerCase()
+        );
+        if (matched && matched.id) {
+            return window.openProductDetailView(matched.id);
+        }
+    }
+
     document.getElementById('descModalTitle').innerText = title;
     document.getElementById('descModalText').innerText = desc;
 
@@ -15039,34 +15201,156 @@ window.applyCoupon = () => {
     }
 };
 
+window.buildCartGroupKey = (item) => {
+    if (!item) return '';
+    return [
+        item.productId || item.id || item.platform || '',
+        item.tabName || '',
+        item.variantName || '',
+        Number(item.price || 0).toFixed(4)
+    ].join('::');
+};
+
+window.formatCartSummaryTitle = (cartList = window.storeCart) => {
+    if (!Array.isArray(cartList) || cartList.length === 0) return 'Producto';
+    const groups = new Map();
+    cartList.forEach(item => {
+        const label = item.platform || 'Servicio';
+        groups.set(label, (groups.get(label) || 0) + 1);
+    });
+    const parts = [];
+    groups.forEach((count, label) => {
+        parts.push(count > 1 ? `${count}x ${label}` : label);
+    });
+    return parts.join(' + ');
+};
+
+window.getAvailableCatalogStockForItem = (item, storeData = window.publicStoreDataCache) => {
+    if (!item) return 0;
+    if (item.status === 'agotado') return 0;
+    if (item.badgeOption === 'a_pedido') return Infinity;
+    if (item.autoStock && Array.isArray(item.stockPlatforms) && item.stockPlatforms.length > 0 && Array.isArray(storeData?.inventory)) {
+        const stock = storeData.inventory;
+        if (item.type === 'Combo') {
+            const counts = item.stockPlatforms.map(p => stock.filter(i => i.status === 'libre' && i.platform === p).length);
+            return Math.max(0, Math.min(...counts));
+        }
+        return Math.max(0, stock.filter(i => i.status === 'libre' && i.platform === item.stockPlatforms[0]).length);
+    }
+    return Infinity;
+};
+
+window.changeCartGroupQty = (groupKey, delta) => {
+    if (!Array.isArray(window.storeCart) || !groupKey || !delta) return;
+    const matchingIndices = [];
+    window.storeCart.forEach((it, idx) => {
+        if (window.buildCartGroupKey(it) === groupKey) matchingIndices.push(idx);
+    });
+    if (matchingIndices.length === 0) return;
+
+    if (delta < 0) {
+        const removeIdx = matchingIndices[matchingIndices.length - 1];
+        window.storeCart.splice(removeIdx, 1);
+    } else {
+        const sample = window.storeCart[matchingIndices[0]];
+        const catalogItem = (window.publicCatalogCache || []).find(i => i.id === (sample.productId || sample.id)) || sample;
+        const maxStock = window.getAvailableCatalogStockForItem(catalogItem, window.publicStoreDataCache);
+        const totalSameProductInCart = window.storeCart.filter(it => (it.productId || it.id) === (sample.productId || sample.id)).length;
+        if (Number.isFinite(maxStock) && totalSameProductInCart >= maxStock) {
+            return window.showNotification(`⚠️ Solo hay ${maxStock} unidad(es) disponible(s) en stock en vivo.`);
+        }
+        if (matchingIndices.length >= 10) {
+            return window.showNotification("⚠️ Máximo 10 unidades por variante en un solo pedido.");
+        }
+        window.storeCart.push({ ...sample });
+    }
+
+    if (document.getElementById('cartBadge')) {
+        document.getElementById('cartBadge').innerText = String(window.storeCart.length);
+    }
+    if (document.getElementById('floatingCartBtn')) {
+        document.getElementById('floatingCartBtn').style.display = window.storeCart.length > 0 ? 'flex' : 'none';
+    }
+    window.renderCartItems();
+};
+
+window.removeCartGroup = (groupKey) => {
+    if (!Array.isArray(window.storeCart) || !groupKey) return;
+    window.storeCart = window.storeCart.filter(it => window.buildCartGroupKey(it) !== groupKey);
+    if (document.getElementById('cartBadge')) {
+        document.getElementById('cartBadge').innerText = String(window.storeCart.length);
+    }
+    if (document.getElementById('floatingCartBtn')) {
+        document.getElementById('floatingCartBtn').style.display = window.storeCart.length > 0 ? 'flex' : 'none';
+    }
+    window.renderCartItems();
+};
+
 window.renderCartItems = () => {
     const container = document.getElementById('cartItemsContainer');
     const totalEl = document.getElementById('cartTotalPrice');
-    const data = window.publicStoreDataCache;
+    const data = window.publicStoreDataCache || { currency: 'S/' };
+    if (!container || !totalEl) return;
 
     container.innerHTML = '';
 
     if (window.storeCart.length === 0) {
         container.innerHTML = '<div style="text-align: center; color: var(--mac-text-secondary); margin-top: 50px;"><i class="bx bx-shopping-bag" style="font-size: 64px; opacity: 0.3; margin-bottom: 15px;"></i><p style="font-weight: bold; font-size: 16px;">Tu carrito está vacío</p></div>';
         totalEl.innerText = `${data.currency || 'S/'}0.00`;
-        document.getElementById('floatingCartBtn').style.display = 'none';
-        document.getElementById('cartComboDiscountRow').style.display = 'none';
-        document.getElementById('cartCouponRow').style.display = 'none';
+        if (document.getElementById('cartSubtotalPrice')) {
+            document.getElementById('cartSubtotalPrice').innerText = `${data.currency || 'S/'}0.00`;
+        }
+        if (document.getElementById('floatingCartBtn')) document.getElementById('floatingCartBtn').style.display = 'none';
+        if (document.getElementById('cartComboDiscountRow')) document.getElementById('cartComboDiscountRow').style.display = 'none';
+        if (document.getElementById('cartCouponRow')) document.getElementById('cartCouponRow').style.display = 'none';
+        window.currentCartFinalTotal = 0;
         return;
     }
 
+    // Agrupar visualmente ítems idénticos con controles - / + / eliminar manteniendo window.storeCart 1-a-1 para combos y despacho
     let subtotal = 0;
-    window.storeCart.forEach((item, index) => {
-        subtotal += item.price;
-        const imgHTML = item.imgUrl ? `<img src="${item.imgUrl}">` : `<div style="width:65px; height:65px; border-radius:12px; background:var(--mac-gray); display:flex; align-items:center; justify-content:center; border: 1px solid var(--mac-border);"><i class="bx bx-play-circle" style="color:var(--mac-text-secondary); font-size:24px;"></i></div>`;
+    const groupedMap = new Map();
+    window.storeCart.forEach((item) => {
+        const unitPrice = Number(item.price || 0);
+        subtotal += unitPrice;
+        const gKey = window.buildCartGroupKey(item);
+        if (!groupedMap.has(gKey)) {
+            groupedMap.set(gKey, { key: gKey, sample: item, count: 0, lineTotal: 0 });
+        }
+        const entry = groupedMap.get(gKey);
+        entry.count += 1;
+        entry.lineTotal += unitPrice;
+    });
+
+    let groupsIdx = 0;
+    window._cartGroupKeysMap = {};
+    groupedMap.forEach((group) => {
+        const item = group.sample;
+        const mapId = `cg_${groupsIdx++}`;
+        window._cartGroupKeysMap[mapId] = group.key;
+        const imgHTML = item.imgUrl
+            ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}">`
+            : `<div style="width:65px; height:65px; border-radius:12px; background:var(--mac-gray); display:flex; align-items:center; justify-content:center; border: 1px solid var(--mac-border); flex-shrink: 0;"><i class="bx bx-play-circle" style="color:var(--mac-text-secondary); font-size:24px;"></i></div>`;
+
+        const priceDetailText = group.count > 1
+            ? `${window.formatStorePrice(group.lineTotal)} <span style="font-size:11.5px; font-weight:600; color:var(--mac-text-secondary);">(${group.count} × ${window.formatStorePrice(item.price)})</span>`
+            : `${window.formatStorePrice(item.price)}`;
+
         container.innerHTML += `
             <div class="cart-item">
                 ${imgHTML}
-                <div class="cart-item-info">
-                    <div class="cart-item-title">${item.platform}</div>
-                    <div class="cart-item-price">${window.formatStorePrice(item.price)}</div>
+                <div class="cart-item-info" style="min-width: 0; flex: 1;">
+                    <div class="cart-item-title">${escapeStoreUiHtml(item.platform)}</div>
+                    <div class="cart-item-price">${priceDetailText}</div>
+                    <div class="cart-item-controls-row">
+                        <div class="cart-qty-stepper">
+                            <button type="button" class="cart-qty-btn" onclick="window.changeCartGroupQty(window._cartGroupKeysMap['${mapId}'], -1)" aria-label="Disminuir cantidad">&minus;</button>
+                            <span class="cart-qty-val">${group.count}</span>
+                            <button type="button" class="cart-qty-btn" onclick="window.changeCartGroupQty(window._cartGroupKeysMap['${mapId}'], 1)" aria-label="Aumentar cantidad">+</button>
+                        </div>
+                        <button type="button" class="cart-item-remove" onclick="window.removeCartGroup(window._cartGroupKeysMap['${mapId}'])" title="Eliminar producto"><i class='bx bx-trash'></i></button>
+                    </div>
                 </div>
-                <button class="cart-item-remove" onclick="window.removeFromCart(${index})" title="Quitar"><i class='bx bx-trash'></i></button>
             </div>
         `;
     });
@@ -15082,47 +15366,1105 @@ window.renderCartItems = () => {
     let comboDiscountAmount = subtotal * (comboDiscountPercent / 100);
     let afterComboPrice = subtotal - comboDiscountAmount;
 
+    // Validar que el cupón específico siga teniendo al menos un producto aplicable en el carrito
+    if (activeCoupon && activeCoupon.target && activeCoupon.target !== 'global') {
+        const stillMatches = window.storeCart.some(item => String(item.platform || '').startsWith(activeCoupon.target));
+        if (!stillMatches) {
+            activeCoupon = null;
+            const feedback = document.getElementById('couponFeedbackMessage');
+            if (feedback) feedback.style.display = 'none';
+        }
+    }
+
     // CÁLCULO INTELIGENTE DE CUPÓN
     let couponDiscountAmount = 0;
     if (activeCoupon) {
         if (activeCoupon.target && activeCoupon.target !== 'global') {
-            // Buscamos los productos en el carrito que coinciden con la promoción
             let targetItemsTotal = 0;
             window.storeCart.forEach(item => {
-                if (item.platform.startsWith(activeCoupon.target)) {
-                    targetItemsTotal += item.price;
+                if (String(item.platform || '').startsWith(activeCoupon.target)) {
+                    targetItemsTotal += Number(item.price || 0);
                 }
             });
-            // El descuento aplica SOLO a la suma de los productos afectados
             couponDiscountAmount = targetItemsTotal * (activeCoupon.percent / 100);
         } else {
-            // El descuento es global, aplica a todo el carrito
             couponDiscountAmount = afterComboPrice * (activeCoupon.percent / 100);
         }
     }
 
-    let finalTotal = afterComboPrice - couponDiscountAmount;
+    let finalTotal = Math.max(0, afterComboPrice - couponDiscountAmount);
 
-    // ACTUALIZACIÓN DE LA UI DEL CARRITO
-    document.getElementById('cartSubtotalPrice').innerText = window.formatStorePrice(subtotal);
+    if (document.getElementById('cartSubtotalPrice')) {
+        document.getElementById('cartSubtotalPrice').innerText = window.formatStorePrice(subtotal);
+    }
 
     if (comboDiscountAmount > 0) {
         document.getElementById('cartComboDiscountRow').style.display = 'flex';
         document.getElementById('cartComboDiscountLabel').innerText = `Combo Armado (-${comboDiscountPercent}%):`;
         document.getElementById('cartComboDiscountAmount').innerText = `- ${window.formatStorePrice(comboDiscountAmount)}`;
-    } else {
+    } else if (document.getElementById('cartComboDiscountRow')) {
         document.getElementById('cartComboDiscountRow').style.display = 'none';
     }
 
     if (couponDiscountAmount > 0) {
         document.getElementById('cartCouponRow').style.display = 'flex';
         document.getElementById('cartCouponAmount').innerText = `- ${window.formatStorePrice(couponDiscountAmount)} (-${activeCoupon.percent}%)`;
-    } else {
+    } else if (document.getElementById('cartCouponRow')) {
         document.getElementById('cartCouponRow').style.display = 'none';
     }
 
-    document.getElementById('cartTotalPrice').innerText = window.formatStorePrice(finalTotal);
+    totalEl.innerText = window.formatStorePrice(finalTotal);
     window.currentCartFinalTotal = finalTotal;
+};
+
+/* ==========================================================================
+   TIENDITA WEB PRO: MAPA OFICIAL DE PLATAFORMAS, DETALLE KRYPTOMATE (PDP),
+   CHECKOUT 2 PASOS CON LOCALSTORAGE (SIN LOGIN) Y SEGUIMIENTO EN VIVO (onSnapshot)
+   ========================================================================== */
+
+const OFFICIAL_PLATFORM_CATALOG = [
+    { match: /\bnetflix\b/i, label: 'Netflix', url: 'https://www.netflix.com/login', needsCode: true },
+    { match: /\bdisney\s*\+?\b/i, label: 'Disney+', url: 'https://www.disneyplus.com/login', needsCode: true },
+    { match: /\b(prime\s*video|amazon\s*prime|prime)\b/i, label: 'Prime Video', url: 'https://www.primevideo.com/', needsCode: true },
+    { match: /\b(hbo\s*max|max)\b/i, label: 'HBO Max', url: 'https://play.max.com/', needsCode: true },
+    { match: /\bcrunchyroll\b/i, label: 'Crunchyroll', url: 'https://www.crunchyroll.com/', needsCode: true },
+    { match: /\bspotify\b/i, label: 'Spotify', url: 'https://open.spotify.com/', needsCode: false },
+    { match: /\bparamount\s*\+?\b/i, label: 'Paramount+', url: 'https://www.paramountplus.com/', needsCode: false },
+    { match: /\byoutube\b/i, label: 'YouTube', url: 'https://www.youtube.com/', needsCode: false },
+    { match: /\bcanva\b/i, label: 'Canva', url: 'https://www.canva.com/', needsCode: true },
+    { match: /\bcapcut\b/i, label: 'CapCut', url: 'https://www.capcut.com/', needsCode: false },
+    { match: /\b(apple\s*tv\s*\+?|apple\s*one)\b/i, label: 'Apple TV+', url: 'https://tv.apple.com/', needsCode: true },
+    { match: /\bapple\s*music\b/i, label: 'Apple Music', url: 'https://music.apple.com/', needsCode: true },
+    { match: /\b(chatgpt|openai)\b/i, label: 'ChatGPT', url: 'https://chatgpt.com/', needsCode: true },
+    { match: /\bgemini\b/i, label: 'Gemini', url: 'https://gemini.google.com/', needsCode: false },
+    { match: /\b(directv\s*go|dgo)\b/i, label: 'DGO', url: 'https://www.directvgo.com/', needsCode: false },
+    { match: /\bmovistar\b/i, label: 'Movistar TV', url: 'https://tv.movistar.com.pe/', needsCode: false },
+    { match: /\bclaro\s*video\b/i, label: 'Claro Video', url: 'https://www.clarovideo.com/', needsCode: false },
+    { match: /\bvix\b/i, label: 'ViX', url: 'https://vix.com/', needsCode: false },
+    { match: /\bplex\b/i, label: 'Plex', url: 'https://app.plex.tv/', needsCode: false },
+    { match: /\buniversal\s*\+?\b/i, label: 'Universal+', url: 'https://www.universalplus.com/', needsCode: false },
+    { match: /\bmubi\b/i, label: 'MUBI', url: 'https://mubi.com/', needsCode: false },
+    { match: /\bviki\b/i, label: 'Rakuten Viki', url: 'https://www.viki.com/', needsCode: false },
+    { match: /\bduolingo\b/i, label: 'Duolingo', url: 'https://www.duolingo.com/', needsCode: false },
+    { match: /\bdeezer\b/i, label: 'Deezer', url: 'https://www.deezer.com/', needsCode: false },
+    { match: /\btidal\b/i, label: 'Tidal', url: 'https://listen.tidal.com/', needsCode: false }
+];
+
+window.getOfficialPlatformInfo = (rawName) => {
+    if (!rawName) return null;
+    const base = (typeof getBasePlatformName === 'function' ? getBasePlatformName(rawName) : String(rawName))
+        .replace(/\s*\([^)]*\)\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!base) return null;
+    for (const entry of OFFICIAL_PLATFORM_CATALOG) {
+        if (entry.match.test(base)) {
+            return { label: entry.label, url: entry.url, needsCode: entry.needsCode, baseName: base };
+        }
+    }
+    return null;
+};
+
+window.extractPlatformTargetsFromOrderString = (rawStr) => {
+    const text = String(rawStr || '').trim();
+    if (!text) return [];
+    const chunks = text.split(/\s*(?:\+|,|\/|&|\by\b)\s*/i).map(s => s.trim()).filter(Boolean);
+    const seen = new Set();
+    const results = [];
+
+    const tryRegister = (candidate) => {
+        const info = window.getOfficialPlatformInfo(candidate);
+        if (info && !seen.has(info.label)) {
+            seen.add(info.label);
+            results.push(info);
+        }
+    };
+
+    chunks.forEach(tryRegister);
+    if (results.length === 0) {
+        OFFICIAL_PLATFORM_CATALOG.forEach(entry => {
+            if (entry.match.test(text) && !seen.has(entry.label)) {
+                seen.add(entry.label);
+                results.push({ label: entry.label, url: entry.url, needsCode: entry.needsCode, baseName: entry.label });
+            }
+        });
+    }
+    return results;
+};
+
+/* --- PERFIL LIGERO DE COMPRADOR EN LOCALSTORAGE (SIN LOGIN NI DATOS SENSIBLES) --- */
+window.getStoreCustomerStorageKey = (storeData = window.publicStoreDataCache || portalStoreData) => {
+    const slug = window.getAliasOrUid(storeData, storeData?.uid) || 'default';
+    return `agc_customer_profile_${slug}`;
+};
+
+window.getStoreCustomerProfile = (storeData = window.publicStoreDataCache || portalStoreData) => {
+    try {
+        const raw = localStorage.getItem(window.getStoreCustomerStorageKey(storeData));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return (parsed && typeof parsed === 'object') ? parsed : null;
+    } catch (_) {
+        return null;
+    }
+};
+
+window.saveStoreCustomerProfile = (storeData, patch = {}) => {
+    try {
+        const key = window.getStoreCustomerStorageKey(storeData);
+        const prev = window.getStoreCustomerProfile(storeData) || {};
+        const next = {
+            name: patch.name !== undefined ? String(patch.name || '').trim() : (prev.name || ''),
+            phone: patch.phone !== undefined ? String(patch.phone || '').trim() : (prev.phone || ''),
+            email: patch.email !== undefined ? String(patch.email || '').trim() : (prev.email || ''),
+            lastOrderId: patch.lastOrderId !== undefined ? String(patch.lastOrderId || '').trim() : (prev.lastOrderId || ''),
+            lastOrderAt: patch.lastOrderAt !== undefined ? patch.lastOrderAt : (prev.lastOrderAt || null),
+            dismissedOrderId: patch.dismissedOrderId !== undefined ? patch.dismissedOrderId : (prev.dismissedOrderId || ''),
+            updatedAt: Date.now()
+        };
+        localStorage.setItem(key, JSON.stringify(next));
+        return next;
+    } catch (_) {
+        return null;
+    }
+};
+
+window.clearSavedStoreCustomerProfile = () => {
+    const data = window.publicStoreDataCache || portalStoreData;
+    try {
+        const prev = window.getStoreCustomerProfile(data);
+        localStorage.removeItem(window.getStoreCustomerStorageKey(data));
+        if (prev?.lastOrderId) {
+            // Conservamos solo lastOrderId si tenía un pedido activo en seguimiento, sin datos personales
+            localStorage.setItem(window.getStoreCustomerStorageKey(data), JSON.stringify({
+                name: '',
+                phone: '',
+                email: '',
+                lastOrderId: prev.lastOrderId,
+                lastOrderAt: prev.lastOrderAt || null,
+                updatedAt: Date.now()
+            }));
+        }
+    } catch (_) { }
+
+    const nameEl = document.getElementById('checkoutClientName');
+    const phoneEl = document.getElementById('checkoutPhone');
+    const emailEl = document.getElementById('checkoutClientEmail');
+    const savedBar = document.getElementById('checkoutSavedProfileBar');
+
+    if (nameEl) { nameEl.value = ''; nameEl.focus(); }
+    if (phoneEl) phoneEl.value = '+51';
+    if (emailEl) emailEl.value = '';
+    if (savedBar) savedBar.style.display = 'none';
+};
+
+/* --- CONTROLADOR DEL CHECKOUT EN 2 PASOS --- */
+window.initCheckout2StepModal = ({ data, requiresInvite = false, isRenewal = false, prefillClient = null } = {}) => {
+    const storeData = data || window.publicStoreDataCache || portalStoreData;
+    const saved = window.getStoreCustomerProfile(storeData);
+
+    const savedName = (prefillClient?.name || saved?.name || '').trim();
+    const savedPhone = (prefillClient?.phone || saved?.phone || '').trim();
+    const savedEmail = (saved?.email || '').trim();
+
+    const nameEl = document.getElementById('checkoutClientName');
+    const phoneEl = document.getElementById('checkoutPhone');
+    const emailEl = document.getElementById('checkoutClientEmail');
+    const emailBox = document.getElementById('checkoutEmailContainer');
+    const receiptEl = document.getElementById('checkoutReceipt');
+    const savedBar = document.getElementById('checkoutSavedProfileBar');
+    const savedNameSpan = document.getElementById('checkoutSavedProfileName');
+
+    if (nameEl) nameEl.value = savedName;
+    if (phoneEl) phoneEl.value = savedPhone || '+51';
+    if (emailBox) emailBox.style.display = requiresInvite ? 'flex' : 'none';
+    if (emailEl) emailEl.value = requiresInvite ? savedEmail : '';
+    if (receiptEl) receiptEl.value = '';
+
+    if (savedBar) {
+        const hasRemembered = Boolean(saved?.name || saved?.phone);
+        if (hasRemembered && !isRenewal) {
+            if (savedNameSpan) savedNameSpan.textContent = saved.name || saved.phone;
+            savedBar.style.display = 'flex';
+        } else {
+            savedBar.style.display = 'none';
+        }
+    }
+
+    window.goToCheckoutStep(1, { skipValidation: true });
+    const modal = document.getElementById('checkoutModal');
+    if (modal) modal.style.display = 'flex';
+};
+
+window.goToCheckoutStep = (step, opts = {}) => {
+    const step1Pane = document.getElementById('checkoutStep1Pane');
+    const step2Pane = document.getElementById('checkoutStep2Pane');
+    const ind1 = document.getElementById('checkoutStepIndicator1');
+    const ind2 = document.getElementById('checkoutStepIndicator2');
+
+    if (!step1Pane || !step2Pane) return;
+
+    if (step === 2 && !opts.skipValidation) {
+        const name = (document.getElementById('checkoutClientName')?.value || '').trim();
+        const phone = (document.getElementById('checkoutPhone')?.value || '').trim();
+        const digitsOnly = phone.replace(/[^\d]/g, '');
+
+        if (!name) return window.showNotification("⚠️ Por favor, ingresa tu nombre o apodo.");
+        if (!phone.startsWith('+') || digitsOnly.length < 8) {
+            return window.showNotification("⚠️ Ingresa tu WhatsApp completo con código de país (Ej: +51999888777).");
+        }
+
+        if (currentCheckoutItem?.isRenewal) {
+            const renewalVisible = document.getElementById('checkoutRenewalSelectorContainer')?.style.display !== 'none';
+            if (renewalVisible && (!Array.isArray(currentCheckoutItem.platformsToRenew) || currentCheckoutItem.platformsToRenew.length === 0)) {
+                return window.showNotification("⚠️ Selecciona al menos una plataforma para renovar.");
+            }
+        }
+
+        let email = '';
+        if (currentCheckoutItem?.requiresInvite) {
+            email = (document.getElementById('checkoutClientEmail')?.value || '').trim();
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                return window.showNotification("⚠️ Ingresa un correo electrónico válido para recibir la invitación.");
+            }
+        }
+
+        const storeData = window.publicStoreDataCache || portalStoreData;
+        window.saveStoreCustomerProfile(storeData, {
+            name,
+            phone,
+            email: currentCheckoutItem?.requiresInvite ? email : undefined
+        });
+
+        const recapEl = document.getElementById('checkoutStep2CustomerSummary');
+        if (recapEl) {
+            const emailPart = (currentCheckoutItem?.requiresInvite && email) ? ` · 📧 ${escapeStoreUiHtml(email)}` : '';
+            recapEl.innerHTML = `<i class='bx bx-user-check' style="color:var(--mac-green);"></i> <b>${escapeStoreUiHtml(name)}</b> · <span style="color:var(--mac-blue);">${escapeStoreUiHtml(phone)}</span>${emailPart}`;
+        }
+
+        step1Pane.style.display = 'none';
+        step2Pane.style.display = 'block';
+        if (ind1) { ind1.classList.remove('active'); ind1.classList.add('done'); }
+        if (ind2) { ind2.classList.add('active'); }
+        return;
+    }
+
+    step1Pane.style.display = 'block';
+    step2Pane.style.display = 'none';
+    if (ind1) { ind1.classList.add('active'); ind1.classList.remove('done'); }
+    if (ind2) { ind2.classList.remove('active', 'done'); }
+};
+
+window.closeCheckoutModal = () => {
+    const modal = document.getElementById('checkoutModal');
+    if (modal) modal.style.display = 'none';
+};
+
+/* --- VISTA DEDICADA DE DETALLE DEL PRODUCTO (ESTILO KRYPTOMATE, SIN RECUADROS CONTENEDORES) --- */
+window._currentPdpState = null;
+
+function setPublicStoreSubView(mode) {
+    const filtersEl = document.getElementById('storeAppFiltersWrapper');
+    const dynTitleEl = document.getElementById('dynamicCategoryTitle');
+    const catalogEl = document.getElementById('publicStoreCatalog');
+    const pdpEl = document.getElementById('publicProductDetailView');
+    const trackEl = document.getElementById('publicOrderTrackingView');
+    const bannerEl = document.getElementById('publicStoreActiveOrderBanner');
+    const storeViewEl = document.getElementById('publicStoreView');
+
+    const isCatalog = mode === 'catalog';
+    const isPdp = mode === 'pdp';
+    const isTracking = mode === 'tracking';
+
+    if (filtersEl) filtersEl.style.display = (isCatalog && (window.publicCatalogCache || []).length > 0) ? 'flex' : 'none';
+    if (dynTitleEl) dynTitleEl.style.display = isCatalog ? 'block' : 'none';
+    if (catalogEl) catalogEl.style.display = isCatalog ? 'block' : 'none';
+    if (pdpEl) pdpEl.style.display = isPdp ? 'block' : 'none';
+    if (trackEl) trackEl.style.display = isTracking ? 'block' : 'none';
+    if (bannerEl && !isCatalog) bannerEl.style.display = 'none';
+    if (storeViewEl) {
+        storeViewEl.style.paddingBottom = isPdp ? '110px' : '50px';
+    }
+}
+
+function buildProductTabsForPdp(item) {
+    if (Array.isArray(item.storeTabs) && item.storeTabs.length > 0) {
+        return item.storeTabs.map(t => ({
+            name: t.name || 'General',
+            options: Array.isArray(t.options) && t.options.length > 0 ? t.options : [{ label: '1 Mes', price: Number(item.price || 0) }]
+        }));
+    }
+    const opts = Array.isArray(item.pricingOptions) && item.pricingOptions.length > 0
+        ? item.pricingOptions
+        : [{ label: '1 Mes', price: Number(item.price || 0) }];
+    return [{ name: 'General', options: opts }];
+}
+
+function renderFormattedReviewsHtml(itemPlatform) {
+    const baseTarget = (typeof getBasePlatformName === 'function' ? getBasePlatformName(itemPlatform) : String(itemPlatform || '')).toLowerCase();
+    const reviews = (window.publicReviewsCache || []).filter(r => {
+        const rp = String(r.platform || r.plataforma || r.originalPlatform || '').trim();
+        if (!rp) return false;
+        if (rp.toLowerCase() === String(itemPlatform || '').trim().toLowerCase()) return true;
+        const rBase = (typeof getBasePlatformName === 'function' ? getBasePlatformName(rp) : rp).toLowerCase();
+        return Boolean(baseTarget && rBase === baseTarget);
+    });
+
+    if (reviews.length === 0) {
+        return `<p style="font-size: 13.5px; color: var(--mac-text-secondary); margin: 0;">Aún no hay reseñas publicadas para este servicio. ¡Sé el primero en calificarlo desde tu Portal Web!</p>`;
+    }
+
+    const avg = (reviews.reduce((acc, r) => acc + Number(r.rating || r.estrellas || 5), 0) / reviews.length).toFixed(1);
+    const cardsHtml = reviews.slice(0, 8).map(r => {
+        const clientName = escapeStoreUiHtml(r.clienteNombre || r.clientName || r.nombre || 'Cliente Verificado');
+        let dateStr = 'Reciente';
+        const dateVal = r.fechaIso || r.fecha || r.date || r.timestamp;
+        if (dateVal) {
+            const d = new Date(dateVal);
+            if (!isNaN(d.getTime())) dateStr = d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
+        }
+        const rawComment = String(r.comentario || r.comment || r.text || '').trim();
+        const commentHtml = rawComment
+            ? `"${escapeStoreUiHtml(rawComment)}"`
+            : `<span style="font-style: italic; color: var(--mac-text-secondary);">(Calificación verificada con estrellas)</span>`;
+
+        const rating = Math.min(5, Math.max(1, parseInt(r.rating || r.estrellas || 5, 10) || 5));
+        let stars = '';
+        for (let i = 1; i <= 5; i++) {
+            stars += `<i class='bx bxs-star' style="color: ${i <= rating ? '#FFD700' : 'var(--mac-border)'};"></i>`;
+        }
+
+        return `
+            <div style="padding: 12px 0; border-bottom: 1px dashed var(--mac-border);">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                    <strong style="font-size: 13px; color: var(--mac-text-main); display: inline-flex; align-items: center; gap: 5px;">
+                        <i class='bx bxs-badge-check' style="color: var(--mac-blue);"></i> ${clientName}
+                    </strong>
+                    <span style="font-size: 11px; color: var(--mac-text-secondary);">${escapeStoreUiHtml(dateStr)}</span>
+                </div>
+                <div style="font-size: 13.5px; margin-bottom: 4px;">${stars}</div>
+                <p style="margin: 0; font-size: 13px; color: var(--mac-text-secondary); line-height: 1.45;">${commentHtml}</p>
+            </div>
+        `;
+    }).join('');
+
+    return `
+        <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px;">
+            <span style="font-size: 20px; font-weight: 900; color: #FFD700; display: inline-flex; align-items: center; gap: 4px;">
+                <i class='bx bxs-star'></i> ${avg}
+            </span>
+            <span style="font-size: 12.5px; color: var(--mac-text-secondary); font-weight: 600;">(${reviews.length} ${reviews.length === 1 ? 'reseña verificada' : 'reseñas verificadas'})</span>
+        </div>
+        <div style="display: flex; flex-direction: column;">${cardsHtml}</div>
+    `;
+}
+
+window.openProductDetailView = (itemId) => {
+    const catalog = window.publicCatalogCache || [];
+    const item = catalog.find(i => i.id === itemId);
+    if (!item) return;
+
+    // Detener listener de pedido activo si estaba en tracking
+    if (typeof window._activeOrderTrackingUnsub === 'function') {
+        window._activeOrderTrackingUnsub();
+        window._activeOrderTrackingUnsub = null;
+    }
+
+    const tabs = buildProductTabsForPdp(item);
+    let initTabIdx = 0;
+    let initOptIdx = 0;
+    const prevSel = window.storeSelectedOptions?.[item.id];
+    if (prevSel) {
+        const foundT = tabs.findIndex(t => t.name === prevSel.tabName);
+        if (foundT >= 0) {
+            initTabIdx = foundT;
+            const foundO = tabs[foundT].options.findIndex(o => o.label === prevSel.variantName);
+            if (foundO >= 0) initOptIdx = foundO;
+        }
+    }
+
+    window._currentPdpState = {
+        itemId: item.id,
+        tabIndex: initTabIdx,
+        optIndex: initOptIdx,
+        qty: 1
+    };
+
+    setPublicStoreSubView('pdp');
+    window.renderPdpViewContent();
+    try {
+        document.getElementById('publicProductDetailView')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (_) { }
+};
+
+window.closeProductDetailView = () => {
+    window._currentPdpState = null;
+    setPublicStoreSubView('catalog');
+    if (typeof window.refreshPublicStoreActiveOrderBanner === 'function') {
+        window.refreshPublicStoreActiveOrderBanner();
+    }
+};
+
+window.selectPdpTab = (tabIndex) => {
+    if (!window._currentPdpState) return;
+    window._currentPdpState.tabIndex = tabIndex;
+    window._currentPdpState.optIndex = 0;
+    window.renderPdpViewContent();
+};
+
+window.selectPdpVariant = (optIndex) => {
+    if (!window._currentPdpState) return;
+    window._currentPdpState.optIndex = optIndex;
+    window.renderPdpViewContent();
+};
+
+window.changePdpQty = (delta) => {
+    if (!window._currentPdpState) return;
+    const item = (window.publicCatalogCache || []).find(i => i.id === window._currentPdpState.itemId);
+    if (!item) return;
+    const maxLive = window.getAvailableCatalogStockForItem(item, window.publicStoreDataCache);
+    const maxAllowed = Number.isFinite(maxLive) ? Math.max(1, Math.min(10, maxLive)) : 10;
+    const nextQty = window._currentPdpState.qty + delta;
+    if (nextQty < 1) return;
+    if (nextQty > maxAllowed) {
+        if (Number.isFinite(maxLive) && nextQty > maxLive) {
+            window.showNotification(`⚠️ Solo hay ${maxLive} unidad(es) disponible(s) en stock en vivo.`);
+        }
+        return;
+    }
+    window._currentPdpState.qty = nextQty;
+    window.renderPdpViewContent();
+};
+
+function buildPdpCartItemsList() {
+    const state = window._currentPdpState;
+    if (!state) return [];
+    const item = (window.publicCatalogCache || []).find(i => i.id === state.itemId);
+    if (!item) return [];
+
+    const tabs = buildProductTabsForPdp(item);
+    const activeTab = tabs[state.tabIndex] || tabs[0];
+    const activeOpt = activeTab.options[state.optIndex] || activeTab.options[0];
+    const showTabs = tabs.length > 1 || (tabs.length === 1 && tabs[0].name !== 'General' && tabs[0].name !== 'Opciones' && tabs[0].name !== '');
+    const fullLabel = (showTabs && activeTab.name && activeTab.name !== 'General')
+        ? `${activeTab.name} - ${activeOpt.label}`
+        : activeOpt.label;
+
+    window.storeSelectedOptions[item.id] = {
+        price: Number(activeOpt.price || 0),
+        label: fullLabel,
+        tabName: activeTab.name,
+        variantName: activeOpt.label
+    };
+
+    const rules = getActiveStoreStockRules(false);
+    const resolved = resolveOrderItemDetail({
+        ...item,
+        productId: item.id,
+        price: Number(activeOpt.price || 0),
+        tabName: activeTab.name,
+        variantName: activeOpt.label,
+        label: fullLabel
+    }, rules);
+
+    const out = [];
+    for (let k = 0; k < state.qty; k++) {
+        const cartItem = { ...item };
+        cartItem.productId = item.id;
+        cartItem.tabName = activeTab.name;
+        cartItem.variantName = activeOpt.label;
+        cartItem.price = Number(activeOpt.price || 0);
+        cartItem.basePlatform = resolved ? resolved.basePlatform : item.platform;
+        cartItem.saleType = resolved ? resolved.saleType : normalizeSaleTypeValue(cartItem.type || activeOpt.label);
+        cartItem.months = resolved ? resolved.months : parseMonthsFromText(activeTab.name, activeOpt.label, fullLabel);
+        if (fullLabel && fullLabel !== '1 Mes') {
+            cartItem.platform = `${item.platform} (${fullLabel})`;
+        }
+        out.push(cartItem);
+    }
+    return out;
+}
+
+window.pdpAddToCart = (openSidebar = true) => {
+    const state = window._currentPdpState;
+    if (!state) return false;
+    const item = (window.publicCatalogCache || []).find(i => i.id === state.itemId);
+    if (!item) return false;
+
+    const maxLive = window.getAvailableCatalogStockForItem(item, window.publicStoreDataCache);
+    const alreadyInCart = (window.storeCart || []).filter(it => (it.productId || it.id) === item.id).length;
+    if (Number.isFinite(maxLive) && (alreadyInCart + state.qty) > maxLive) {
+        window.showNotification(`⚠️ Stock insuficiente. Ya tienes ${alreadyInCart} en el carrito y quedan ${maxLive} disponible(s).`);
+        return false;
+    }
+
+    const toPush = buildPdpCartItemsList();
+    if (toPush.length === 0) return false;
+    window.storeCart.push(...toPush);
+
+    if (document.getElementById('cartBadge')) document.getElementById('cartBadge').innerText = String(window.storeCart.length);
+    if (document.getElementById('floatingCartBtn')) document.getElementById('floatingCartBtn').style.display = 'flex';
+    window.renderCartItems();
+
+    if (openSidebar) {
+        document.getElementById('cartPanelOverlay')?.classList.add('active');
+        document.getElementById('cartPanel')?.classList.add('active');
+    }
+    return true;
+};
+
+window.pdpBuyNow = () => {
+    const toPush = buildPdpCartItemsList();
+    if (toPush.length === 0) return;
+    // Reemplazamos/preparamos el carrito con la selección directa de Compra Rápida y abrimos Paso 1 del Checkout
+    window.storeCart = [...toPush];
+    if (document.getElementById('cartBadge')) document.getElementById('cartBadge').innerText = String(window.storeCart.length);
+    if (document.getElementById('floatingCartBtn')) document.getElementById('floatingCartBtn').style.display = 'flex';
+    window.renderCartItems();
+    window.openCheckoutFromCart();
+};
+
+window.renderPdpViewContent = () => {
+    const container = document.getElementById('publicProductDetailView');
+    const state = window._currentPdpState;
+    const data = window.publicStoreDataCache;
+    if (!container || !state || !data) return;
+
+    const item = (window.publicCatalogCache || []).find(i => i.id === state.itemId);
+    if (!item) return;
+
+    const isStoreOpen = data.storeActive !== false;
+    const availableStock = window.getAvailableCatalogStockForItem(item, data);
+    const isAgotado = item.status === 'agotado' || availableStock === 0;
+
+    const tabs = buildProductTabsForPdp(item);
+    const activeTab = tabs[state.tabIndex] || tabs[0];
+    const activeOpt = activeTab.options[state.optIndex] || activeTab.options[0];
+    const unitPrice = Number(activeOpt?.price || item.price || 0);
+    const totalPrice = unitPrice * state.qty;
+
+    const showTabs = tabs.length > 1 || (tabs.length === 1 && tabs[0].name !== 'General' && tabs[0].name !== 'Opciones' && tabs[0].name !== '');
+
+    // Badge de modalidad de entrega
+    let deliveryBadgeHtml = '';
+    if (item.requiresInvite) {
+        deliveryBadgeHtml = `<span class="pdp-delivery-badge is-invite"><i class='bx bx-envelope'></i> Invitación a tu correo</span>`;
+    } else if (item.badgeOption === 'a_pedido') {
+        deliveryBadgeHtml = `<span class="pdp-delivery-badge is-manual"><i class='bx bx-package'></i> Disponible a pedido</span>`;
+    } else if (item.autoDeliver && !isAgotado) {
+        deliveryBadgeHtml = `<span class="pdp-delivery-badge is-auto"><i class='bx bxs-bolt'></i> Entrega automática 24/7</span>`;
+    } else {
+        deliveryBadgeHtml = `<span class="pdp-delivery-badge is-manual"><i class='bx bx-time-five'></i> A pedido · Entrega asistida</span>`;
+    }
+
+    let liveStockBadgeHtml = '';
+    if (Number.isFinite(availableStock)) {
+        const stockColor = availableStock > 2 ? 'var(--mac-green)' : (availableStock > 0 ? 'var(--mac-orange)' : 'var(--mac-red)');
+        liveStockBadgeHtml = `<span class="pdp-delivery-badge" style="background:var(--mac-surface); border:1px solid var(--mac-border); color:${stockColor};"><i class='bx bx-box'></i> ${availableStock > 0 ? `${availableStock} disponible(s)` : 'Sin stock'}</span>`;
+    }
+
+    const imgHtml = item.imgUrl
+        ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}">`
+        : `<i class='bx bx-play-circle' style="font-size: 84px; color: var(--mac-text-secondary); opacity: 0.35;"></i>`;
+
+    const rulesDB = data.platformRules || {};
+    const usageRuleText = (typeof getPlatformUsageRule === 'function')
+        ? getPlatformUsageRule(rulesDB, item.platform, 'Uso personal en el perfil o cuenta asignada. Prohibido modificar correo, contraseña o configuración de seguridad para conservar tu garantía activa.')
+        : (rulesDB[item.platform] || 'Uso personal en el perfil o cuenta asignada. No modificar datos de acceso.');
+
+    const descText = (item.desc && String(item.desc).trim())
+        ? String(item.desc).trim()
+        : `Disfruta de ${item.platform} con activación segura, soporte directo por WhatsApp y acceso desde tu Portal de Clientes.`;
+
+    const tabsHtml = showTabs ? `
+        <div class="pdp-selector-group">
+            <span class="pdp-selector-label">1. Elige la duración / modalidad</span>
+            <div class="pdp-tabs-row">
+                ${tabs.map((t, idx) => `
+                    <button type="button" class="pdp-tab-pill ${idx === state.tabIndex ? 'active' : ''}" onclick="window.selectPdpTab(${idx})">
+                        ${escapeStoreUiHtml(t.name)}
+                    </button>
+                `).join('')}
+            </div>
+        </div>
+    ` : '';
+
+    const variantsHtml = `
+        <div class="pdp-selector-group">
+            <span class="pdp-selector-label">${showTabs ? '2. Elige la variante' : 'Elige tu plan o variante'}</span>
+            <div class="pdp-variants-list">
+                ${activeTab.options.map((opt, idx) => `
+                    <div class="pdp-variant-card ${idx === state.optIndex ? 'active' : ''}" onclick="window.selectPdpVariant(${idx})">
+                        <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                            <i class='bx ${idx === state.optIndex ? 'bxs-check-circle' : 'bx-circle'}' style="font-size:19px; color:${idx === state.optIndex ? 'var(--mac-blue)' : 'var(--mac-text-secondary)'}; flex-shrink:0;"></i>
+                            <span style="font-size:14.5px; font-weight:700; color:var(--mac-text-main);">${escapeStoreUiHtml(opt.label)}</span>
+                        </div>
+                        <strong style="font-size:15.5px; font-weight:900; color:var(--mac-text-main); flex-shrink:0;">${window.formatStorePrice(opt.price)}</strong>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+    `;
+
+    let ctaDesktopHtml = '';
+    let ctaMobileStickyHtml = '';
+    if (!isStoreOpen) {
+        ctaDesktopHtml = `<button type="button" disabled class="pdp-btn-buy" style="opacity:0.55; cursor:not-allowed;"><i class='bx bx-store-alt'></i> Tienda temporalmente cerrada</button>`;
+    } else if (isAgotado) {
+        ctaDesktopHtml = `<button type="button" disabled class="pdp-btn-buy" style="background:var(--mac-red) !important; box-shadow:none !important; cursor:not-allowed;">Agotado por el momento</button>`;
+    } else {
+        ctaDesktopHtml = `
+            <div class="pdp-cta-group">
+                <button type="button" class="pdp-btn-cart" onclick="window.pdpAddToCart(true)">
+                    <i class='bx bx-cart-add' style="font-size:19px;"></i> Agregar al carrito
+                </button>
+                <button type="button" class="pdp-btn-buy" onclick="window.pdpBuyNow()">
+                    Comprar ahora <i class='bx bx-right-arrow-alt' style="font-size:20px;"></i>
+                </button>
+            </div>
+        `;
+        ctaMobileStickyHtml = `
+            <div class="pdp-mobile-sticky-bar">
+                <div class="pdp-sticky-price-col">
+                    <span class="pdp-sticky-price-label">Total (${state.qty} ${state.qty === 1 ? 'unidad' : 'unidades'})</span>
+                    <span class="pdp-sticky-price-val">${window.formatStorePrice(totalPrice)}</span>
+                </div>
+                <div class="pdp-sticky-actions">
+                    <button type="button" class="pdp-sticky-cart-btn" onclick="window.pdpAddToCart(true)" title="Agregar al carrito" aria-label="Agregar al carrito">
+                        <i class='bx bx-cart-add'></i>
+                    </button>
+                    <button type="button" class="pdp-sticky-buy-btn" onclick="window.pdpBuyNow()">
+                        Comprar ahora <i class='bx bx-right-arrow-alt'></i>
+                    </button>
+                </div>
+            </div>
+        `;
+    }
+
+    container.innerHTML = `
+        <div class="pdp-topbar">
+            <button type="button" class="pdp-back-btn" onclick="window.closeProductDetailView()">
+                <i class='bx bx-arrow-back'></i> Volver al catálogo
+            </button>
+            <button type="button" class="pdp-share-top-btn" onclick="window.shareProduct('${item.id}')">
+                <i class='bx bx-share-alt'></i> Compartir
+            </button>
+        </div>
+
+        <div class="pdp-grid">
+            <!-- COLUMNA IZQUIERDA: Imagen, Descripción, Reglas/Garantía y Reseñas (sin recuadros contenedores) -->
+            <div class="pdp-left-col">
+                <div class="pdp-visual-wrap">
+                    ${imgHtml}
+                </div>
+
+                <div class="pdp-info-block">
+                    <h3 class="pdp-section-title"><i class='bx bx-detail' style="color:var(--mac-blue);"></i> Descripción del Servicio</h3>
+                    <p class="pdp-desc-text">${escapeStoreUiHtml(descText)}</p>
+                </div>
+
+                <div class="pdp-info-block">
+                    <h3 class="pdp-section-title"><i class='bx bx-shield-quarter' style="color:var(--mac-green);"></i> Reglas de Uso y Garantía</h3>
+                    <p class="pdp-rules-list">${escapeStoreUiHtml(usageRuleText)}</p>
+                    <div class="pdp-warranty-strip">
+                        <span class="pdp-warranty-chip"><i class='bx bx-check-shield'></i> Garantía durante todo tu periodo</span>
+                        <span class="pdp-warranty-chip"><i class='bx bx-globe'></i> Acceso a Portal de Clientes y Códigos</span>
+                    </div>
+                </div>
+
+                <div class="pdp-info-block">
+                    <h3 class="pdp-section-title"><i class='bx bxs-star' style="color:#FFD700;"></i> Reseñas de Clientes</h3>
+                    ${renderFormattedReviewsHtml(item.platform)}
+                </div>
+            </div>
+
+            <!-- COLUMNA DERECHA: Panel de Compra (Sticky en PC) -->
+            <div class="pdp-right-col">
+                <div>
+                    <div class="pdp-meta-badges" style="margin-bottom: 10px;">
+                        ${deliveryBadgeHtml}
+                        ${liveStockBadgeHtml}
+                    </div>
+                    <h2 class="pdp-title">${escapeStoreUiHtml(item.platform)}</h2>
+                </div>
+
+                <div class="pdp-price-hero">
+                    <span class="pdp-price-value">${window.formatStorePrice(totalPrice)}</span>
+                    ${state.qty > 1 ? `<span class="pdp-price-unit-note">(${state.qty} × ${window.formatStorePrice(unitPrice)})</span>` : `<span class="pdp-price-unit-note">Pago seguro · Sin registro obligatorio</span>`}
+                </div>
+
+                ${tabsHtml}
+                ${variantsHtml}
+
+                <div class="pdp-qty-row">
+                    <span class="pdp-selector-label" style="margin:0;">Cantidad</span>
+                    <div class="pdp-qty-stepper">
+                        <button type="button" class="pdp-qty-btn" onclick="window.changePdpQty(-1)" aria-label="Menos">&minus;</button>
+                        <span class="pdp-qty-val">${state.qty}</span>
+                        <button type="button" class="pdp-qty-btn" onclick="window.changePdpQty(1)" aria-label="Más">+</button>
+                    </div>
+                </div>
+
+                ${ctaDesktopHtml}
+            </div>
+        </div>
+
+        ${ctaMobileStickyHtml}
+    `;
+};
+
+/* --- SEGUIMIENTO DE PEDIDO EN TIEMPO REAL (onSnapshot) + PERSISTENCIA DE portalCode --- */
+window._activeOrderTrackingUnsub = null;
+window._lastTrackedOrderId = null;
+window._lastTrackedOrderSnapshot = null;
+
+window.refreshPublicStoreActiveOrderBanner = async () => {
+    const bannerEl = document.getElementById('publicStoreActiveOrderBanner');
+    const data = window.publicStoreDataCache;
+    if (!bannerEl || !data?.uid) return;
+
+    const profile = window.getStoreCustomerProfile(data);
+    const lastOrderId = profile?.lastOrderId || '';
+    if (!lastOrderId || profile?.dismissedOrderId === lastOrderId) {
+        bannerEl.style.display = 'none';
+        return;
+    }
+
+    // Mostrar solo pedidos recientes (últimos 7 días)
+    if (profile.lastOrderAt && (Date.now() - Number(profile.lastOrderAt)) > 7 * 24 * 60 * 60 * 1000) {
+        bannerEl.style.display = 'none';
+        return;
+    }
+
+    try {
+        const snap = await getDoc(doc(db, "pedidos", lastOrderId));
+        if (!snap.exists()) {
+            bannerEl.style.display = 'none';
+            return;
+        }
+        const ped = snap.data() || {};
+        if (ped.vendedorId !== data.uid || ped.estado === 'rechazado') {
+            bannerEl.style.display = 'none';
+            return;
+        }
+
+        const isDelivered = ped.estado === 'aprobado' || ped.estado === 'entregado' || ped.ocrAutoApproved === true;
+        const statusDotColor = isDelivered ? 'var(--mac-green)' : 'var(--mac-orange)';
+        const statusLabel = isDelivered
+            ? `¡Tu pedido de ${ped.plataforma || 'Streaming'} ya fue entregado!`
+            : `Tu pedido de ${ped.plataforma || 'Streaming'} está en revisión`;
+        const safeIdArg = lastOrderId.replace(/'/g, "\\'");
+
+        bannerEl.innerHTML = `
+            <div class="store-active-order-pill">
+                <div class="store-active-order-left">
+                    <span style="width:9px; height:9px; border-radius:50%; background:${statusDotColor}; flex-shrink:0; box-shadow:0 0 8px ${statusDotColor};"></span>
+                    <span style="overflow:hidden; text-overflow:ellipsis;">${escapeStoreUiHtml(statusLabel)}</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" class="store-active-order-btn" onclick="window.openPublicOrderTracking('${safeIdArg}', { updateUrl: true })">
+                        ${isDelivered ? 'Ver mi Portal y Código' : 'Ver estado en vivo'} <i class='bx bx-right-arrow-alt'></i>
+                    </button>
+                    <button type="button" onclick="window.dismissActiveOrderBanner('${safeIdArg}')" title="Ocultar aviso"
+                        style="width:auto; margin:0; padding:4px 6px; background:transparent; border:none; color:var(--mac-text-secondary); font-size:18px; cursor:pointer; line-height:1;">&times;</button>
+                </div>
+            </div>
+        `;
+        if (!window._currentPdpState && document.getElementById('publicOrderTrackingView')?.style.display !== 'block') {
+            bannerEl.style.display = 'block';
+        }
+    } catch (_) {
+        bannerEl.style.display = 'none';
+    }
+};
+
+window.dismissActiveOrderBanner = (orderId) => {
+    const data = window.publicStoreDataCache;
+    if (data && orderId) {
+        window.saveStoreCustomerProfile(data, { dismissedOrderId: orderId });
+    }
+    const bannerEl = document.getElementById('publicStoreActiveOrderBanner');
+    if (bannerEl) bannerEl.style.display = 'none';
+};
+
+window.closePublicOrderTracking = () => {
+    if (typeof window._activeOrderTrackingUnsub === 'function') {
+        window._activeOrderTrackingUnsub();
+        window._activeOrderTrackingUnsub = null;
+    }
+    window._lastTrackedOrderId = null;
+    window._lastTrackedOrderSnapshot = null;
+
+    try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('pedido');
+        url.searchParams.delete('order');
+        url.searchParams.delete('pago');
+        window.history.replaceState({}, '', url.toString());
+    } catch (_) { }
+
+    setPublicStoreSubView('catalog');
+    window.refreshPublicStoreActiveOrderBanner();
+};
+
+window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
+    const container = document.getElementById('publicOrderTrackingView');
+    const data = window.publicStoreDataCache;
+    if (!container || !data) return;
+
+    if (!pedido || (pedido.vendedorId && pedido.vendedorId !== data.uid)) {
+        container.innerHTML = `
+            <div class="order-track-card" style="text-align:center;">
+                <i class='bx bx-error-circle' style="font-size:48px; color:var(--mac-orange); margin-bottom:10px;"></i>
+                <h3 style="margin:0 0 8px 0; color:var(--mac-text-main);">Pedido no encontrado</h3>
+                <p style="font-size:13.5px; color:var(--mac-text-secondary); margin:0 0 18px 0;">Verifica que el enlace del pedido corresponda a esta tienda.</p>
+                <button type="button" class="btn-primary" style="width:auto; padding:11px 22px; border-radius:12px;" onclick="window.closePublicOrderTracking()">
+                    <i class='bx bx-arrow-back'></i> Volver al catálogo
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    const isDelivered = pedido.estado === 'aprobado' || pedido.estado === 'entregado' || pedido.ocrAutoApproved === true;
+    const isRejected = pedido.estado === 'rechazado';
+    const isWaitingPayment = pedido.estado === 'esperando_pago';
+
+    // Clases de los 3 pasos: Realizado -> Pagado -> Entregado
+    const step1Class = isWaitingPayment ? 'is-active' : 'is-done';
+    const step2Class = isDelivered ? 'is-done' : (isWaitingPayment || isRejected ? '' : 'is-active');
+    const step3Class = isDelivered ? 'is-done' : '';
+
+    const sellerPhoneClean = data.phone ? data.phone.replace(/[^\d]/g, '') : '';
+    const orderTrackUrl = window.getOrderTrackingUrl(data, data.uid, pedidoId);
+    const waFollowupMsg = `Hola, consulto por mi pedido en tu tienda web:\n\n*🛒 Servicio:* ${pedido.plataforma || 'Streaming'}\n*💰 Monto:* ${window.formatStorePrice(Number(pedido.precio || 0))}\n*👤 Cliente:* ${pedido.clienteNombre || 'Cliente'}\n*🔎 Link del pedido:* ${orderTrackUrl}`;
+    const waFollowupUrl = sellerPhoneClean ? `https://wa.me/${sellerPhoneClean}?text=${encodeURIComponent(waFollowupMsg)}` : '#';
+
+    const basePortalUrl = window.getPortalUrl(data, data.uid);
+    const directPortalUrl = pedido.clienteId
+        ? `${basePortalUrl}&client=${encodeURIComponent(pedido.clienteId)}`
+        : (pedido.clienteNumero && pedido.portalCode
+            ? `${basePortalUrl}&tel=${encodeURIComponent(pedido.clienteNumero)}&code=${encodeURIComponent(pedido.portalCode)}`
+            : basePortalUrl);
+
+    const hasSellerImap = (typeof extractMigratedImapMailboxes === 'function')
+        ? extractMigratedImapMailboxes(data).length > 0
+        : (Array.isArray(data.imapMailboxes) && data.imapMailboxes.length > 0) || Boolean(data.imapEmail && data.imapPassword);
+    const codesDirectUrl = window.getCodesUrl(data, data.uid);
+
+    let statusBodyHtml = '';
+    if (isRejected) {
+        statusBodyHtml = `
+            <div style="background:rgba(255,59,48,0.1); border:1px solid rgba(255,59,48,0.35); border-radius:16px; padding:18px; text-align:center; margin-bottom:18px;">
+                <i class='bx bx-x-circle' style="font-size:38px; color:var(--mac-red);"></i>
+                <h4 style="margin:6px 0 6px 0; font-size:17px; color:var(--mac-text-main);">Pago observado por el vendedor</h4>
+                <p style="margin:0 0 14px 0; font-size:13.5px; color:var(--mac-text-secondary);">No pudimos validar este comprobante. Contáctanos por WhatsApp para ayudarte de inmediato.</p>
+                ${sellerPhoneClean ? `<a href="${waFollowupUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary" style="display:inline-flex; align-items:center; gap:7px; width:auto; padding:11px 20px; border-radius:12px; background:#25D366; border:none; text-decoration:none; font-weight:800;"><i class='bx bxl-whatsapp' style="font-size:18px;"></i> Hablar con Soporte</a>` : ''}
+            </div>
+        `;
+    } else if (isDelivered) {
+        const portalCodeVal = String(pedido.portalCode || '').trim();
+        const safeCodeCopy = portalCodeVal.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const platLabelSource = pedido.plataformasEntregadas || pedido.plataforma || '';
+        const platformTargets = window.extractPlatformTargetsFromOrderString(platLabelSource);
+        const anyNeedsCode = platformTargets.some(p => p.needsCode);
+
+        const openPlatformButtonsHtml = platformTargets.map(pt => `
+            <a href="${pt.url}" target="_blank" rel="noopener noreferrer" class="btn-open-official-platform">
+                <i class='bx bx-link-external'></i> Abrir ${escapeStoreUiHtml(pt.label)}
+            </a>
+        `).join('');
+
+        const codesShortcutHtml = (hasSellerImap || anyNeedsCode) && hasSellerImap
+            ? `<a href="${codesDirectUrl}" target="_blank" rel="noopener noreferrer" class="btn-open-official-platform" style="background:rgba(16,185,129,0.12) !important; color:var(--mac-green) !important; border-color:rgba(16,185,129,0.34) !important;">
+                    <i class='bx bx-mobile-landscape'></i> Consultar Código / Enlace
+               </a>`
+            : '';
+
+        statusBodyHtml = `
+            <div class="order-portal-access-box">
+                <div style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; background:rgba(16,185,129,0.16); color:var(--mac-green); font-size:12px; font-weight:800; margin-bottom:8px;">
+                    <i class='bx bxs-check-shield'></i> ¡PEDIDO ENTREGADO!
+                </div>
+                <h3 style="margin:0 0 6px 0; font-size:20px; color:var(--mac-text-main);">Tus accesos ya están activos en tu Portal Web</h3>
+                <p style="margin:0 0 12px 0; font-size:13px; color:var(--mac-text-secondary);">
+                    WhatsApp registrado: <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNumero || '-')}</strong>
+                </p>
+
+                ${portalCodeVal ? `
+                    <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.6px; color:var(--mac-text-secondary);">Tu Código Portal Web</div>
+                    <div class="order-portal-code-pill">
+                        <span class="order-portal-code-text">${escapeStoreUiHtml(portalCodeVal)}</span>
+                        <button type="button" class="action-btn" onclick="window.copyToClipboard('${safeCodeCopy}', 'Código del Portal')"
+                            style="width:auto; margin:0; padding:6px 12px; border-radius:9px; background:var(--mac-blue); color:#fff; border:none; font-size:12px; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
+                            <i class='bx bx-copy'></i> Copiar
+                        </button>
+                    </div>
+                ` : `
+                    <p style="font-size:12.5px; color:var(--mac-text-secondary); margin:8px 0 14px 0;">Ingresa a tu Portal Web con tu WhatsApp y el código enviado a tu chat.</p>
+                `}
+
+                <div style="margin-top: 6px;">
+                    <a href="${directPortalUrl}" class="btn-primary"
+                        style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; max-width:360px; padding:14px 20px; border-radius:14px; background:linear-gradient(135deg, #007AFF 0%, #5856D6 100%); color:#fff; text-decoration:none; font-size:15px; font-weight:800; box-shadow:0 8px 20px rgba(0,122,255,0.28); box-sizing:border-box;">
+                        <i class='bx bx-globe' style="font-size:19px;"></i> Ir a mi Portal Web
+                    </a>
+                </div>
+
+                ${(openPlatformButtonsHtml || codesShortcutHtml) ? `
+                    <div class="platform-direct-links-row">
+                        ${openPlatformButtonsHtml}
+                        ${codesShortcutHtml}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    } else {
+        const waitingHeadline = isWaitingPayment
+            ? 'Esperando confirmación de la pasarela de pago...'
+            : 'Pago recibido · En revisión por el vendedor';
+        const waitingDesc = isWaitingPayment
+            ? 'Apenas se confirme la transacción, esta pantalla se actualizará automáticamente sin recargar.'
+            : 'Estamos validando tu pago para activar tu servicio. Esta pantalla se actualizará en vivo apenas se entregue.';
+
+        statusBodyHtml = `
+            <div style="background:rgba(0,122,255,0.08); border:1px solid rgba(0,122,255,0.26); border-radius:16px; padding:18px; text-align:center; margin-bottom:18px;">
+                <div style="display:inline-flex; align-items:center; gap:7px; padding:5px 12px; border-radius:999px; background:rgba(245,158,11,0.16); color:var(--mac-orange); font-size:12px; font-weight:800; margin-bottom:10px;">
+                    <i class='bx bx-loader-alt bx-spin'></i> EN REVISIÓN EN TIEMPO REAL
+                </div>
+                <h4 style="margin:0 0 6px 0; font-size:17px; color:var(--mac-text-main);">${escapeStoreUiHtml(waitingHeadline)}</h4>
+                <p style="margin:0 0 14px 0; font-size:13px; color:var(--mac-text-secondary); line-height:1.5;">${escapeStoreUiHtml(waitingDesc)}</p>
+                ${sellerPhoneClean ? `
+                    <a href="${waFollowupUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary"
+                        style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:auto; padding:11px 20px; border-radius:12px; background:#25D366; color:#fff; border:none; text-decoration:none; font-size:13.5px; font-weight:800; box-shadow:0 6px 16px rgba(37,211,102,0.28);">
+                        <i class='bx bxl-whatsapp' style="font-size:19px;"></i> Avisar al Vendedor por WhatsApp
+                    </a>
+                ` : ''}
+            </div>
+        `;
+    }
+
+    const safeTrackUrlCopy = orderTrackUrl.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+    container.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <button type="button" class="pdp-back-btn" onclick="window.closePublicOrderTracking()">
+                <i class='bx bx-arrow-back'></i> Volver a la tienda
+            </button>
+            <button type="button" class="pdp-share-top-btn" onclick="window.copyToClipboard('${safeTrackUrlCopy}', 'Enlace de seguimiento')">
+                <i class='bx bx-link'></i> Guardar link del pedido
+            </button>
+        </div>
+
+        <div class="order-track-card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; border-bottom:1px solid var(--mac-border); padding-bottom:14px;">
+                <div>
+                    <span style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.6px; color:var(--mac-text-secondary);">Seguimiento en vivo</span>
+                    <h2 style="margin:3px 0 0 0; font-size:20px; color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.plataforma || 'Pedido de Streaming')}</h2>
+                </div>
+                <span style="font-size:11.5px; font-family:monospace; color:var(--mac-text-secondary); background:var(--mac-bg); padding:5px 10px; border-radius:8px; border:1px solid var(--mac-border);">
+                    ID: ${escapeStoreUiHtml(pedidoId)}
+                </span>
+            </div>
+
+            <!-- Barra de progreso Realizado -> Pagado -> Entregado -->
+            <div class="order-track-stepper">
+                <div class="order-track-step ${step1Class}">
+                    <div class="order-track-dot"><i class='bx ${step1Class === 'is-done' ? 'bx-check' : 'bx-receipt'}'></i></div>
+                    <span class="order-track-label">Realizado</span>
+                </div>
+                <div class="order-track-step ${step2Class}">
+                    <div class="order-track-dot"><i class='bx ${step2Class === 'is-done' ? 'bx-check' : 'bx-credit-card'}'></i></div>
+                    <span class="order-track-label">Pagado</span>
+                </div>
+                <div class="order-track-step ${step3Class}">
+                    <div class="order-track-dot"><i class='bx ${step3Class === 'is-done' ? 'bx-check-double' : 'bx-package'}'></i></div>
+                    <span class="order-track-label">Entregado</span>
+                </div>
+            </div>
+
+            ${statusBodyHtml}
+
+            <!-- Resumen limpio del pedido (sin credenciales sensibles) -->
+            <div style="background:var(--mac-bg); border:1px solid var(--mac-border); border-radius:14px; padding:14px 16px; display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; font-size:13px;">
+                <div>
+                    <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">COMPRADOR</span>
+                    <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNombre || 'Cliente')}</strong>
+                </div>
+                <div>
+                    <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">WHATSAPP</span>
+                    <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNumero || '-')}</strong>
+                </div>
+                <div>
+                    <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">TOTAL</span>
+                    <strong style="color:var(--mac-green);">${window.formatStorePrice(Number(pedido.precio || 0))}</strong>
+                </div>
+                <div>
+                    <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">ESTADO</span>
+                    <strong style="color:${isDelivered ? 'var(--mac-green)' : (isRejected ? 'var(--mac-red)' : 'var(--mac-orange)')};">
+                        ${isDelivered ? 'Entregado' : (isRejected ? 'Observado' : 'En revisión')}
+                    </strong>
+                </div>
+            </div>
+        </div>
+    `;
+};
+
+window.openPublicOrderTracking = (pedidoId, opts = {}) => {
+    const cleanId = String(pedidoId || '').trim();
+    const container = document.getElementById('publicOrderTrackingView');
+    const data = window.publicStoreDataCache;
+    if (!cleanId || !container || !data) return;
+
+    if (typeof window._activeOrderTrackingUnsub === 'function') {
+        window._activeOrderTrackingUnsub();
+        window._activeOrderTrackingUnsub = null;
+    }
+
+    window._currentPdpState = null;
+    window._lastTrackedOrderId = cleanId;
+    setPublicStoreSubView('tracking');
+
+    if (opts.updateUrl !== false) {
+        try {
+            const nextUrl = window.getOrderTrackingUrl(data, data.uid, cleanId);
+            window.history.replaceState({}, '', nextUrl);
+        } catch (_) { }
+    }
+
+    container.innerHTML = `
+        <div class="order-track-card" style="text-align:center; padding:40px 20px;">
+            <i class='bx bx-loader-alt bx-spin' style="font-size:36px; color:var(--mac-blue); margin-bottom:10px;"></i>
+            <p style="margin:0; font-size:14px; color:var(--mac-text-secondary); font-weight:600;">Conectando con el estado de tu pedido en tiempo real...</p>
+        </div>
+    `;
+
+    try {
+        container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (_) { }
+
+    window._activeOrderTrackingUnsub = onSnapshot(
+        doc(db, "pedidos", cleanId),
+        (snap) => {
+            if (!snap.exists()) {
+                window._lastTrackedOrderSnapshot = null;
+                window.renderOrderTrackingSnapshot(cleanId, null);
+                return;
+            }
+            const pedData = snap.data() || {};
+            window._lastTrackedOrderSnapshot = pedData;
+            window.renderOrderTrackingSnapshot(cleanId, pedData);
+        },
+        (err) => {
+            console.error("Error escuchando pedido en tiempo real:", err);
+            container.innerHTML = `
+                <div class="order-track-card" style="text-align:center;">
+                    <p style="color:var(--mac-red); font-weight:700;">No se pudo cargar el seguimiento en tiempo real.</p>
+                    <button type="button" class="btn-secondary" style="width:auto; padding:10px 18px;" onclick="window.closePublicOrderTracking()">Volver a la tienda</button>
+                </div>
+            `;
+        }
+    );
 };
 
 /* ==========================================================================

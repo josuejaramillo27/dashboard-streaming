@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1d1d1f">
-    <link rel="stylesheet" href="style.css?v=37">
+    <link rel="stylesheet" href="style.css?v=38">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -4025,6 +4025,9 @@
             </div>
         </div>
 
+        <!-- Banner discreto de pedido reciente en curso -->
+        <div id="publicStoreActiveOrderBanner" class="store-active-order-banner" style="display: none;"></div>
+
         <!-- 🔥 FILTROS Y BUSCADOR (ORDEN SPOTIFY PERFECTO) -->
         <div id="storeAppFiltersWrapper"
             style="display: none; flex-direction: column; gap: 15px; margin-bottom: 25px; max-width: 1000px; margin-left: auto; margin-right: auto; padding: 0 20px; box-sizing: border-box;">
@@ -4071,6 +4074,12 @@
         </div>
 
         <div id="publicStoreCatalog"></div>
+
+        <!-- VISTA DEDICADA DE DETALLE DEL PRODUCTO (ESTILO KRYPTOMATE, SIN CAJA CONTENEDORA EXTERIOR) -->
+        <div id="publicProductDetailView" class="store-pdp-view" style="display: none;"></div>
+
+        <!-- VISTA DE SEGUIMIENTO DE PEDIDO EN TIEMPO REAL (onSnapshot) -->
+        <div id="publicOrderTrackingView" class="store-order-tracking-view" style="display: none;"></div>
 
         <div class="store-trust-footer" id="publicStoreFooter" style="display: none;">
             <p style="font-size: 12px; color: var(--mac-text-secondary); margin: 20px 0 10px 0; font-weight: 700;">
@@ -4486,82 +4495,100 @@
 
     </div>
 
-    <!-- CHECKOUT P2P MODAL (REDISEÑO RESPONSIVE PC/MÓVIL) -->
+    <!-- CHECKOUT 2 PASOS (SIN LOGIN NI REGISTRO CON GOOGLE, RESPONSIVE PC/MÓVIL) -->
     <div id="checkoutModal" class="modal-overlay" style="display: none; z-index: 100000;">
-        <div class="modal-card" style="max-width: 750px; width: 90%; text-align: left; padding: 25px;">
-            <div
-                style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--mac-border); padding-bottom: 10px; margin-bottom: 20px;">
-                <h3 style="margin: 0; font-size: 18px; color: var(--mac-text-main); white-space: nowrap; flex: 1;"><i
-                        class='bx bx-cart'></i> Finalizar Compra</h3>
-                <button onclick="document.getElementById('checkoutModal').style.display='none'"
-                    style="background: transparent; border: none; font-size: 28px; color: var(--mac-text-secondary); cursor: pointer; padding: 0; margin: 0; line-height: 1; width: 30px; text-align: right;">&times;</button>
+        <div class="modal-card checkout-2step-card">
+            <div class="checkout-2step-header">
+                <h3 style="margin: 0; font-size: 18px; color: var(--mac-text-main); display: flex; align-items: center; gap: 8px; min-width: 0;">
+                    <i class='bx bx-shopping-bag' style="color: var(--mac-blue);"></i> <span>Finalizar Compra</span>
+                </h3>
+                <button type="button" onclick="window.closeCheckoutModal ? window.closeCheckoutModal() : (document.getElementById('checkoutModal').style.display='none')"
+                    style="background: transparent; border: none; font-size: 28px; color: var(--mac-text-secondary); cursor: pointer; padding: 0; margin: 0; line-height: 1; width: 32px; text-align: right; flex-shrink: 0;">&times;</button>
             </div>
 
-            <div style="display: flex; flex-wrap: wrap; gap: 25px;">
-                <!-- COLUMNA IZQUIERDA: Resumen y Pago -->
-                <div style="flex: 1; min-width: 280px; display: flex; flex-direction: column;">
-                    <div
-                        style="background: var(--mac-bg); padding: 15px; border-radius: 12px; margin-bottom: 20px; border: 1px solid var(--mac-border); text-align: center;">
-                        <span
-                            style="font-size: 11px; color: var(--mac-text-secondary); text-transform: uppercase; font-weight: bold;">Resumen
-                            de tu pedido:</span>
-                        <div style="font-size: 18px; font-weight: 800; color: var(--mac-text-main); margin-top: 4px;"
-                            id="checkoutItemName">Producto</div>
-                        <div style="font-size: 22px; font-weight: 900; color: var(--mac-green); margin-top: 4px;"
-                            id="checkoutItemPrice">S/ 0.00</div>
-                    </div>
+            <!-- Resumen compacto del pedido -->
+            <div class="checkout-summary-pill">
+                <div class="checkout-summary-info">
+                    <span class="checkout-summary-kicker">Resumen de tu pedido</span>
+                    <div id="checkoutItemName" class="checkout-summary-title">Producto</div>
+                </div>
+                <div id="checkoutItemPrice" class="checkout-summary-price">S/ 0.00</div>
+            </div>
 
-                    <div id="checkoutRenewalSelectorContainer" class="checkout-renewal-box" style="display: none;"></div>
+            <!-- Stepper de 2 pasos -->
+            <div class="checkout-stepper-bar">
+                <button type="button" id="checkoutStepIndicator1" class="checkout-step-pill active" onclick="window.goToCheckoutStep && window.goToCheckoutStep(1)">
+                    <span class="step-num">1</span> <span>Tus Datos</span>
+                </button>
+                <div class="checkout-step-connector"></div>
+                <button type="button" id="checkoutStepIndicator2" class="checkout-step-pill" onclick="window.goToCheckoutStep && window.goToCheckoutStep(2)">
+                    <span class="step-num">2</span> <span>Pago y Envío</span>
+                </button>
+            </div>
 
-                    <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-blue);"><i
-                            class='bx bx-wallet'></i> 1. Selecciona Método de Pago:</h4>
-                    <!-- AQUÍ ELIMINÉ EL CÓDIGO QUE CORTABA EL DISEÑO -->
-                    <div id="checkoutPaymentMethods" style="display: flex; flex-direction: column; gap: 8px;">
-                        <!-- Dinámico desde JS -->
+            <!-- PASO 1: DATOS DEL COMPRADOR (SIN LOGIN, CON AUTOCOMPLETADO LOCALSTORAGE) -->
+            <div id="checkoutStep1Pane" class="checkout-step-pane">
+                <div id="checkoutSavedProfileBar" class="checkout-saved-profile-bar" style="display: none;">
+                    <div class="saved-profile-text">
+                        <i class='bx bxs-bolt-circle'></i>
+                        <span>Datos recordados de <strong id="checkoutSavedProfileName">Cliente</strong></span>
                     </div>
+                    <button type="button" class="saved-profile-reset-link" onclick="window.clearSavedStoreCustomerProfile()">
+                        Cambiar datos / No soy yo
+                    </button>
                 </div>
 
-                <!-- COLUMNA DERECHA: Confirmación y Envío -->
-                <div
-                    style="flex: 1; min-width: 280px; display: flex; flex-direction: column; justify-content: space-between;">
-                    <div>
-                        <h4 style="margin: 0 0 10px 0; font-size: 13px; color: var(--mac-orange);"><i
-                                class='bx bx-receipt'></i> 2. Llena tus datos y Comprobante:</h4>
+                <div id="checkoutRenewalSelectorContainer" class="checkout-renewal-box" style="display: none;"></div>
 
-                        <!-- NUEVO INPUT PARA EL NOMBRE -->
-                        <div style="margin-bottom: 15px;">
-                            <input type="text" id="checkoutClientName" placeholder="Tu Nombre o Apodo"
-                                style="width: 100%; padding: 14px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box; font-size: 14px;">
-                        </div>
+                <div class="checkout-form-group">
+                    <label for="checkoutClientName"><i class='bx bx-user'></i> Tu Nombre o Apodo</label>
+                    <input type="text" id="checkoutClientName" placeholder="Ej: Carlos Pérez" autocomplete="off">
+                </div>
 
-                        <div id="checkoutEmailContainer"
-                            style="display: none; flex-direction: column; gap: 8px; margin-bottom: 15px;">
-                            <label style="font-size: 12px; font-weight: bold; color: var(--mac-orange);">📩 Correo para
-                                recibir la invitación:</label>
-                            <input type="email" id="checkoutClientEmail" placeholder="Ej: micorreo@gmail.com"
-                                style="width: 100%; padding: 14px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box; font-size: 14px;">
-                        </div>
-                        <div style="display: flex; flex-direction: column; gap: 15px; margin-bottom: 20px;">
-                            <input type="tel" id="checkoutPhone" placeholder="Tu WhatsApp (Ej: +51999888777)"
-                                style="width: 100%; padding: 14px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-bg); color: var(--mac-text-main); box-sizing: border-box; font-size: 14px;">
+                <div class="checkout-form-group">
+                    <label for="checkoutPhone"><i class='bx bxl-whatsapp' style="color: #25D366;"></i> Tu WhatsApp (con código de país)</label>
+                    <input type="tel" id="checkoutPhone" placeholder="Ej: +51999888777" value="+51" autocomplete="off">
+                    <small class="checkout-field-hint">Aquí te llegará la confirmación y podrás entrar a tu Portal Web.</small>
+                </div>
 
-                            <div
-                                style="position: relative; background: var(--mac-bg); padding: 15px; border-radius: 8px; border: 1px solid var(--mac-border);">
-                                <label
-                                    style="font-size: 12px; font-weight: bold; color: var(--mac-text-main); display: block; margin-bottom: 8px;">Sube
-                                    la captura de tu pago:</label>
-                                <input type="file" id="checkoutReceipt" accept="image/*"
-                                    style="width: 100%; font-size: 12px; color: var(--mac-text-main);">
-                                <div id="checkoutOcrStatus" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.45;"></div>
-                            </div>
-                        </div>
+                <div id="checkoutEmailContainer" class="checkout-form-group" style="display: none;">
+                    <label for="checkoutClientEmail" style="color: var(--mac-orange);"><i class='bx bx-envelope'></i> Correo para recibir la invitación</label>
+                    <input type="email" id="checkoutClientEmail" placeholder="Ej: tucorreo@gmail.com" autocomplete="off">
+                </div>
+
+                <button type="button" id="btnCheckoutNextStep" class="btn-primary checkout-next-btn" onclick="window.goToCheckoutStep(2)">
+                    Continuar al Pago <i class='bx bx-right-arrow-alt'></i>
+                </button>
+            </div>
+
+            <!-- PASO 2: MÉTODO DE PAGO + QR / PASARELAS + OCR EN VIVO -->
+            <div id="checkoutStep2Pane" class="checkout-step-pane" style="display: none;">
+                <div class="checkout-customer-recap">
+                    <div id="checkoutStep2CustomerSummary" class="customer-recap-info"></div>
+                    <button type="button" class="customer-recap-edit-btn" onclick="window.goToCheckoutStep(1)">
+                        <i class='bx bx-edit-alt'></i> Editar datos
+                    </button>
+                </div>
+
+                <div class="checkout-step2-grid">
+                    <div class="checkout-step2-col">
+                        <h4 class="checkout-col-heading"><i class='bx bx-wallet'></i> Elige cómo pagar:</h4>
+                        <div id="checkoutPaymentMethods" style="display: flex; flex-direction: column; gap: 8px;"></div>
                     </div>
 
-                    <button id="btnSubmitCheckout" class="btn-primary"
-                        style="width: 100%; padding: 16px; font-size: 15px; background: linear-gradient(135deg, #25D366 0%, #128C7E 100%); border: none; font-weight: 800; box-shadow: 0 8px 20px rgba(37, 211, 102, 0.3);"
-                        onclick="window.submitCheckout()">
-                        Confirmar Pago <i class='bx bx-send'></i>
-                    </button>
+                    <div class="checkout-step2-col">
+                        <div class="checkout-voucher-box">
+                            <label for="checkoutReceipt" class="checkout-voucher-label">
+                                <i class='bx bx-receipt' style="color: var(--mac-orange);"></i> Si pagaste por Yape / Plin / Transferencia, sube tu captura:
+                            </label>
+                            <input type="file" id="checkoutReceipt" accept="image/*" style="width: 100%; font-size: 12.5px; color: var(--mac-text-main);">
+                            <div id="checkoutOcrStatus" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.45;"></div>
+                        </div>
+
+                        <button type="button" id="btnSubmitCheckout" class="btn-primary checkout-confirm-btn" onclick="window.submitCheckout()">
+                            Confirmar Pago y Ver Pedido <i class='bx bx-check-shield'></i>
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -4867,7 +4894,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=50"></script>
+    <script type="module" src="app.js?v=51"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
