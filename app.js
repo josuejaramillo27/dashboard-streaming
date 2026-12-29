@@ -5617,14 +5617,12 @@ window.addToCartConDuracion = (itemId) => {
         cartItem.platform = `${originalItem.platform} (${meses} Meses)`;
     }
 
-    // Agregamos al carrito e invocamos la animación
+    // Agregamos al carrito sin abrir el panel lateral automáticamente
     window.storeCart.push(cartItem);
     document.getElementById('cartBadge').innerText = window.storeCart.length;
     document.getElementById('floatingCartBtn').style.display = 'flex';
-
-    document.getElementById('cartPanelOverlay').classList.add('active');
-    document.getElementById('cartPanel').classList.add('active');
     window.renderCartItems();
+    window.showNotification(`🛒 ${cartItem.platform} añadido al carrito`);
 };
 // CARRITO DE COMPRAS
 window.addToCart = (itemId) => {
@@ -5639,11 +5637,8 @@ window.addToCart = (itemId) => {
     window.storeCart.push(cartItem);
     document.getElementById('cartBadge').innerText = window.storeCart.length;
     document.getElementById('floatingCartBtn').style.display = 'flex';
-
-    // Abre el panel automáticamente como UX Premium
-    document.getElementById('cartPanelOverlay').classList.add('active');
-    document.getElementById('cartPanel').classList.add('active');
     window.renderCartItems();
+    window.showNotification(`🛒 ${cartItem.platform} añadido al carrito`);
 };
 
 window.toggleCartPanel = () => {
@@ -6083,6 +6078,25 @@ const checkPublicStore = async () => {
         const storeView = document.getElementById('publicStoreView');
         storeView.style.display = 'block';
 
+        const initialPedidoId = (urlParams.get('pedido') || urlParams.get('order') || '').trim();
+        if (initialPedidoId) {
+            // Ocultar de inmediato cabecera, filtros, catálogo y footer para evitar destellos antes de cargar el seguimiento
+            ['publicStoreBanner', 'publicStoreHeaderProfile', 'publicStoreActiveOrderBanner', 'storeAppFiltersWrapper', 'dynamicCategoryTitle', 'publicStoreCatalog', 'publicProductDetailView', 'publicStoreFooter'].forEach(hideId => {
+                const el = document.getElementById(hideId);
+                if (el) el.style.display = 'none';
+            });
+            const trackEl = document.getElementById('publicOrderTrackingView');
+            if (trackEl) {
+                trackEl.style.display = 'block';
+                trackEl.innerHTML = `
+                    <div class="order-track-card" style="text-align:center; padding:40px 20px;">
+                        <i class='bx bx-loader-alt bx-spin' style="font-size:36px; color:var(--mac-blue); margin-bottom:10px;"></i>
+                        <p style="margin:0; font-size:14px; color:var(--mac-text-secondary); font-weight:600;">Cargando el estado de tu pedido en tiempo real...</p>
+                    </div>
+                `;
+            }
+        }
+
         try {
             const data = await window.resolveUserByAliasOrUid(storeId);
 
@@ -6099,12 +6113,12 @@ const checkPublicStore = async () => {
             }
 
             document.getElementById('publicStoreName').innerText = data.name || "Distribuidor A.G.C.";
-            // 🪄 NUEVO: Mostramos el check verificado y el Footer SOLO cuando la tienda cargó con éxito
+            // 🪄 NUEVO: Mostramos el check verificado y el Footer SOLO cuando la tienda cargó con éxito (y no estamos en seguimiento exclusivo)
             const verifiedBadge = document.getElementById('publicStoreVerified');
             if (verifiedBadge) verifiedBadge.style.display = 'inline-flex';
 
             const storeFooter = document.getElementById('publicStoreFooter');
-            if (storeFooter) storeFooter.style.display = 'flex';
+            if (storeFooter) storeFooter.style.display = initialPedidoId ? 'none' : 'flex';
 
             const logoEl = document.getElementById('publicStoreLogo');
             if (data.logoUrl) {
@@ -6117,12 +6131,13 @@ const checkPublicStore = async () => {
 
             if (data.bannerUrl) {
                 bannerEl.style.backgroundImage = `url(${data.bannerUrl})`;
-                bannerEl.style.display = 'block';
+                bannerEl.style.display = initialPedidoId ? 'none' : 'block';
                 if (headerProfileEl) headerProfileEl.classList.add('profile-overlap');
             } else {
                 bannerEl.style.display = 'none';
                 if (headerProfileEl) headerProfileEl.classList.remove('profile-overlap');
             }
+            if (headerProfileEl) headerProfileEl.style.display = initialPedidoId ? 'none' : 'block';
 
             // Guardamos la información en memoria caché global para agilizar los filtros instantáneos
             window.publicCatalogCache = data.storeCatalog || [];
@@ -6137,10 +6152,10 @@ const checkPublicStore = async () => {
                     currencyBtn.style.display = 'none';
                 }
             }
-            // Activamos Filtros y Buscador estilo Spotify
+            // Activamos Filtros y Buscador estilo Spotify (solo si no estamos en vista exclusiva de pedido)
             const filtersWrapper = document.getElementById('storeAppFiltersWrapper');
             if (window.publicCatalogCache.length > 0) {
-                if (filtersWrapper) filtersWrapper.style.display = 'flex';
+                if (filtersWrapper) filtersWrapper.style.display = initialPedidoId ? 'none' : 'flex';
             }
 
             const supportBtn = document.getElementById('publicStoreSupportBtn');
@@ -6206,13 +6221,13 @@ const checkPublicStore = async () => {
                 }
             }
 
-            // --- NUEVO: RENDERIZAR ESTADÍSTICAS PÚBLICAS ESTILO TELEGRAM ---
+            // --- NUEVO: RENDERIZAR ESTADÍSTICAS PÚBLICAS ESTILO TELEGRAM (SIN BACKDROP-FILTER INNECESARIO) ---
             const statsContainer = document.getElementById('publicStoreCornerStats');
             if (statsContainer) {
                 const vistas = data.storeViews || 0;
                 const compradores = data.storeSalesCount || 0;
                 statsContainer.innerHTML = `
-                    <div class="store-stats-pill" style="background: var(--mac-surface); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--mac-text-main); font-size: 12px; height: 36px; padding: 0 16px; border-radius: 20px; display: inline-flex; align-items: center; gap: 14px; font-weight: 600; border: 1px solid var(--mac-border); box-shadow: var(--glass-shadow); box-sizing: border-box;">
+                    <div class="store-stats-pill" style="background: var(--mac-surface); color: var(--mac-text-main); font-size: 12px; height: 36px; padding: 0 16px; border-radius: 20px; display: inline-flex; align-items: center; gap: 14px; font-weight: 600; border: 1px solid var(--mac-border); box-shadow: var(--glass-shadow); box-sizing: border-box;">
                         <span style="display:flex; align-items:center; gap:5px; white-space:nowrap;"><i class='bx bx-show' style="color: var(--mac-blue); font-size: 14px;"></i> <span style="font-variant-numeric: tabular-nums;">${vistas}</span> Visitas</span>
                         <span style="display:flex; align-items:center; gap:5px; white-space:nowrap;"><i class='bx bx-shopping-bag' style="color: var(--mac-green); font-size: 14px;"></i> <span style="font-variant-numeric: tabular-nums;">${compradores}</span> Compradores</span>
                     </div>
@@ -13169,7 +13184,7 @@ window.renderPublicCatalog = () => {
 
             const titleSafe = item.platform.replace(/'/g, "\\'").replace(/"/g, '&quot;');
             const descSafe = item.desc ? item.desc.replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/\n/g, '\\n').replace(/\r/g, '') : 'Sin detalles adicionales.';
-            const imgHTML = item.imgUrl ? `<img src="${item.imgUrl}" alt="${item.platform}">` : `<div style="width:100%; height:100%; background:var(--mac-gray); display:flex; align-items:center; justify-content:center;"><i class='bx bx-play-circle' style='font-size:48px; color:var(--mac-text-secondary); opacity:0.3;'></i></div>`;
+            const imgHTML = item.imgUrl ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async">` : `<div style="width:100%; height:100%; background:var(--mac-gray); display:flex; align-items:center; justify-content:center;"><i class='bx bx-play-circle' style='font-size:48px; color:var(--mac-text-secondary); opacity:0.3;'></i></div>`;
 
             // --- INICIO GENERADOR DE PESTAÑAS PÚBLICAS ---
             let tabsData = item.storeTabs || [];
@@ -13652,9 +13667,8 @@ window.addToCartWithOptions = (itemId) => {
     window.storeCart.push(cartItem);
     document.getElementById('cartBadge').innerText = window.storeCart.length;
     document.getElementById('floatingCartBtn').style.display = 'flex';
-    document.getElementById('cartPanelOverlay').classList.add('active');
-    document.getElementById('cartPanel').classList.add('active');
     window.renderCartItems();
+    window.showNotification(`🛒 ${cartItem.platform} añadido al carrito`);
 };
 
 /* =========================================================
@@ -14613,9 +14627,8 @@ window.addToCartWithOptions = (itemId) => {
     window.storeCart.push(cartItem);
     document.getElementById('cartBadge').innerText = window.storeCart.length;
     document.getElementById('floatingCartBtn').style.display = 'flex';
-    document.getElementById('cartPanelOverlay').classList.add('active');
-    document.getElementById('cartPanel').classList.add('active');
     window.renderCartItems();
+    window.showNotification(`🛒 ${cartItem.platform} añadido al carrito`);
 };
 
 window.openProvidersModal = () => {
@@ -15329,7 +15342,7 @@ window.renderCartItems = () => {
         const mapId = `cg_${groupsIdx++}`;
         window._cartGroupKeysMap[mapId] = group.key;
         const imgHTML = item.imgUrl
-            ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}">`
+            ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async">`
             : `<div style="width:65px; height:65px; border-radius:12px; background:var(--mac-gray); display:flex; align-items:center; justify-content:center; border: 1px solid var(--mac-border); flex-shrink: 0;"><i class="bx bx-play-circle" style="color:var(--mac-text-secondary); font-size:24px;"></i></div>`;
 
         const priceDetailText = group.count > 1
@@ -15664,25 +15677,46 @@ window.closeCheckoutModal = () => {
 window._currentPdpState = null;
 
 function setPublicStoreSubView(mode) {
+    const coverBannerEl = document.getElementById('publicStoreBanner');
+    const headerProfileEl = document.getElementById('publicStoreHeaderProfile');
     const filtersEl = document.getElementById('storeAppFiltersWrapper');
     const dynTitleEl = document.getElementById('dynamicCategoryTitle');
     const catalogEl = document.getElementById('publicStoreCatalog');
     const pdpEl = document.getElementById('publicProductDetailView');
     const trackEl = document.getElementById('publicOrderTrackingView');
     const bannerEl = document.getElementById('publicStoreActiveOrderBanner');
+    const footerEl = document.getElementById('publicStoreFooter');
+    const floatingCartEl = document.getElementById('floatingCartBtn');
     const storeViewEl = document.getElementById('publicStoreView');
 
     const isCatalog = mode === 'catalog';
     const isPdp = mode === 'pdp';
     const isTracking = mode === 'tracking';
+    const data = window.publicStoreDataCache;
 
-    if (filtersEl) filtersEl.style.display = (isCatalog && (window.publicCatalogCache || []).length > 0) ? 'flex' : 'none';
+    if (coverBannerEl) {
+        coverBannerEl.style.display = (!isTracking && data?.bannerUrl) ? 'block' : 'none';
+    }
+    if (headerProfileEl) {
+        headerProfileEl.style.display = isTracking ? 'none' : 'block';
+    }
+    if (filtersEl) {
+        filtersEl.style.display = (isCatalog && (window.publicCatalogCache || []).length > 0) ? 'flex' : 'none';
+    }
     if (dynTitleEl) dynTitleEl.style.display = isCatalog ? 'block' : 'none';
     if (catalogEl) catalogEl.style.display = isCatalog ? 'block' : 'none';
     if (pdpEl) pdpEl.style.display = isPdp ? 'block' : 'none';
     if (trackEl) trackEl.style.display = isTracking ? 'block' : 'none';
     if (bannerEl && !isCatalog) bannerEl.style.display = 'none';
+    if (footerEl) {
+        footerEl.style.display = (!isTracking && data) ? 'flex' : 'none';
+    }
+    if (floatingCartEl) {
+        floatingCartEl.style.display = (!isTracking && Array.isArray(window.storeCart) && window.storeCart.length > 0) ? 'flex' : 'none';
+    }
     if (storeViewEl) {
+        storeViewEl.classList.toggle('is-pdp-open', isPdp);
+        storeViewEl.classList.toggle('is-tracking-only', isTracking);
         storeViewEl.style.paddingBottom = isPdp ? '110px' : '50px';
     }
 }
@@ -15885,7 +15919,7 @@ function buildPdpCartItemsList() {
     return out;
 }
 
-window.pdpAddToCart = (openSidebar = true) => {
+window.pdpAddToCart = (openSidebar = false) => {
     const state = window._currentPdpState;
     if (!state) return false;
     const item = (window.publicCatalogCache || []).find(i => i.id === state.itemId);
@@ -15909,6 +15943,9 @@ window.pdpAddToCart = (openSidebar = true) => {
     if (openSidebar) {
         document.getElementById('cartPanelOverlay')?.classList.add('active');
         document.getElementById('cartPanel')?.classList.add('active');
+    } else {
+        const addedLabel = toPush.length > 1 ? `${toPush.length}x ${toPush[0].platform}` : toPush[0].platform;
+        window.showNotification(`🛒 ${addedLabel} añadido al carrito`);
     }
     return true;
 };
@@ -15964,7 +16001,7 @@ window.renderPdpViewContent = () => {
     }
 
     const imgHtml = item.imgUrl
-        ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}">`
+        ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async">`
         : `<i class='bx bx-play-circle' style="font-size: 84px; color: var(--mac-text-secondary); opacity: 0.35;"></i>`;
 
     const rulesDB = data.platformRules || {};
@@ -16015,7 +16052,7 @@ window.renderPdpViewContent = () => {
     } else {
         ctaDesktopHtml = `
             <div class="pdp-cta-group">
-                <button type="button" class="pdp-btn-cart" onclick="window.pdpAddToCart(true)">
+                <button type="button" class="pdp-btn-cart" onclick="window.pdpAddToCart(false)">
                     <i class='bx bx-cart-add' style="font-size:19px;"></i> Agregar al carrito
                 </button>
                 <button type="button" class="pdp-btn-buy" onclick="window.pdpBuyNow()">
@@ -16030,7 +16067,7 @@ window.renderPdpViewContent = () => {
                     <span class="pdp-sticky-price-val">${window.formatStorePrice(totalPrice)}</span>
                 </div>
                 <div class="pdp-sticky-actions">
-                    <button type="button" class="pdp-sticky-cart-btn" onclick="window.pdpAddToCart(true)" title="Agregar al carrito" aria-label="Agregar al carrito">
+                    <button type="button" class="pdp-sticky-cart-btn" onclick="window.pdpAddToCart(false)" title="Agregar al carrito" aria-label="Agregar al carrito">
                         <i class='bx bx-cart-add'></i>
                     </button>
                     <button type="button" class="pdp-sticky-buy-btn" onclick="window.pdpBuyNow()">
@@ -16204,7 +16241,14 @@ window.closePublicOrderTracking = () => {
     } catch (_) { }
 
     setPublicStoreSubView('catalog');
+    const catalogEl = document.getElementById('publicStoreCatalog');
+    if (catalogEl && catalogEl.children.length === 0 && typeof window.renderPublicCatalog === 'function') {
+        window.renderPublicCatalog();
+    }
     window.refreshPublicStoreActiveOrderBanner();
+    try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (_) { }
 };
 
 window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
@@ -16345,8 +16389,16 @@ window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
     }
 
     const safeTrackUrlCopy = orderTrackUrl.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const storeBrandBadgeHtml = data.name
+        ? `<div style="display:flex; align-items:center; justify-content:center; gap:9px; margin-bottom:14px;">
+                ${data.logoUrl ? `<img src="${data.logoUrl}" alt="${escapeStoreUiHtml(data.name)}" decoding="async" style="width:34px; height:34px; border-radius:10px; object-fit:cover; border:1px solid var(--mac-border);">` : ''}
+                <span style="font-size:15px; font-weight:800; color:var(--mac-text-main);">${escapeStoreUiHtml(data.name)}</span>
+                <i class='bx bxs-badge-check' style="color:var(--mac-blue); font-size:17px;"></i>
+           </div>`
+        : '';
 
     container.innerHTML = `
+        ${storeBrandBadgeHtml}
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
             <button type="button" class="pdp-back-btn" onclick="window.closePublicOrderTracking()">
                 <i class='bx bx-arrow-back'></i> Volver a la tienda
@@ -17139,7 +17191,7 @@ window.filterPublicReferences = (platform) => {
     filtered.forEach(r => {
         grid.innerHTML += `
             <div style="background: var(--mac-surface); border-radius: 12px; border: 1px solid var(--mac-border); overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
-                <img src="${r.url}" style="width: 100%; height: 180px; object-fit: cover; border-radius: 12px 12px 0 0; cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.8'" onmouseout="this.style.opacity='1'" onclick="window.viewFullReference('${r.url}')">
+                <img src="${r.url}" loading="lazy" decoding="async" style="width: 100%; height: 180px; object-fit: cover; border-radius: 12px 12px 0 0; cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.8'" onmouseout="this.style.opacity='1'" onclick="window.viewFullReference('${r.url}')">
                 <div style="padding: 15px;">
                     <span style="background: var(--mac-blue); color: white; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">${r.platform}</span>
                     <p style="margin: 10px 0 0 0; font-size: 13px; color: var(--mac-text-main); font-weight: bold;">${r.description}</p>
@@ -20974,7 +21026,8 @@ window.openPortalCodeSelectorModal = async (defaultEmail = '', platName = '', ac
 window.checkPublicCodesView();
 
 /* =========================================================
-   NIEVE SUTIL Y DISCRETA EN LAS 3 VISTAS PÚBLICAS
+   FUEGOS ARTIFICIALES LIGEROS DE AÑO NUEVO EN LAS 3 VISTAS PÚBLICAS
+   (Reemplaza nieve en #publicSnowOverlay / togglePublicSnow)
 ========================================================= */
 (() => {
     const isViewDisplayed = (id) => {
@@ -20991,8 +21044,26 @@ window.checkPublicCodesView();
     const PUBLIC_SNOW_STORAGE_KEY = 'agc_public_snow_paused';
     const PUBLIC_SNOW_VIEWS = ['publicStoreView', 'clientPortalView', 'publicCodesView'];
     const PRIVATE_PANEL_VIEWS = ['appView', 'adminView'];
-    const SNOWFLAKE_COUNT = 20;
-    let _snowParticlesInitialized = false;
+
+    const reducedMotionQuery = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    const prefersReducedMotion = () => Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+
+    let _fwCanvas = null;
+    let _fwCtx = null;
+    let _fwRafId = null;
+    let _fwRunning = false;
+    let _fwWidth = 0;
+    let _fwHeight = 0;
+    let _fwLastTs = 0;
+    let _fwNextLaunchAt = 0;
+    const _rockets = [];
+    const _sparks = [];
+
+    const DARK_COLORS = ['#FFD166', '#FDE68A', '#38BDF8', '#FB7185', '#C084FC', '#34D399'];
+    const LIGHT_COLORS = ['#D97706', '#2563EB', '#E11D48', '#7C3AED', '#059669', '#EA580C'];
 
     window.isPublicSnowPaused = () => {
         try {
@@ -21002,40 +21073,182 @@ window.checkPublicCodesView();
         }
     };
 
-    const ensurePublicSnowParticles = (overlay) => {
-        if (_snowParticlesInitialized || !overlay) return;
-        _snowParticlesInitialized = true;
+    const resizeFireworksCanvas = () => {
+        if (!_fwCanvas || !_fwCtx) return;
+        const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
+        const h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 640);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        _fwWidth = w;
+        _fwHeight = h;
+        _fwCanvas.width = Math.floor(w * dpr);
+        _fwCanvas.height = Math.floor(h * dpr);
+        _fwCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    const ensureFireworksCanvas = (overlay) => {
+        if (!overlay) return null;
+        if (_fwCanvas && overlay.contains(_fwCanvas)) return _fwCanvas;
+
         overlay.innerHTML = '';
-        const frag = document.createDocumentFragment();
+        const canvas = document.createElement('canvas');
+        canvas.className = 'public-fireworks-canvas';
+        canvas.setAttribute('aria-hidden', 'true');
+        canvas.style.pointerEvents = 'none';
+        overlay.appendChild(canvas);
+        _fwCanvas = canvas;
+        _fwCtx = canvas.getContext('2d');
+        resizeFireworksCanvas();
+        return _fwCanvas;
+    };
 
-        for (let i = 0; i < SNOWFLAKE_COUNT; i++) {
-            const flake = document.createElement('span');
-            flake.className = 'public-snowflake';
-            const leftPct = ((i * 100) / SNOWFLAKE_COUNT + ((i * 7) % 5) + 1.5) % 97 + 1.5;
-            const sizePx = 3.2 + ((i * 3) % 4) * 0.85; // 3.2px a 5.75px
-            const durationSec = 14 + ((i * 5) % 10);   // 14s a 23s (caída lenta y elegante)
-            const delaySec = -((i * 3.7) % durationSec);
-            const opacityVal = (0.28 + ((i * 3) % 5) * 0.065).toFixed(2); // 0.28 a 0.54
-            const driftPx = ((i % 2 === 0 ? 1 : -1) * (10 + (i * 3) % 14));
+    const spawnRocket = () => {
+        if (_fwWidth <= 0 || _fwHeight <= 0 || _rockets.length >= 2 || _sparks.length > 65) return;
+        const palette = document.body.classList.contains('dark-mode') ? DARK_COLORS : LIGHT_COLORS;
+        const color = palette[Math.floor(Math.random() * palette.length)];
+        const startX = _fwWidth * (0.14 + Math.random() * 0.72);
+        const targetY = _fwHeight * (0.12 + Math.random() * 0.32);
+        const startY = _fwHeight * (0.78 + Math.random() * 0.16);
+        const vx = (Math.random() - 0.5) * 1.1;
+        const vy = -(5.2 + Math.random() * 1.9);
 
-            flake.style.left = `${leftPct.toFixed(2)}%`;
-            flake.style.width = `${sizePx.toFixed(2)}px`;
-            flake.style.height = `${sizePx.toFixed(2)}px`;
-            flake.style.opacity = opacityVal;
-            flake.style.animationDuration = `${durationSec}s`;
-            flake.style.animationDelay = `${delaySec.toFixed(2)}s`;
-            flake.style.setProperty('--snow-drift', `${driftPx}px`);
-            frag.appendChild(flake);
+        _rockets.push({
+            x: startX,
+            y: startY,
+            prevX: startX,
+            prevY: startY,
+            vx,
+            vy,
+            targetY,
+            color
+        });
+    };
+
+    const explodeRocket = (r) => {
+        const count = _fwWidth <= 768 ? 18 : 24;
+        const baseSpeed = _fwWidth <= 768 ? 1.85 : 2.25;
+        for (let i = 0; i < count; i++) {
+            const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.18;
+            const speed = baseSpeed * (0.55 + Math.random() * 0.75);
+            _sparks.push({
+                x: r.x,
+                y: r.y,
+                prevX: r.x,
+                prevY: r.y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                alpha: 0.88,
+                decay: 0.013 + Math.random() * 0.009,
+                size: 1.5 + Math.random() * 1.1,
+                color: r.color
+            });
         }
-        overlay.appendChild(frag);
+    };
+
+    const stopFireworksLoop = () => {
+        _fwRunning = false;
+        if (_fwRafId !== null) {
+            cancelAnimationFrame(_fwRafId);
+            _fwRafId = null;
+        }
+        _rockets.length = 0;
+        _sparks.length = 0;
+        if (_fwCtx && _fwWidth > 0 && _fwHeight > 0) {
+            _fwCtx.clearRect(0, 0, _fwWidth, _fwHeight);
+        }
+    };
+
+    const stepFireworksFrame = (ts) => {
+        if (!_fwRunning || !_fwCtx) return;
+        if (document.hidden || prefersReducedMotion() || window.isPublicSnowPaused()) {
+            stopFireworksLoop();
+            return;
+        }
+
+        const dt = _fwLastTs ? Math.min(2.2, (ts - _fwLastTs) / 16.67) : 1;
+        _fwLastTs = ts;
+
+        _fwCtx.clearRect(0, 0, _fwWidth, _fwHeight);
+
+        if (ts >= _fwNextLaunchAt) {
+            spawnRocket();
+            _fwNextLaunchAt = ts + 1850 + Math.random() * 1450;
+        }
+
+        for (let i = _rockets.length - 1; i >= 0; i--) {
+            const r = _rockets[i];
+            r.prevX = r.x;
+            r.prevY = r.y;
+            r.x += r.vx * dt;
+            r.y += r.vy * dt;
+            r.vy += 0.055 * dt;
+
+            _fwCtx.save();
+            _fwCtx.globalAlpha = 0.65;
+            _fwCtx.strokeStyle = r.color;
+            _fwCtx.lineWidth = 1.6;
+            _fwCtx.beginPath();
+            _fwCtx.moveTo(r.prevX, r.prevY);
+            _fwCtx.lineTo(r.x, r.y);
+            _fwCtx.stroke();
+            _fwCtx.restore();
+
+            if (r.y <= r.targetY || r.vy >= -0.8) {
+                explodeRocket(r);
+                _rockets.splice(i, 1);
+            }
+        }
+
+        for (let i = _sparks.length - 1; i >= 0; i--) {
+            const p = _sparks[i];
+            p.prevX = p.x;
+            p.prevY = p.y;
+            p.vx *= Math.pow(0.965, dt);
+            p.vy = p.vy * Math.pow(0.965, dt) + 0.036 * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.alpha -= p.decay * dt;
+
+            if (p.alpha <= 0.03) {
+                _sparks.splice(i, 1);
+                continue;
+            }
+
+            _fwCtx.save();
+            _fwCtx.globalAlpha = Math.max(0, p.alpha);
+            _fwCtx.strokeStyle = p.color;
+            _fwCtx.fillStyle = p.color;
+            _fwCtx.lineWidth = p.size;
+            _fwCtx.lineCap = 'round';
+            _fwCtx.beginPath();
+            _fwCtx.moveTo(p.prevX, p.prevY);
+            _fwCtx.lineTo(p.x, p.y);
+            _fwCtx.stroke();
+            _fwCtx.beginPath();
+            _fwCtx.arc(p.x, p.y, p.size * 0.65, 0, Math.PI * 2);
+            _fwCtx.fill();
+            _fwCtx.restore();
+        }
+
+        _fwRafId = requestAnimationFrame(stepFireworksFrame);
+    };
+
+    const startFireworksLoop = () => {
+        if (_fwRunning || !_fwCtx || prefersReducedMotion() || window.isPublicSnowPaused() || document.hidden) return;
+        _fwRunning = true;
+        _fwLastTs = 0;
+        _fwNextLaunchAt = performance.now() + 320;
+        _fwRafId = requestAnimationFrame(stepFireworksFrame);
     };
 
     window.updatePublicSnowButtonsUI = () => {
-        const paused = window.isPublicSnowPaused();
+        const reduced = prefersReducedMotion();
+        const paused = reduced || window.isPublicSnowPaused();
         document.querySelectorAll('.public-snow-toggle-btn').forEach(btn => {
             btn.classList.toggle('is-paused', paused);
             btn.setAttribute('aria-pressed', String(!paused));
-            btn.title = paused ? 'Activar nieve navideña' : 'Pausar nieve navideña';
+            btn.title = reduced
+                ? 'Animación desactivada por preferencia de movimiento reducido'
+                : (paused ? 'Activar fuegos artificiales de Año Nuevo' : 'Pausar fuegos artificiales de Año Nuevo');
         });
     };
 
@@ -21046,27 +21259,55 @@ window.checkPublicCodesView();
 
         const inPrivatePanel = PRIVATE_PANEL_VIEWS.some(id => isViewDisplayed(id));
         const inAllowedPublicView = !inPrivatePanel && PUBLIC_SNOW_VIEWS.some(id => isViewDisplayed(id));
+        const shouldHide = !inAllowedPublicView || prefersReducedMotion() || window.isPublicSnowPaused();
 
-        if (!inAllowedPublicView) {
+        if (shouldHide) {
+            stopFireworksLoop();
+            overlay.classList.toggle('is-paused', window.isPublicSnowPaused() || prefersReducedMotion());
             overlay.style.display = 'none';
             return;
         }
 
-        ensurePublicSnowParticles(overlay);
-        const paused = window.isPublicSnowPaused();
-        overlay.classList.toggle('is-paused', paused);
-        overlay.style.display = paused ? 'none' : 'block';
+        ensureFireworksCanvas(overlay);
+        overlay.classList.remove('is-paused');
+        overlay.style.display = 'block';
+        startFireworksLoop();
     };
 
     window.togglePublicSnow = () => {
+        if (prefersReducedMotion()) {
+            window.showNotification("ℹ️ Las animaciones están desactivadas en la configuración de movimiento reducido de tu dispositivo.");
+            return;
+        }
         const nextPaused = !window.isPublicSnowPaused();
         try {
             localStorage.setItem(PUBLIC_SNOW_STORAGE_KEY, nextPaused ? 'true' : 'false');
-        } catch (_) {}
+        } catch (_) { }
         window.syncPublicSnowVisibility();
     };
 
     const bindPublicViewsObserver = () => {
+        window.addEventListener('resize', () => {
+            if (_fwCanvas && _fwRunning) resizeFireworksCanvas();
+        }, { passive: true });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                stopFireworksLoop();
+            } else {
+                window.syncPublicSnowVisibility();
+            }
+        });
+
+        if (reducedMotionQuery) {
+            const onMotionChange = () => window.syncPublicSnowVisibility();
+            if (typeof reducedMotionQuery.addEventListener === 'function') {
+                reducedMotionQuery.addEventListener('change', onMotionChange);
+            } else if (typeof reducedMotionQuery.addListener === 'function') {
+                reducedMotionQuery.addListener(onMotionChange);
+            }
+        }
+
         window.syncPublicSnowVisibility();
 
         if (typeof MutationObserver !== 'function') return;
@@ -21077,8 +21318,8 @@ window.checkPublicCodesView();
             'appView',
             'adminView',
             'authView',
-            'publicPlanesView',
-            'publicReferencesView'
+            'planesPublicView',
+            'publicReferencesSection'
         ];
         const observer = new MutationObserver(() => {
             window.syncPublicSnowVisibility();
