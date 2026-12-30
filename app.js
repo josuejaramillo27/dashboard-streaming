@@ -16557,7 +16557,7 @@ window.updateProviderDropdown = () => {
 
         container.innerHTML += `
             <div style="position:relative; width: 100%;">
-                <input type="text" class="dyn-prov-input" data-platform="${plat}" list="provList_${safePlatId}" placeholder="Prov. de ${plat}..." value="${prevValue}" autocomplete="off" data-lpignore="true" oninput="window.onDynamicProviderSelected(this)" style="width: 100%; padding: 13px; border-radius: 8px; border: 1px solid var(--mac-border); background: var(--mac-surface); color: var(--mac-text-main); font-size: 14px; box-sizing: border-box; outline: none; height: 46px;">
+                <input type="text" class="dyn-prov-input" data-platform="${plat}" list="provList_${safePlatId}" placeholder="Prov. de ${plat}..." value="${prevValue}" autocomplete="off" data-lpignore="true" oninput="window.onDynamicProviderSelected(this)">
                 <datalist id="provList_${safePlatId}">
                     ${optionsHtml}
                 </datalist>
@@ -17332,7 +17332,7 @@ window.requestAccessCode = async (masterEmail, appToken, accessLevel, targetEmai
                 Se escaneará la bandeja maestra en busca de este correo/alias:<br>
                 <span style="font-size: 11px; color: var(--mac-orange);">* Puedes editarlo si usas un correo redireccionado.</span>
             </p>
-            <input id="swal-search-input" class="swal2-input" value="${defaultSearchTerm}" placeholder="Ej: cuenta@dominio.com" style="width: 85%; max-width: 100%; box-sizing: border-box; margin: 0 auto; display: block; font-size: 15px;">
+            <input id="swal-search-input" class="swal2-input" value="${defaultSearchTerm}" placeholder="Ej: cuenta@dominio.com" style="width: 100%; max-width: 100%; box-sizing: border-box; margin: 0 auto; display: block; font-size: 15px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">
         `,
         focusConfirm: false,
         showCancelButton: true,
