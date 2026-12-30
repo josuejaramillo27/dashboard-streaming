@@ -1,10 +1,11 @@
 // sw.js - Service Worker Mejorado con Network-First y Exclusión de Autenticación
-const CACHE_NAME = 'agc-cache-v51';
+const CACHE_NAME = 'agc-cache-v52';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
     './style.css',
     './app.js',
+    './ocr-comprobantes.js',
     './guile-stance.gif'
 ];
 

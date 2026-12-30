@@ -653,8 +653,7 @@ body.logged-in #appView {
 }
 
 .sidebar-nav-footer {
-    margin-top: auto;
-    padding-top: 4px;
+    padding-top: 2px;
 }
 
 .sidebar-group-label {
@@ -1183,9 +1182,7 @@ body.dark-mode .btn-news-shiny {
 }
 
 /* --- 4.3 Formularios, Inputs Estandarizados (44px–46px) & Spotlight Search --- */
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-select,
-.select-box {
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, .select-box) {
     height: var(--control-height);
     min-height: 44px;
     padding: 0 14px;
@@ -1233,10 +1230,7 @@ select option {
     color: var(--mac-text-main);
 }
 
-input:not([type="checkbox"]):not([type="radio"]):focus,
-select:focus,
-textarea:focus,
-.select-box:focus {
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea, .select-box):focus {
     border-color: var(--mac-blue);
     background-color: var(--mac-surface-elevated);
     box-shadow: 0 0 0 3px rgba(0, 102, 255, 0.16);
@@ -1445,13 +1439,125 @@ textarea::placeholder {
 .expandable-search input:not(:placeholder-shown) {
     width: 370px;
     max-width: 100%;
-    padding-left: 40px;
+    padding-left: 42px;
     border-radius: var(--control-radius);
     cursor: text;
     color: var(--mac-text-main);
     background-color: var(--mac-surface-elevated);
     border-color: var(--mac-blue);
     box-shadow: 0 0 0 3px rgba(0, 102, 255, 0.16);
+}
+
+/* Filtros por plataforma en Inventario (#inventoryPlatformFilters) */
+.inventory-platform-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px 0;
+    width: 100%;
+}
+
+.inv-plat-chip {
+    min-height: 34px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    background: var(--mac-surface);
+    color: var(--mac-text-secondary);
+    border: 1.5px solid var(--mac-border);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.inv-plat-chip:hover {
+    border-color: var(--mac-blue);
+    color: var(--mac-text-main);
+}
+
+.inv-plat-chip.active {
+    background: var(--mac-blue);
+    color: #FFFFFF;
+    border-color: var(--mac-blue);
+    box-shadow: 0 4px 12px rgba(0, 102, 255, 0.25);
+}
+
+.inv-plat-chip .inv-plat-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    background: var(--mac-gray);
+    color: currentColor;
+}
+
+.inv-plat-chip.active .inv-plat-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+}
+
+/* Fallback visual limpio cuando falla la URL de una imagen */
+.img-fallback-box {
+    width: 100%;
+    height: 100%;
+    min-height: 120px;
+    background: linear-gradient(145deg, var(--mac-input-bg), var(--mac-gray));
+    color: var(--mac-text-secondary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 14px;
+    text-align: center;
+}
+
+.img-fallback-box i {
+    font-size: 38px;
+    margin: 0;
+    color: var(--mac-blue);
+    opacity: 0.72;
+}
+
+.img-fallback-box span {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--mac-text-secondary);
+    line-height: 1.25;
+}
+
+.img-fallback-box.is-thumb {
+    width: 62px;
+    height: 62px;
+    min-height: 62px;
+    padding: 6px;
+    border-radius: 12px;
+    border: 1px solid var(--mac-border);
+    flex-shrink: 0;
+}
+
+.img-fallback-box.is-thumb i {
+    font-size: 22px;
+}
+
+.img-fallback-box.is-thumb span {
+    display: none;
+}
+
+.img-fallback-box.is-ref {
+    height: 180px;
+    border-radius: 12px 12px 0 0;
 }
 
 .expandable-search input:focus::placeholder {
@@ -6382,6 +6488,155 @@ body.dark-mode .vip-section-kicker { color: #CBD5E1; }
     font-weight: 900;
 }
 
+/* --- 6.9 Tarjetas de Entregas Verificadas Anonimizadas (#publicReferencesSection) --- */
+.verified-delivery-card {
+    background: var(--mac-surface);
+    border: 1px solid var(--mac-border);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: var(--glass-shadow);
+    text-align: left;
+    min-width: 0;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.verified-delivery-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(16, 185, 129, 0.45);
+}
+
+.vd-card-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.vd-badges-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.vd-plat-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 7px;
+    background: rgba(0, 102, 255, 0.12);
+    border: 1px solid rgba(0, 102, 255, 0.28);
+    color: var(--mac-blue);
+    font-size: 11.5px;
+    font-weight: 800;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vd-type-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.vd-type-badge.is-compra {
+    background: rgba(16, 185, 129, 0.14);
+    color: var(--mac-green);
+    border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.vd-type-badge.is-renovacion {
+    background: rgba(79, 70, 229, 0.14);
+    color: var(--mac-indigo);
+    border: 1px solid rgba(79, 70, 229, 0.32);
+}
+
+body.dark-mode .vd-type-badge.is-renovacion {
+    color: #A5B4FC;
+    border-color: rgba(165, 180, 252, 0.35);
+}
+
+.vd-verified-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 800;
+    color: var(--mac-green);
+    white-space: nowrap;
+}
+
+.vd-verified-pill .bx {
+    margin: 0;
+    font-size: 15px;
+}
+
+.vd-meta-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 10px 11px;
+    border-radius: 12px;
+    background: var(--mac-input-bg);
+    border: 1px solid var(--mac-border);
+}
+
+.vd-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+}
+
+.vd-meta-label {
+    color: var(--mac-text-secondary);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.vd-meta-label .bx {
+    margin: 0;
+    font-size: 14px;
+    color: var(--mac-blue);
+}
+
+.vd-meta-val {
+    color: var(--mac-text-main);
+    font-weight: 800;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.vd-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--mac-border);
+    font-size: 11px;
+    color: var(--mac-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
 /* ==========================================================================
    7. MEDIA QUERIES RESPONSIVE (ESCRITORIO > 768px & MÓVIL <= 768px)
    ========================================================================== */
@@ -6996,6 +7251,22 @@ body.dark-mode .vip-section-kicker { color: #CBD5E1; }
 
     .master-card-actions {
         justify-content: flex-start;
+    }
+
+    .inventory-platform-filters {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 4px;
+    }
+
+    .inventory-platform-filters::-webkit-scrollbar {
+        display: none;
+    }
+
+    .inv-plat-chip {
+        flex: 0 0 auto;
     }
 
     #inventoryModal .modal-card > div:nth-child(2),

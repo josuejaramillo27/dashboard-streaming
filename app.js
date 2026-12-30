@@ -3,7 +3,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, se
 import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch, increment, onSnapshot } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-storage.js";
 import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-messaging.js";
-import { analizarComprobantePago } from "./ocr-comprobantes.js?v=2";
+import { analizarComprobantePago } from "./ocr-comprobantes.js?v=3";
 
 const firebaseConfig = {
     apiKey: "AIzaSyAUKSeBHdB9An-01RdHx_vYg8yq3UY-bzw",
@@ -31,6 +31,198 @@ let globalCurrency = "S/";
 let lastVisibleDoc = null;
 let editingNewsId = null;
 let editingNewsOldImg = null;
+window.currentInventoryPlatformFilter = window.currentInventoryPlatformFilter || 'ALL';
+
+/* ==========================================================================
+   HELPERS GLOBALES: FALLBACK DE LOGOS/IMÁGENES, COMPRESIÓN WEBP/JPEG Y EVIDENCIAS ANONIMIZADAS
+   ========================================================================== */
+window.attachLogoFallback = (imgEl) => {
+    if (!imgEl) return;
+    imgEl.onerror = function () {
+        this.onerror = null;
+        this.src = 'AGC.png';
+    };
+};
+
+window.handleStoreImageError = (imgEl, variant = 'card') => {
+    if (!imgEl) return;
+    imgEl.onerror = null;
+    const parent = imgEl.parentElement;
+    if (!parent) {
+        imgEl.style.display = 'none';
+        return;
+    }
+    const fallback = document.createElement('div');
+    if (variant === 'thumb') {
+        fallback.className = 'img-fallback-box is-thumb';
+        fallback.innerHTML = `<i class='bx bx-play-circle'></i>`;
+    } else if (variant === 'ref') {
+        fallback.className = 'img-fallback-box is-ref';
+        fallback.innerHTML = `<i class='bx bx-check-shield'></i><span>Imagen de referencia</span>`;
+    } else {
+        fallback.className = 'img-fallback-box';
+        fallback.innerHTML = `<i class='bx bx-play-circle'></i><span>Vista previa no disponible</span>`;
+    }
+    imgEl.replaceWith(fallback);
+};
+
+async function compressImageFile(file, { maxWidth = 900, quality = 0.78 } = {}) {
+    if (!file || !(file instanceof Blob)) return file;
+    const mime = String(file.type || '').toLowerCase();
+    if (mime && (!mime.startsWith('image/') || mime === 'image/svg+xml' || mime === 'image/gif')) {
+        return file;
+    }
+    if (typeof document === 'undefined') return file;
+
+    return new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+
+        const cleanupAndResolve = (resultFile) => {
+            try { URL.revokeObjectURL(objectUrl); } catch (_) { }
+            resolve(resultFile || file);
+        };
+
+        img.onload = () => {
+            try {
+                const origW = img.naturalWidth || img.width || 0;
+                const origH = img.naturalHeight || img.height || 0;
+                if (!origW || !origH) return cleanupAndResolve(file);
+
+                const limitW = Math.max(64, Number(maxWidth) || 900);
+                const q = Math.min(0.95, Math.max(0.4, Number(quality) || 0.78));
+                let targetW = origW;
+                let targetH = origH;
+
+                if (origW > limitW) {
+                    targetW = limitW;
+                    targetH = Math.max(1, Math.round((origH * limitW) / origW));
+                }
+
+                const canvas = document.createElement('canvas');
+                canvas.width = targetW;
+                canvas.height = targetH;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return cleanupAndResolve(file);
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                ctx.drawImage(img, 0, 0, targetW, targetH);
+
+                const baseName = String(file.name || 'imagen')
+                    .replace(/\.[^/.]+$/, '')
+                    .replace(/[^A-Za-z0-9_-]/g, '_') || 'imagen';
+
+                const buildCompressedFile = (blob, ext, outMime) => {
+                    if (!blob || !blob.size) return cleanupAndResolve(file);
+                    // Si la imagen original no requería redimensión y ya pesaba menos que el blob, conservar original
+                    if (origW <= limitW && file.size > 0 && blob.size >= file.size) {
+                        return cleanupAndResolve(file);
+                    }
+                    try {
+                        const outFile = new File([blob], `${baseName}.${ext}`, {
+                            type: outMime,
+                            lastModified: Date.now()
+                        });
+                        return cleanupAndResolve(outFile);
+                    } catch (_) {
+                        blob.name = `${baseName}.${ext}`;
+                        return cleanupAndResolve(blob);
+                    }
+                };
+
+                canvas.toBlob((webpBlob) => {
+                    if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+                        buildCompressedFile(webpBlob, 'webp', 'image/webp');
+                    } else {
+                        // Fallback JPEG si el navegador no soporta codificación WebP en Canvas
+                        ctx.globalCompositeOperation = 'destination-over';
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, targetW, targetH);
+                        ctx.globalCompositeOperation = 'source-over';
+                        canvas.toBlob((jpegBlob) => {
+                            if (jpegBlob && jpegBlob.size > 0) {
+                                buildCompressedFile(jpegBlob, 'jpg', 'image/jpeg');
+                            } else {
+                                cleanupAndResolve(file);
+                            }
+                        }, 'image/jpeg', q);
+                    }
+                }, 'image/webp', q);
+            } catch (_) {
+                cleanupAndResolve(file);
+            }
+        };
+
+        img.onerror = () => cleanupAndResolve(file);
+        img.src = objectUrl;
+    });
+}
+window.compressImageFile = compressImageFile;
+
+function maskVerifiedClientName(rawName) {
+    const clean = String(rawName || '').trim().replace(/\s+/g, ' ');
+    const firstWord = (clean.split(' ')[0] || 'Cliente').replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/g, '') || 'Cliente';
+    if (firstWord.length <= 2) return `${firstWord.charAt(0)}**`;
+    return `${firstWord.slice(0, 3)}**`;
+}
+
+function maskVerifiedClientPhone(rawPhone) {
+    const digits = String(rawPhone || '').replace(/\D/g, '');
+    if (!digits) return '+51 *** *** ***';
+    const last3 = digits.slice(-3).padStart(3, '*');
+    const knownCodes = ['593', '591', '595', '598', '506', '507', '502', '503', '504', '505', '51', '52', '54', '56', '57', '58', '34', '1'];
+    let cc = '51';
+    if (digits.length > 9) {
+        const matched = knownCodes.find(code => digits.startsWith(code) && (digits.length - code.length) >= 7);
+        cc = matched || digits.slice(0, Math.min(3, digits.length - 9));
+    }
+    return `+${cc} *** *** ${last3}`;
+}
+
+function maskVerifiedPortalCode(rawCode) {
+    const clean = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!clean || clean === 'NA') return 'A**C';
+    if (clean.length === 1) return `${clean}**`;
+    if (clean.length === 2) return `${clean[0]}**${clean[1]}`;
+    return `${clean[0]}${'*'.repeat(Math.max(2, clean.length - 2))}${clean[clean.length - 1]}`;
+}
+
+window.recordVerifiedDelivery = async ({ pedidoId, vendedorId, plataforma, tipo = 'Compra', nombre = '', telefono = '', codigo = '', fecha = '' } = {}) => {
+    const cleanSeller = String(vendedorId || currentUser?.uid || '').trim();
+    if (!cleanSeller) return null;
+    const rawPlat = String(plataforma || 'Streaming').trim() || 'Streaming';
+    const basePlats = [...new Set(
+        rawPlat.split(/[+,]/).map(p => p.replace(/\s*\(\d+\)\s*$/, '').trim()).filter(Boolean)
+    )];
+    const cleanId = pedidoId ? `ev_${String(pedidoId).replace(/[^A-Za-z0-9_-]/g, '')}` : `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const record = {
+        id: cleanId,
+        vendedorId: cleanSeller,
+        plataforma: basePlats.join(', ') || rawPlat,
+        platforms: basePlats.length > 0 ? basePlats : [rawPlat],
+        tipo: String(tipo || '').toLowerCase().includes('renov') ? 'Renovación' : 'Compra',
+        fecha: fecha || new Date().toISOString(),
+        nombreMask: maskVerifiedClientName(nombre),
+        telefonoMask: maskVerifiedClientPhone(telefono),
+        codigoMask: maskVerifiedPortalCode(codigo)
+    };
+
+    try {
+        await setDoc(doc(db, "entregasVerificadas", cleanId), record);
+    } catch (_) { }
+
+    try {
+        if (currentUser && currentUser.uid === cleanSeller && currentUserData) {
+            const existing = Array.isArray(currentUserData.entregasVerificadas) ? currentUserData.entregasVerificadas : [];
+            const deduped = [record, ...existing.filter(e => e && e.id !== cleanId)].slice(0, 80);
+            await updateDoc(doc(db, "users", cleanSeller), { entregasVerificadas: deduped });
+            currentUserData.entregasVerificadas = deduped;
+        }
+    } catch (errEv) {
+        console.warn("No se pudo sincronizar entregasVerificadas en perfil:", errEv);
+    }
+    return record;
+};
 
 const macPalette = ['#FF2D55', '#5856D6', '#FF9500', '#34C759', '#007AFF', '#AF52DE', '#FF3B30', '#FFCC00', '#5AC8FA'];
 const getCurrencyForCountry = (country) => {
@@ -1051,10 +1243,20 @@ onAuthStateChanged(auth, async (user) => {
                     planBadgeSide.style.display = 'none';
                 }
 
-                // Inyección del logo
+                // Inyección del logo con fallback seguro a AGC.png
                 if (currentUserData.logoUrl) {
-                    if (document.getElementById('brandLogoSidebar')) { document.getElementById('brandLogoSidebar').src = currentUserData.logoUrl; document.getElementById('brandLogoSidebar').style.display = 'block'; }
-                    if (document.getElementById('mobileBrandLogo')) { document.getElementById('mobileBrandLogo').src = currentUserData.logoUrl; document.getElementById('mobileBrandLogo').style.display = 'block'; }
+                    const sideLogoEl = document.getElementById('brandLogoSidebar');
+                    if (sideLogoEl) {
+                        window.attachLogoFallback(sideLogoEl);
+                        sideLogoEl.src = currentUserData.logoUrl;
+                        sideLogoEl.style.display = 'block';
+                    }
+                    const mobLogoEl = document.getElementById('mobileBrandLogo');
+                    if (mobLogoEl) {
+                        window.attachLogoFallback(mobLogoEl);
+                        mobLogoEl.src = currentUserData.logoUrl;
+                        mobLogoEl.style.display = 'block';
+                    }
                 }
 
                 if (document.getElementById('clientCost')) document.getElementById('clientCost').placeholder = `Costo Proveedor (${globalCurrency})`;
@@ -2104,18 +2306,18 @@ window.saveProfile = async (triggerBtn = null) => {
         let logoUrl = currentUserData.logoUrl || null;
         const fileInput = document.getElementById('editLogoUpload');
         if (fileInput && fileInput.files.length > 0) {
-            const file = fileInput.files[0];
+            const compressedLogo = await compressImageFile(fileInput.files[0], { maxWidth: 512, quality: 0.78 });
             const storageRef = ref(storage, `logos/${currentUser.uid}`);
-            await uploadBytes(storageRef, file);
+            await uploadBytes(storageRef, compressedLogo);
             logoUrl = await getDownloadURL(storageRef);
         }
 
         let bannerUrl = currentUserData.bannerUrl || null;
         const bannerInput = document.getElementById('editBannerUpload');
         if (bannerInput && bannerInput.files.length > 0) {
-            const fileBanner = bannerInput.files[0];
+            const compressedBanner = await compressImageFile(bannerInput.files[0], { maxWidth: 1280, quality: 0.78 });
             const storageRefBanner = ref(storage, `banners/${currentUser.uid}`);
-            await uploadBytes(storageRefBanner, fileBanner);
+            await uploadBytes(storageRefBanner, compressedBanner);
             bannerUrl = await getDownloadURL(storageRefBanner);
         }
 
@@ -2137,8 +2339,9 @@ window.saveProfile = async (triggerBtn = null) => {
             let finalQrUrl = m.qrUrl || '';
 
             if (m.fileObj) {
+                const compressedQr = await compressImageFile(m.fileObj, { maxWidth: 512, quality: 0.78 });
                 const storageRefQR = ref(storage, `qrs/${currentUser.uid}_qr_${Date.now()}_${i}`);
-                await uploadBytes(storageRefQR, m.fileObj);
+                await uploadBytes(storageRefQR, compressedQr);
                 finalQrUrl = await getDownloadURL(storageRefQR);
             }
 
@@ -2328,10 +2531,10 @@ window.saveProfile = async (triggerBtn = null) => {
         if (mobileBrand) mobileBrand.innerText = name || 'Mi Panel';
 
         const logoSidebar = document.getElementById('brandLogoSidebar');
-        if (logoSidebar && logoUrl) { logoSidebar.src = logoUrl; logoSidebar.style.display = 'block'; }
+        if (logoSidebar && logoUrl) { window.attachLogoFallback(logoSidebar); logoSidebar.src = logoUrl; logoSidebar.style.display = 'block'; }
 
         const mobileLogo = document.getElementById('mobileBrandLogo');
-        if (mobileLogo && logoUrl) { mobileLogo.src = logoUrl; mobileLogo.style.display = 'block'; }
+        if (mobileLogo && logoUrl) { window.attachLogoFallback(mobileLogo); mobileLogo.src = logoUrl; mobileLogo.style.display = 'block'; }
 
         const costInput = document.getElementById('clientCost');
         if (costInput) costInput.placeholder = `Costo Proveedor (${globalCurrency})`;
@@ -4241,7 +4444,7 @@ window.togglePlatformDropdown = (event) => {
 document.addEventListener('click', (e) => {
     // Cierra el menú de Plataformas si se hace clic fuera
     const chkDrop = document.getElementById('checkboxDropdown');
-    if (chkDrop && !chkDrop.contains(e.target) && e.target.id !== 'selectBox') {
+    if (chkDrop && !chkDrop.contains(e.target) && !e.target.closest?.('#selectBox')) {
         chkDrop.classList.remove('show');
     }
 
@@ -4251,7 +4454,6 @@ document.addEventListener('click', (e) => {
         setDrop.classList.remove('show');
     }
 });
-document.addEventListener('click', (e) => { if (!document.getElementById('checkboxDropdown').contains(e.target) && e.target.id !== 'selectBox') document.getElementById('checkboxDropdown').classList.remove('show'); });
 document.querySelectorAll('#checkboxDropdown input').forEach(cb => { cb.addEventListener('change', () => { const checked = Array.from(document.querySelectorAll('#checkboxDropdown input:checked')).map(c => c.value); const el = document.getElementById('selectText'); if (checked.length) { el.textContent = checked.join(', '); el.classList.add('has-selection'); } else { el.textContent = 'Plataforma(s)...'; el.classList.remove('has-selection'); } }); });
 
 window.toggleStats = (forceUpdate = false) => {
@@ -5319,8 +5521,9 @@ window.addStoreItem = async () => {
         let imgUrl = "";
 
         if (file) {
-            const storageRef = ref(storage, `store_images/${currentUser.uid}_${Date.now()}_${file.name}`);
-            const snapshot = await uploadBytes(storageRef, file);
+            const compressedProd = await compressImageFile(file, { maxWidth: 900, quality: 0.78 });
+            const storageRef = ref(storage, `store_images/${currentUser.uid}_${Date.now()}_${compressedProd.name}`);
+            const snapshot = await uploadBytes(storageRef, compressedProd);
             imgUrl = await getDownloadURL(snapshot.ref);
         }
         const autoDeliver = document.getElementById('storeAutoDeliver') ? document.getElementById('storeAutoDeliver').checked : false;
@@ -5494,8 +5697,9 @@ window.saveEditedProduct = async () => {
     try {
         let newImgUrl = catalog[index].imgUrl || "";
         if (fileInput && fileInput.files.length > 0) {
-            const storageRef = ref(storage, `store_images/${currentUser.uid}_${Date.now()}_${fileInput.files[0].name}`);
-            const snapshot = await uploadBytes(storageRef, fileInput.files[0]);
+            const compressedEditProd = await compressImageFile(fileInput.files[0], { maxWidth: 900, quality: 0.78 });
+            const storageRef = ref(storage, `store_images/${currentUser.uid}_${Date.now()}_${compressedEditProd.name}`);
+            const snapshot = await uploadBytes(storageRef, compressedEditProd);
             newImgUrl = await getDownloadURL(snapshot.ref);
         }
 
@@ -6121,7 +6325,8 @@ const checkPublicStore = async () => {
             if (storeFooter) storeFooter.style.display = initialPedidoId ? 'none' : 'flex';
 
             const logoEl = document.getElementById('publicStoreLogo');
-            if (data.logoUrl) {
+            if (logoEl && data.logoUrl) {
+                window.attachLogoFallback(logoEl);
                 logoEl.src = data.logoUrl;
                 logoEl.style.display = 'block';
             }
@@ -6164,15 +6369,34 @@ const checkPublicStore = async () => {
                 supportBtn.href = `https://wa.me/${numLimpio}?text=${encodeURIComponent('¡Hola! Estoy visitando tu catálogo virtual y me gustaría hacerte una consulta.')}`;
                 supportBtn.style.display = 'inline-flex';
             }
-            // Activamos el botón de Referencias si el usuario subió alguna
+            // Activamos el botón de Referencias si hay capturas subidas o entregas verificadas automáticas
             const refBtn = document.getElementById('publicStoreReferencesBtn');
+            const hasManualRefs = Array.isArray(data.storeReferences) && data.storeReferences.length > 0;
+            const hasEmbeddedVerified = Array.isArray(data.entregasVerificadas) && data.entregasVerificadas.length > 0;
+            window.publicVerifiedDeliveriesCache = Array.isArray(data.entregasVerificadas) ? [...data.entregasVerificadas] : [];
             if (refBtn) {
-                if (data.storeReferences && data.storeReferences.length > 0) {
-                    refBtn.style.display = 'inline-flex';
-                } else {
-                    refBtn.style.display = 'none'; // Se oculta si no hay referencias
-                }
+                refBtn.style.display = (hasManualRefs || hasEmbeddedVerified) ? 'inline-flex' : 'none';
             }
+            // Sincronizar también la colección pública entregasVerificadas en segundo plano
+            (async () => {
+                try {
+                    const qEv = query(collection(db, "entregasVerificadas"), where("vendedorId", "==", data.uid), limit(80));
+                    const snapEv = await getDocs(qEv);
+                    if (!snapEv.empty) {
+                        const mapById = new Map();
+                        (window.publicVerifiedDeliveriesCache || []).forEach(e => { if (e && e.id) mapById.set(e.id, e); });
+                        snapEv.docs.forEach(d => {
+                            const ev = { id: d.id, ...d.data() };
+                            mapById.set(ev.id, ev);
+                        });
+                        window.publicVerifiedDeliveriesCache = Array.from(mapById.values())
+                            .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+                        if (refBtn && window.publicVerifiedDeliveriesCache.length > 0) {
+                            refBtn.style.display = 'inline-flex';
+                        }
+                    }
+                } catch (_) { }
+            })();
             // 🔥 Cuando el catálogo carga con éxito, movemos todo hacia arriba sin forzar paddingTop fijo
             const storeViewEl = document.getElementById('publicStoreView');
             if (storeViewEl) {
@@ -7694,8 +7918,9 @@ window.submitCheckout = async () => {
         const data = window.publicStoreDataCache || portalStoreData;
         const vendedorId = data.uid;
 
-        const storageRef = ref(storage, `comprobantes/${vendedorId}_${Date.now()}_${file.name}`);
-        await uploadBytes(storageRef, file);
+        const compressedReceipt = await compressImageFile(file, { maxWidth: 900, quality: 0.78 });
+        const storageRef = ref(storage, `comprobantes/${vendedorId}_${Date.now()}_${compressedReceipt.name}`);
+        await uploadBytes(storageRef, compressedReceipt);
         const comprobanteUrl = await getDownloadURL(storageRef);
 
         // -- REVERSE LOOKUP Y DETALLE POR ÍTEM --
@@ -7842,7 +8067,37 @@ window.submitCheckout = async () => {
             }
         });
 
-    } catch (error) { window.showNotification("Error: " + error.message); }
+    } catch (error) {
+        const errCode = String(error?.code || '').toLowerCase();
+        const errMsg = String(error?.message || '');
+        if (errCode.includes('storage/quota-exceeded') || /quota[\s_-]*exceeded/i.test(errMsg)) {
+            const dataTiendaErr = window.publicStoreDataCache || portalStoreData || {};
+            const vendedorNumErr = dataTiendaErr.phone ? String(dataTiendaErr.phone).replace(/[^\d]/g, '') : '';
+            const prodLabelErr = currentCheckoutItem?.platform || 'mi pedido';
+            const totalLblErr = currentCheckoutItem ? window.formatStorePrice(currentCheckoutItem.price) : '';
+            const wsQuotaText = `Hola, acabo de realizar el pago de *${prodLabelErr}* (${totalLblErr}) a nombre de *${name}*, pero el almacenamiento de comprobantes está lleno. Te adjunto mi captura de pago por aquí para validar mi entrega.`;
+            const waQuotaUrl = vendedorNumErr ? `https://wa.me/${vendedorNumErr}?text=${encodeURIComponent(wsQuotaText)}` : '';
+
+            window.showNotification("⚠️ Almacenamiento temporal lleno. Envía tu comprobante directo por WhatsApp.");
+            Swal.fire({
+                icon: 'warning',
+                title: 'Envía tu comprobante por WhatsApp',
+                html: `<p style="font-size:14px; color:var(--mac-text-secondary); line-height:1.5;">El buzón web de imágenes alcanzó su límite diario. <b>Por favor, avísale al vendedor por WhatsApp adjuntando la captura de tu comprobante</b> para entregarte tu pedido de inmediato.</p>`,
+                confirmButtonText: '<i class="bx bxl-whatsapp" style="font-size:19px; vertical-align:middle;"></i> Enviar Comprobante por WhatsApp',
+                confirmButtonColor: '#25D366',
+                showCancelButton: true,
+                cancelButtonText: 'Cerrar',
+                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+            }).then((resSwal) => {
+                if (resSwal.isConfirmed && waQuotaUrl) {
+                    window.open(waQuotaUrl, '_blank');
+                }
+            });
+        } else {
+            window.showNotification("Error: " + errMsg);
+        }
+    }
     finally { btn.innerHTML = origText; btn.disabled = false; }
 };
 // --- SISTEMA DE REGLAS POR PLATAFORMA ---
@@ -8055,19 +8310,72 @@ window.cancelInventoryEdit = () => {
     if (btnCancelInv) btnCancelInv.style.display = "none";
 };
 
+window.setInventoryPlatformFilter = (plat) => {
+    window.currentInventoryPlatformFilter = plat || 'ALL';
+    window.renderInventory();
+};
+
 window.renderInventory = () => {
     const list = document.getElementById('inventoryList');
+    const filtersBox = document.getElementById('inventoryPlatformFilters');
     if (!list) return;
     list.innerHTML = '';
     const stock = currentUserData.inventory || [];
     const cuentasLibres = stock.filter(item => item.status === 'libre');
 
     if (cuentasLibres.length === 0) {
+        if (filtersBox) {
+            filtersBox.style.display = 'none';
+            filtersBox.innerHTML = '';
+        }
+        window.currentInventoryPlatformFilter = 'ALL';
         list.innerHTML = '<p style="text-align:center; color:var(--mac-text-secondary); font-size:13px; margin-top:20px;">Tu inventario está vacío.</p>';
         return;
     }
 
+    // Contabilizar plataformas disponibles en stock libre
+    const countsByPlat = new Map();
     cuentasLibres.forEach(item => {
+        const pName = String(item.platform || 'Otros').trim() || 'Otros';
+        countsByPlat.set(pName, (countsByPlat.get(pName) || 0) + 1);
+    });
+
+    if (window.currentInventoryPlatformFilter !== 'ALL' && !countsByPlat.has(window.currentInventoryPlatformFilter)) {
+        window.currentInventoryPlatformFilter = 'ALL';
+    }
+
+    if (filtersBox) {
+        filtersBox.style.display = 'flex';
+        filtersBox.innerHTML = '';
+
+        const makeChip = (label, value, count) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `inv-plat-chip ${window.currentInventoryPlatformFilter === value ? 'active' : ''}`;
+            btn.onclick = () => window.setInventoryPlatformFilter(value);
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = label;
+            const countSpan = document.createElement('span');
+            countSpan.className = 'inv-plat-count';
+            countSpan.textContent = String(count);
+            btn.appendChild(nameSpan);
+            btn.appendChild(countSpan);
+            return btn;
+        };
+
+        filtersBox.appendChild(makeChip('Todas', 'ALL', cuentasLibres.length));
+        Array.from(countsByPlat.entries())
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'))
+            .forEach(([platName, count]) => {
+                filtersBox.appendChild(makeChip(platName, platName, count));
+            });
+    }
+
+    const cuentasFiltradas = window.currentInventoryPlatformFilter === 'ALL'
+        ? cuentasLibres
+        : cuentasLibres.filter(item => (String(item.platform || 'Otros').trim() || 'Otros') === window.currentInventoryPlatformFilter);
+
+    cuentasFiltradas.forEach(item => {
         const div = document.createElement('div');
         div.style.cssText = "background:var(--mac-surface); padding:14px 18px; border-radius:12px; border:1px solid var(--mac-border); display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,0.03);";
         const tipoBadge = item.type === 'Completa' ? `<span style="background:rgba(245, 158, 11, 0.12); color:var(--mac-orange); font-size:11px; padding:3px 8px; border-radius:8px; font-weight:700;"><i class='bx bxs-star'></i> COMPLETA</span>` : `<span style="background:rgba(0, 102, 255, 0.1); color:var(--mac-blue); font-size:11px; padding:3px 8px; border-radius:8px; font-weight:700;"><i class='bx bxs-user'></i> PERFIL</span>`;
@@ -9098,12 +9406,23 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         }
 
         // Persistir portalCode y metadatos no sensibles en el pedido para que el seguimiento en tiempo real avance a Entregado
+        const entregadoIso = new Date().toISOString();
         await updateDoc(doc(db, "pedidos", pedidoId), {
             estado: "aprobado",
             portalCode: generatedPortalCode,
             clienteId: primerClienteId || null,
             plataformasEntregadas: plataformasEntregadasStr,
-            entregadoAt: new Date().toISOString()
+            entregadoAt: entregadoIso
+        });
+        await window.recordVerifiedDelivery({
+            pedidoId,
+            vendedorId: currentUser.uid,
+            plataforma: plataformasEntregadasStr,
+            tipo: 'Compra',
+            nombre: finalClientName,
+            telefono: numeroBonito,
+            codigo: generatedPortalCode,
+            fecha: entregadoIso
         });
         await window.upsertSellerContactListEntry(currentUser.uid, 'clientes', {
             jid: numeroLimpio ? `${numeroLimpio}@s.whatsapp.net` : '',
@@ -9321,12 +9640,23 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
             const renewedPlatLabel = resApply.renewedPlatformLabel || plataforma;
 
             // 2. Marcar pedido como aprobado y guardar portalCode para el seguimiento en tiempo real
+            const renovadoIso = new Date().toISOString();
             await updateDoc(doc(db, "pedidos", pedidoId), {
                 estado: "aprobado",
                 portalCode: resApply.primaryClient?.portalCode || '',
                 clienteId: resApply.primaryClient?.id || primaryClientId || null,
                 plataformasEntregadas: renewedPlatLabel,
-                entregadoAt: new Date().toISOString()
+                entregadoAt: renovadoIso
+            });
+            await window.recordVerifiedDelivery({
+                pedidoId,
+                vendedorId: currentUser.uid,
+                plataforma: renewedPlatLabel,
+                tipo: 'Renovación',
+                nombre: resApply.primaryClient?.name || c?.name || pedidoData?.clienteNombre || 'Cliente',
+                telefono: resApply.primaryClient?.phone || c?.phone || pedidoData?.clienteNumero || '',
+                codigo: resApply.primaryClient?.portalCode || c?.portalCode || '',
+                fecha: renovadoIso
             });
             window.playAgcSound('renew');
             if (typeof window.updatePendingOrdersBellBadge === 'function') {
@@ -11747,6 +12077,7 @@ window.checkClientPortal = async () => {
         const logo = document.getElementById('portalStoreLogo');
         if (logo) {
             if (portalStoreData.logoUrl) {
+                window.attachLogoFallback(logo);
                 logo.src = portalStoreData.logoUrl;
                 logo.style.display = 'block';
             } else {
@@ -13184,7 +13515,7 @@ window.renderPublicCatalog = () => {
 
             const titleSafe = item.platform.replace(/'/g, "\\'").replace(/"/g, '&quot;');
             const descSafe = item.desc ? item.desc.replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/\n/g, '\\n').replace(/\r/g, '') : 'Sin detalles adicionales.';
-            const imgHTML = item.imgUrl ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async">` : `<div style="width:100%; height:100%; background:var(--mac-gray); display:flex; align-items:center; justify-content:center;"><i class='bx bx-play-circle' style='font-size:48px; color:var(--mac-text-secondary); opacity:0.3;'></i></div>`;
+            const imgHTML = item.imgUrl ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'card')">` : `<div class="img-fallback-box"><i class='bx bx-play-circle'></i></div>`;
 
             // --- INICIO GENERADOR DE PESTAÑAS PÚBLICAS ---
             let tabsData = item.storeTabs || [];
@@ -15342,8 +15673,8 @@ window.renderCartItems = () => {
         const mapId = `cg_${groupsIdx++}`;
         window._cartGroupKeysMap[mapId] = group.key;
         const imgHTML = item.imgUrl
-            ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async">`
-            : `<div style="width:65px; height:65px; border-radius:12px; background:var(--mac-gray); display:flex; align-items:center; justify-content:center; border: 1px solid var(--mac-border); flex-shrink: 0;"><i class="bx bx-play-circle" style="color:var(--mac-text-secondary); font-size:24px;"></i></div>`;
+            ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'thumb')">`
+            : `<div class="img-fallback-box is-thumb"><i class="bx bx-play-circle"></i></div>`;
 
         const priceDetailText = group.count > 1
             ? `${window.formatStorePrice(group.lineTotal)} <span style="font-size:11.5px; font-weight:600; color:var(--mac-text-secondary);">(${group.count} × ${window.formatStorePrice(item.price)})</span>`
@@ -16001,8 +16332,8 @@ window.renderPdpViewContent = () => {
     }
 
     const imgHtml = item.imgUrl
-        ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async">`
-        : `<i class='bx bx-play-circle' style="font-size: 84px; color: var(--mac-text-secondary); opacity: 0.35;"></i>`;
+        ? `<img src="${item.imgUrl}" alt="${escapeStoreUiHtml(item.platform)}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'pdp')">`
+        : `<div class="img-fallback-box"><i class='bx bx-play-circle'></i><span>${escapeStoreUiHtml(item.platform)}</span></div>`;
 
     const rulesDB = data.platformRules || {};
     const usageRuleText = (typeof getPlatformUsageRule === 'function')
@@ -17026,74 +17357,87 @@ window.uploadStoreReference = async () => {
         return window.showNotification("⚠️ Selecciona una plataforma y una imagen.");
     }
 
-    const file = fileInput.files[0];
-    const reader = new FileReader();
+    const rawFile = fileInput.files[0];
+    const file = await compressImageFile(rawFile, { maxWidth: 900, quality: 0.78 });
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
 
-    reader.onload = (e) => {
-        const img = new Image();
-        img.onload = async () => {
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
+    img.onload = () => {
+        try { URL.revokeObjectURL(objectUrl); } catch (_) { }
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
 
-            // Resize max width 800
-            const MAX_WIDTH = 800;
-            let width = img.width;
-            let height = img.height;
+        const MAX_WIDTH = 900;
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
 
-            if (width > MAX_WIDTH) {
-                height = Math.round((height * MAX_WIDTH) / width);
-                width = MAX_WIDTH;
+        if (width > MAX_WIDTH) {
+            height = Math.round((height * MAX_WIDTH) / width);
+            width = MAX_WIDTH;
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // Marca de agua del distribuidor
+        const watermarkText = currentUserData.storeAlias || currentUserData.name || 'A.G.C.';
+        ctx.font = `bold ${Math.max(20, Math.round(width / 15))}px Arial`;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.translate(width / 2, height / 2);
+        ctx.rotate(-Math.PI / 4);
+        ctx.fillText(watermarkText, 0, 0);
+        ctx.rotate(Math.PI / 4);
+        ctx.translate(-width / 2, -height / 2);
+
+        const uploadFinalReferenceBlob = async (blob, ext) => {
+            try {
+                window.showNotification("⏳ Subiendo referencia...");
+                const storageRefObj = ref(storage, `references/${currentUser.uid}_${Date.now()}.${ext}`);
+                await uploadBytes(storageRefObj, blob);
+                const downloadUrl = await getDownloadURL(storageRefObj);
+
+                const refs = currentUserData.storeReferences || [];
+                refs.push({
+                    url: downloadUrl,
+                    platform: platform,
+                    description: desc,
+                    date: new Date().toISOString()
+                });
+
+                await updateDoc(doc(db, "users", currentUser.uid), { storeReferences: refs });
+                currentUserData.storeReferences = refs;
+
+                window.showNotification("✅ Referencia subida con éxito.");
+                document.getElementById('refDescInput').value = '';
+                document.getElementById('refImageInput').value = '';
+                window.renderStoreReferences();
+            } catch (err) {
+                console.error(err);
+                window.showNotification("Error al subir la imagen.");
             }
-
-            canvas.width = width;
-            canvas.height = height;
-
-            ctx.drawImage(img, 0, 0, width, height);
-
-            // Watermark
-            const watermarkText = currentUserData.storeAlias || currentUserData.name || 'A.G.C.';
-            ctx.font = `bold ${Math.max(20, width / 15)}px Arial`;
-            ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-
-            ctx.translate(width / 2, height / 2);
-            ctx.rotate(-Math.PI / 4);
-            ctx.fillText(watermarkText, 0, 0);
-            ctx.rotate(Math.PI / 4);
-            ctx.translate(-width / 2, -height / 2);
-
-            canvas.toBlob(async (blob) => {
-                try {
-                    window.showNotification("⏳ Subiendo referencia...");
-                    const storageRefObj = ref(storage, `references/${currentUser.uid}_${Date.now()}.webp`);
-                    await uploadBytes(storageRefObj, blob);
-                    const downloadUrl = await getDownloadURL(storageRefObj);
-
-                    const refs = currentUserData.storeReferences || [];
-                    refs.push({
-                        url: downloadUrl,
-                        platform: platform,
-                        description: desc,
-                        date: new Date().toISOString()
-                    });
-
-                    await updateDoc(doc(db, "users", currentUser.uid), { storeReferences: refs });
-                    currentUserData.storeReferences = refs;
-
-                    window.showNotification("✅ Referencia subida con éxito.");
-                    document.getElementById('refDescInput').value = '';
-                    document.getElementById('refImageInput').value = '';
-                    window.renderStoreReferences();
-                } catch (err) {
-                    console.error(err);
-                    window.showNotification("Error al subir la imagen.");
-                }
-            }, 'image/webp', 0.7);
         };
-        img.src = e.target.result;
+
+        canvas.toBlob((webpBlob) => {
+            if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+                uploadFinalReferenceBlob(webpBlob, 'webp');
+            } else {
+                canvas.toBlob((jpgBlob) => {
+                    if (jpgBlob && jpgBlob.size > 0) uploadFinalReferenceBlob(jpgBlob, 'jpg');
+                    else window.showNotification("Error al procesar la imagen.");
+                }, 'image/jpeg', 0.78);
+            }
+        }, 'image/webp', 0.78);
     };
-    reader.readAsDataURL(file);
+
+    img.onerror = () => {
+        try { URL.revokeObjectURL(objectUrl); } catch (_) { }
+        window.showNotification("Error al leer la imagen seleccionada.");
+    };
+    img.src = objectUrl;
 };
 
 window.renderStoreReferences = () => {
@@ -17119,7 +17463,7 @@ window.renderStoreReferences = () => {
     refs.forEach((r, index) => {
         list.innerHTML += `
             <div style="background: var(--mac-surface); border-radius: 12px; border: 1px solid var(--mac-border); overflow: hidden; position: relative;">
-                <img src="${r.url}" style="width: 100%; height: 150px; object-fit: cover;">
+                <img src="${r.url}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'ref')" style="width: 100%; height: 150px; object-fit: cover;">
                 <div style="padding: 10px;">
                     <p style="margin: 0; font-weight: bold; font-size: 13px; color: var(--mac-blue);">${r.platform}</p>
                     <p style="margin: 5px 0 0 0; font-size: 11px; color: var(--mac-text-secondary);">${r.description}</p>
@@ -17139,22 +17483,76 @@ window.deleteStoreReference = async (index) => {
     window.renderStoreReferences();
 };
 
-window.openPublicReferences = () => {
-    // Llenar el select dinámicamente
-    const refs = window.publicStoreDataCache.storeReferences || [];
-    const filterSelect = document.getElementById('publicRefFilter');
-    const uniquePlats = [...new Set(refs.map(r => r.platform))];
+function getMergedPublicVerifiedDeliveries() {
+    const storeData = window.publicStoreDataCache || {};
+    const mapById = new Map();
+    const embedded = Array.isArray(storeData.entregasVerificadas) ? storeData.entregasVerificadas : [];
+    const cached = Array.isArray(window.publicVerifiedDeliveriesCache) ? window.publicVerifiedDeliveriesCache : [];
+    [...embedded, ...cached].forEach((ev, idx) => {
+        if (!ev) return;
+        const key = ev.id || `ev_idx_${idx}_${ev.fecha || ''}`;
+        mapById.set(key, ev);
+    });
+    return Array.from(mapById.values()).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+}
 
-    filterSelect.innerHTML = '<option value="all">Todas las plataformas</option>';
-    uniquePlats.forEach(p => {
-        filterSelect.innerHTML += `<option value="${p}">${p}</option>`;
+function formatVerifiedDeliveryDateTime(isoStr) {
+    if (!isoStr) return 'Reciente';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr);
+    try {
+        const fechaTxt = d.toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        const horaTxt = d.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', hour12: false });
+        return `${fechaTxt} · ${horaTxt}`;
+    } catch (_) {
+        return d.toLocaleString();
+    }
+}
+
+window.openPublicReferences = async () => {
+    const storeData = window.publicStoreDataCache || {};
+    // Intentar refrescar entregasVerificadas desde la colección pública
+    if (storeData.uid) {
+        try {
+            const qEv = query(collection(db, "entregasVerificadas"), where("vendedorId", "==", storeData.uid), limit(80));
+            const snapEv = await getDocs(qEv);
+            if (!snapEv.empty) {
+                window.publicVerifiedDeliveriesCache = snapEv.docs.map(d => ({ id: d.id, ...d.data() }));
+            }
+        } catch (_) { }
+    }
+
+    const refs = Array.isArray(storeData.storeReferences) ? storeData.storeReferences : [];
+    const verified = getMergedPublicVerifiedDeliveries();
+    const filterSelect = document.getElementById('publicRefFilter');
+
+    const platSet = new Set();
+    refs.forEach(r => { if (r?.platform) platSet.add(String(r.platform).trim()); });
+    verified.forEach(ev => {
+        if (Array.isArray(ev?.platforms) && ev.platforms.length > 0) {
+            ev.platforms.forEach(p => { if (p) platSet.add(String(p).trim()); });
+        } else if (ev?.plataforma) {
+            String(ev.plataforma).split(/[+,]/).forEach(p => {
+                const cleanP = p.replace(/\s*\(\d+\)\s*$/, '').trim();
+                if (cleanP) platSet.add(cleanP);
+            });
+        }
     });
 
-    // Ocultar tienda y mostrar referencias
+    if (filterSelect) {
+        filterSelect.innerHTML = '<option value="all">Todas las plataformas</option>';
+        Array.from(platSet).sort((a, b) => a.localeCompare(b, 'es')).forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = p;
+            filterSelect.appendChild(opt);
+        });
+    }
+
     document.getElementById('publicStoreView').style.display = 'none';
     document.getElementById('publicReferencesSection').style.display = 'block';
 
-    window.scrollTo(0, 0); // Subir al inicio de la página
+    window.scrollTo(0, 0);
     window.filterPublicReferences('all');
 };
 
@@ -17166,38 +17564,108 @@ window.closePublicReferences = () => {
 
 window.filterPublicReferences = (platform) => {
     const grid = document.getElementById('publicRefGrid');
-    const refs = publicStoreDataCache.storeReferences || [];
+    const storeData = window.publicStoreDataCache || {};
+    const refs = Array.isArray(storeData.storeReferences) ? storeData.storeReferences : [];
+    const verified = getMergedPublicVerifiedDeliveries();
+    if (!grid) return;
     grid.innerHTML = '';
 
-    const platformSalesObj = publicStoreDataCache.platformSalesCount || {};
-    const totalSales = publicStoreDataCache.storeSalesCount || 0;
+    const platformSalesObj = storeData.platformSalesCount || {};
+    const totalSales = storeData.storeSalesCount || 0;
 
-    let filtered = [];
-    const pElement = document.querySelector('#publicReferencesSection p');
-
-    if (platform === 'all') {
-        filtered = refs;
-        if (pElement) {
-            pElement.innerHTML = `Total: <b style="color: var(--mac-orange);">${refs.length}</b> referencias respaldadas por <b style="color: var(--mac-green);">${totalSales}</b> ventas totales.`;
+    const matchVerifiedPlat = (ev, plat) => {
+        if (plat === 'all') return true;
+        const target = String(plat || '').trim().toLowerCase();
+        if (Array.isArray(ev?.platforms) && ev.platforms.some(p => String(p || '').trim().toLowerCase() === target)) {
+            return true;
         }
-    } else {
-        filtered = refs.filter(r => r.platform === platform);
-        const pSales = platformSalesObj[platform] || 0;
-        if (pElement) {
-            pElement.innerHTML = `Plataforma: <b style="color: var(--mac-orange);">${filtered.length}</b> referencias respaldadas por <b style="color: var(--mac-green);">${pSales}</b> ventas históricas de esta plataforma.`;
+        return String(ev?.plataforma || '').toLowerCase().includes(target);
+    };
+
+    const filteredRefs = platform === 'all' ? refs : refs.filter(r => r.platform === platform);
+    const filteredVerified = verified.filter(ev => matchVerifiedPlat(ev, platform));
+    const totalEvidences = filteredRefs.length + filteredVerified.length;
+
+    const pElement = document.querySelector('#publicReferencesSection p');
+    if (pElement) {
+        if (platform === 'all') {
+            pElement.innerHTML = `Total: <b style="color: var(--mac-orange); font-variant-numeric: tabular-nums;">${totalEvidences}</b> evidencias verificadas respaldadas por <b style="color: var(--mac-green); font-variant-numeric: tabular-nums;">${totalSales}</b> ventas totales.`;
+        } else {
+            const pSales = platformSalesObj[platform] || filteredVerified.length || 0;
+            pElement.innerHTML = `Plataforma: <b style="color: var(--mac-orange); font-variant-numeric: tabular-nums;">${totalEvidences}</b> evidencias respaldadas por <b style="color: var(--mac-green); font-variant-numeric: tabular-nums;">${pSales}</b> entregas registradas.`;
         }
     }
 
-    filtered.forEach(r => {
-        grid.innerHTML += `
-            <div style="background: var(--mac-surface); border-radius: 12px; border: 1px solid var(--mac-border); overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
-                <img src="${r.url}" loading="lazy" decoding="async" style="width: 100%; height: 180px; object-fit: cover; border-radius: 12px 12px 0 0; cursor: pointer; transition: opacity 0.2s;" onmouseover="this.style.opacity='0.8'" onmouseout="this.style.opacity='1'" onclick="window.viewFullReference('${r.url}')">
-                <div style="padding: 15px;">
-                    <span style="background: var(--mac-blue); color: white; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: bold;">${r.platform}</span>
-                    <p style="margin: 10px 0 0 0; font-size: 13px; color: var(--mac-text-main); font-weight: bold;">${r.description}</p>
+    if (totalEvidences === 0) {
+        grid.innerHTML = `<p style="grid-column: 1 / -1; text-align: center; color: var(--mac-text-secondary); font-size: 13.5px; padding: 30px 10px;">Aún no hay evidencias públicas registradas para este filtro.</p>`;
+        return;
+    }
+
+    const escHtml = (str) => String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    // 1. Renderizar entregas automáticas verificadas y anonimizadas (sin exponer datos sensibles)
+    filteredVerified.forEach(ev => {
+        const isRenov = String(ev.tipo || '').toLowerCase().includes('renov');
+        const tipoClass = isRenov ? 'is-renovacion' : 'is-compra';
+        const tipoLabel = isRenov ? 'Renovación' : 'Compra';
+        const tipoIcon = isRenov ? 'bx-refresh' : 'bx-shopping-bag';
+        const card = document.createElement('div');
+        card.className = 'verified-delivery-card';
+        card.innerHTML = `
+            <div class="vd-card-header">
+                <div class="vd-badges-left">
+                    <span class="vd-plat-badge">${escHtml(ev.plataforma || 'Streaming')}</span>
+                    <span class="vd-type-badge ${tipoClass}"><i class='bx ${tipoIcon}'></i> ${tipoLabel}</span>
+                </div>
+                <span class="vd-verified-pill"><i class='bx bxs-badge-check'></i> Verificado</span>
+            </div>
+            <div class="vd-meta-rows">
+                <div class="vd-meta-row">
+                    <span class="vd-meta-label"><i class='bx bx-user'></i> Cliente</span>
+                    <span class="vd-meta-val">${escHtml(ev.nombreMask || 'Cli**')}</span>
+                </div>
+                <div class="vd-meta-row">
+                    <span class="vd-meta-label"><i class='bx bxl-whatsapp'></i> WhatsApp</span>
+                    <span class="vd-meta-val">${escHtml(ev.telefonoMask || '+51 *** *** ***')}</span>
+                </div>
+                <div class="vd-meta-row">
+                    <span class="vd-meta-label"><i class='bx bx-key'></i> Código Portal</span>
+                    <span class="vd-meta-val">${escHtml(ev.codigoMask || 'A**C')}</span>
                 </div>
             </div>
+            <div class="vd-card-footer">
+                <span><i class='bx bx-time-five'></i> ${escHtml(formatVerifiedDeliveryDateTime(ev.fecha))}</span>
+                <span>Entrega real</span>
+            </div>
         `;
+        grid.appendChild(card);
+    });
+
+    // 2. Renderizar capturas de referencias subidas manualmente con fallback de imagen
+    filteredRefs.forEach(r => {
+        const card = document.createElement('div');
+        card.style.cssText = 'background: var(--mac-surface); border-radius: 16px; border: 1px solid var(--mac-border); overflow: hidden; box-shadow: var(--glass-shadow); display: flex; flex-direction: column;';
+        const safeUrl = escHtml(r.url || '');
+        card.innerHTML = `
+            <img src="${safeUrl}" alt="${escHtml(r.platform)}" loading="lazy" decoding="async"
+                onerror="window.handleStoreImageError(this, 'ref')"
+                style="width: 100%; height: 180px; object-fit: cover; cursor: pointer; transition: opacity 0.2s;"
+                onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">
+            <div style="padding: 15px;">
+                <span class="vd-plat-badge">${escHtml(r.platform)}</span>
+                <p style="margin: 10px 0 0 0; font-size: 13px; color: var(--mac-text-main); font-weight: 700;">${escHtml(r.description || 'Cliente satisfecho')}</p>
+            </div>
+        `;
+        const imgNode = card.querySelector('img');
+        if (imgNode && r.url) {
+            imgNode.onclick = () => window.viewFullReference(r.url);
+        }
+        grid.appendChild(card);
     });
 };
 
@@ -20671,6 +21139,7 @@ window.checkPublicCodesView = async () => {
 
         const logoEl = document.getElementById('publicCodesLogo');
         if (logoEl && seller.logoUrl) {
+            window.attachLogoFallback(logoEl);
             logoEl.src = seller.logoUrl;
             logoEl.style.display = 'block';
         }

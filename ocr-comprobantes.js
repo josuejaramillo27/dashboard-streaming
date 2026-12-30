@@ -129,9 +129,52 @@ export function normalizarMetodosPagoVendedor(datosVendedor = {}, metodoSeleccio
 }
 
 /**
+ * Elimina bloques de "CÓDIGO DE SEGURIDAD" (ej. casillas "2 1 7" o "2\n1\n7" en Yape)
+ * sin afectar el "Nro. / Código de operación" ni otros campos reales.
+ */
+function eliminarBloqueCodigoSeguridad(texto) {
+    const lineas = String(texto || '').split(/\r?\n/);
+    const resultado = [];
+    let saltarDigitosSeguridad = 0;
+
+    for (let i = 0; i < lineas.length; i++) {
+        const raw = lineas[i];
+        const trim = raw.trim();
+        const norm = normalizarTextoSinTildes(trim);
+
+        if (/c[o0]d(?:igo|\.?)\s+de\s+seguridad/i.test(norm)) {
+            saltarDigitosSeguridad = 3;
+            continue;
+        }
+
+        if (saltarDigitosSeguridad > 0) {
+            if (!trim) continue;
+            if (/(?:operaci[o06e]n|destino|celular|origen|fecha|monto|(?:s|5|\$)\s*\/|20\d{2})/i.test(norm)) {
+                saltarDigitosSeguridad = 0;
+            } else if (/^(?:[\[\(\|]?\s*\d\s*[\]\)\|]?\s*){1,4}$/.test(trim)) {
+                const cantDig = (trim.match(/\d/g) || []).length;
+                saltarDigitosSeguridad = cantDig >= 3 ? 0 : (saltarDigitosSeguridad - 1);
+                continue;
+            } else {
+                saltarDigitosSeguridad = 0;
+            }
+        }
+
+        // Ignorar también líneas sueltas de 3 casillas separadas por espacio tipo "2 1 7"
+        if (/^\d[ \t]+\d[ \t]+\d$/.test(trim)) {
+            continue;
+        }
+
+        resultado.push(raw);
+    }
+
+    return resultado.join('\n');
+}
+
+/**
  * 1. Limpieza anti-trampas:
  * - Corta y descarta todo el texto que aparezca a partir de "Más en Yape".
- * - Ignora cualquier línea que contenga la palabra "Comisión".
+ * - Ignora bloques de "CÓDIGO DE SEGURIDAD" (ej. "2 1 7") y cualquier línea con "Comisión".
  */
 export function limpiarTextoAntiTrampas(textoCrudo) {
     let texto = String(textoCrudo || '');
@@ -139,6 +182,8 @@ export function limpiarTextoAntiTrampas(textoCrudo) {
     if (matchMasYape && typeof matchMasYape.index === 'number') {
         texto = texto.slice(0, matchMasYape.index);
     }
+
+    texto = eliminarBloqueCodigoSeguridad(texto);
 
     const lineasFiltradas = texto
         .split(/\r?\n/)
@@ -207,7 +252,9 @@ function normalizarOcrCerosMonto(texto) {
 }
 
 function extraerCandidatoLineaMonto(linea) {
-    const mCtx = String(linea || '').match(/^(?:[^\d\n\r]{1,3}|[A-Za-z0-9\/|!]{1,3}\s+)?(\d+(?:[ \t]*[.,][ \t]*\d{3})+(?:[ \t]*[.,][ \t]*\d{1,2})?|\d+[ \t]*[.,][ \t]*\d{1,2}|\d{1,5}[ \t]+\d{2}(?![\d:\/-])|\d+)\s*$/);
+    const cleanLine = String(linea || '').trim();
+    if (!cleanLine || /^\d[ \t]+\d[ \t]+\d$/.test(cleanLine) || /seguridad/i.test(cleanLine)) return null;
+    const mCtx = cleanLine.match(/^(?:(?:[Ss$]\s*[\/|!lI.]?|5\s*[\/|!])\s*|[^\d\w\n\r]{1,3}\s*)?(\d+(?:[ \t]*[.,][ \t]*\d{3})+(?:[ \t]*[.,][ \t]*\d{1,2})?|\d+[ \t]*[.,][ \t]*\d{1,2}|\d{1,5}[ \t]+\d{2}(?![\d:\/-])|\d+)\s*$/);
     if (!mCtx) return null;
     const valCtx = parseMontoPeruano(mCtx[1]);
     return (Number.isFinite(valCtx) && valCtx > 0 && valCtx < 100000) ? valCtx : null;
@@ -235,12 +282,16 @@ function intentarRescatarDecimalSinPunto(rawToken, valorLeido, esperadoNum) {
  * - Compara numéricamente (Math.abs(montoLeido - montoEsperado) < 0.01).
  */
 export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor = 'S/') {
-    const textoNormMonto = normalizarOcrCerosMonto(textoLimpio)
+    const textoSinSeguridad = eliminarBloqueCodigoSeguridad(textoLimpio);
+    const textoNormMonto = normalizarOcrCerosMonto(textoSinSeguridad)
         .replace(/(\d)[ \t]*\r?\n[ \t]*([.,][ \t]*\d{1,2})/g, '$1$2')
         .replace(/(\d[.,])[ \t]*\r?\n[ \t]*(\d{1,2})(?![\d:])/g, '$1$2');
     const peruano = esMonedaPeruana(monedaVendedor);
     const numPattern = '(\\d+(?:[ \\t]*[.,][ \\t]*\\d{3})+(?:[ \\t]*[.,][ \\t]*\\d{1,2})?|\\d+[ \\t]*[.,][ \\t]*\\d{1,2}|\\d{1,5}[ \\t]+\\d{2}(?![\\d:\\/-])|\\d+)(?![\\d:])';
-    const prefijoPeru = '(?:(?:(?:S|s|5|\\$)\\s*\\/\\s*\\.?|PEN)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*)|(?:S|s|5|\\$)\\s*(?:l|I|1|\\||!)?\\s*\\.?(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+))';
+    // Evitar que prefijoPeru consuma el dígito '1' (o '5' sin barra) en montos como "S 12", "S/ 12" o "S12"
+    const prefijoConBarra = '(?:(?:S|s|5|\\$)\\s*(?:\\/|\\||!)\\s*\\.?|(?:S|s)\\s*(?:l|I)\\s*\\.?|PEN)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*)';
+    const prefijoSinBarra = '(?:S|s|\\$)\\s*\\.?(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]+)|(?:S|s|\\$)(?=\\d{1,4}(?:[.,]\\d{1,2})?(?:$|\\s))';
+    const prefijoPeru = `(?:${prefijoConBarra}|${prefijoSinBarra})`;
     const regexMonto = peruano
         ? new RegExp(`(?:^|[^\\w])${prefijoPeru}${numPattern}`, 'gi')
         : new RegExp(`(?:^|[^\\w])(?:${prefijoPeru}|(?:USD|USDT|COP|MXN|ARS|CLP|EUR|Bs\\.?|RD\\$|US\\$|\\$|€|₡|B\\/\\.)(?:[ \\t]*\\r?\\n[ \\t]*|[ \\t]*))${numPattern}`, 'gi');
@@ -268,7 +319,7 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
 
         // A) Líneas posteriores a encabezados de pago exitoso
         for (let i = 0; i < lineas.length; i++) {
-            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?|enviaste|pago\s+exitoso)/i.test(lineas[i])) {
+            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?|¡?\s*pline[oó]!?|enviaste|pago\s+exitoso)/i.test(lineas[i])) {
                 for (let j = i + 1; j <= Math.min(i + 3, lineas.length - 1); j++) {
                     const val = extraerCandidatoLineaMonto(lineas[j]);
                     if (val !== null) {
@@ -337,13 +388,14 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
  */
 export function extraerDestino(textoLimpio) {
     const texto = String(textoLimpio || '');
-    const entidadesPattern = 'yape|plin|dale|lemon|bcp|bbva|interbank|scotiabank|bim|tunki|agora';
+    const textoSinTildes = normalizarTextoSinTildes(texto);
+    const entidadesPattern = 'yape|plin|plineo|dale|lemon|bcp|bbva|interbank|scotiabank|bim|tunki|agora';
     const regexEntidad = new RegExp(`\\b(${entidadesPattern})\\b`, 'i');
 
     const normalizarDestino = v => {
         if (!v) return null;
         const norm = normalizarTextoSinTildes(v);
-        if (norm.includes('plin')) return 'Plin';
+        if (norm.includes('plin') || norm.includes('plineo')) return 'Plin';
         if (norm.includes('yape')) return 'Yape';
         if (norm.includes('dale')) return 'Dale';
         if (norm.includes('lemon')) return 'Lemon';
@@ -374,17 +426,17 @@ export function extraerDestino(textoLimpio) {
             tuvoCampoDestinoExplicito = true;
 
             // Si en la misma línea después de "Destino:" hay un texto de entidad distinto (ej. "Destino: Dale")
-            const postLabel = lineas[i].replace(/^.*?(?:entidad\s+de\s+|billetera\s+de\s+|cuenta\s+de\s+)?destino\s*[:\-]?\s*/i, '').trim();
+            const postLabel = normalizarTextoSinTildes(lineas[i]).replace(/^.*?(?:entidad\s+de\s+|billetera\s+de\s+|cuenta\s+de\s+)?destino\s*[:\-]?\s*/i, '').trim();
             if (postLabel) {
                 const mPost = postLabel.match(regexEntidad);
                 if (mPost) return normalizarDestino(mPost[1]);
-                if (/^[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,20}$/.test(postLabel)) {
+                if (/^[a-z]{2,20}$/i.test(postLabel)) {
                     return normalizarDestino(postLabel);
                 }
             }
 
             for (let j = i + 1; j < Math.min(i + 4, lineas.length); j++) {
-                const m = lineas[j].match(regexEntidad);
+                const m = normalizarTextoSinTildes(lineas[j]).match(regexEntidad);
                 if (m) return normalizarDestino(m[1]);
             }
 
@@ -419,8 +471,8 @@ export function extraerDestino(textoLimpio) {
 
     // Prioridad 4: Constancia nativa SOLO si NO existía ningún campo explícito "Destino"
     if (!tuvoCampoDestinoExplicito) {
-        const tieneYape = /yapeaste|yapeo\s+exitoso|\byape\b/i.test(texto);
-        const tienePlin = /\bplineaste\b|\bplin\b/i.test(texto);
+        const tieneYape = /yapeaste|yapeo\s+exitoso|\byape\b/i.test(textoSinTildes);
+        const tienePlin = /\b(?:plineaste|plineo|plin)\b/i.test(textoSinTildes);
         if (tieneYape && !tienePlin) return 'Yape';
         if (tienePlin && !tieneYape) return 'Plin';
     }
@@ -963,10 +1015,112 @@ async function prepararImagenYPreview(archivoImagen) {
 }
 
 /**
- * Recorta la franja del monto (27%-47% altura, 4%-76% ancho) evitando la cabecera superior de Yape,
- * conserva resolución nítida con margen blanco y aplica umbral binario (<132 negro, >=132 blanco).
+ * Calcula las coordenadas verticales [sy, sy + sh] de la franja del monto usando
+ * las líneas y bounding boxes de resOcr.data.lines cuando existen, aislando el monto
+ * para evitar "¡Yapeaste!", banners temáticos (ej. José Quiñones) y el nombre del titular.
  */
-export function recortarZonaMonto(ocrCanvas) {
+function calcularBandaMontoDesdeLineas(w, h, ocrLines) {
+    const defaultBand = {
+        sx: Math.round(w * 0.05),
+        sy: Math.round(h * 0.24),
+        sw: Math.max(1, Math.round(w * 0.90)),
+        sh: Math.max(1, Math.round(h * 0.22))
+    };
+
+    if (!Array.isArray(ocrLines) || ocrLines.length === 0) return defaultBand;
+
+    const validLines = ocrLines
+        .map(ln => ({
+            raw: String(ln?.text || '').trim(),
+            norm: normalizarTextoSinTildes(ln?.text || ''),
+            bbox: ln?.bbox || null
+        }))
+        .filter(ln =>
+            ln.raw
+            && ln.bbox
+            && Number.isFinite(ln.bbox.y0)
+            && Number.isFinite(ln.bbox.y1)
+            && ln.bbox.y1 > ln.bbox.y0
+            && ln.bbox.y0 >= 0
+            && ln.bbox.y1 <= h
+        )
+        .sort((a, b) => a.bbox.y0 - b.bbox.y0);
+
+    if (validLines.length === 0) return defaultBand;
+
+    const regexHeaderTop = /(?:yapeaste|yapeo\s+exitoso|plineaste|plineo|enviaste|pago\s+exitoso|transferencia\s+exitosa|constancia\s+de\s+pago|jose\s+quinones|quinones)/i;
+    const regexBottomMeta = /(?:(?:\d{1,2}\s*(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic))|(?:\d{1,2}[\/\-]){2}20\d{2}|\d{1,2}\s*:\s*\d{2}\s*(?:a|p)\.?\s*m|c[o0]d(?:igo|\.?)\s+de\s+seguridad|\bdestino\b|\borigen\b|operaci[o06e]n|\bcelular\b|\bmensaje\b)/i;
+    const regexTitular = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ*]{1,22}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ*.]{1,22}){1,3}$/;
+    const regexPalabrasNoTitular = /\b(yape|yapeaste|plin|plineaste|plineo|destino|origen|operacion|celular|comision|enviaste|exitoso|pago|quinones|codigo|seguridad|datos|transaccion)\b/i;
+
+    let topY = null;
+    for (const ln of validLines) {
+        if (ln.bbox.y1 <= h * 0.58 && regexHeaderTop.test(ln.norm)) {
+            topY = Math.max(topY ?? 0, ln.bbox.y1 + Math.max(3, Math.round(h * 0.004)));
+        }
+    }
+
+    const minBottomSearchY = topY !== null
+        ? (topY + Math.round(h * 0.032))
+        : Math.round(h * 0.22);
+
+    let bottomY = null;
+    for (const ln of validLines) {
+        if (ln.bbox.y0 <= minBottomSearchY) continue;
+        const esMeta = regexBottomMeta.test(ln.norm);
+        const esTitular = !/\d/.test(ln.raw)
+            && regexTitular.test(ln.raw)
+            && !regexPalabrasNoTitular.test(ln.norm);
+        if (esMeta || esTitular) {
+            bottomY = ln.bbox.y0 - Math.max(3, Math.round(h * 0.004));
+            break;
+        }
+    }
+
+    let sy = defaultBand.sy;
+    let sh = defaultBand.sh;
+
+    if (topY !== null && bottomY !== null && (bottomY - topY) >= h * 0.042 && (bottomY - topY) <= h * 0.36) {
+        sy = topY;
+        sh = bottomY - topY;
+    } else if (topY !== null && topY < h * 0.62) {
+        sy = topY;
+        sh = Math.min(Math.round(h * 0.19), h - sy);
+    } else if (bottomY !== null && bottomY > h * 0.20) {
+        sy = Math.max(Math.round(h * 0.14), bottomY - Math.round(h * 0.18));
+        sh = Math.max(Math.round(h * 0.06), bottomY - sy);
+    }
+
+    // Si alguna línea dentro de la franja ya contiene S/ o dígitos del monto, asegurar que su bbox completo quede incluido
+    for (const ln of validLines) {
+        if (ln.bbox.y0 >= sy - Math.round(h * 0.015) && ln.bbox.y1 <= sy + sh + Math.round(h * 0.015)) {
+            if (/(?:(?:s|5|\$)\s*\/|\bpen\b|\d)/i.test(ln.norm) && !regexHeaderTop.test(ln.norm) && !regexBottomMeta.test(ln.norm)) {
+                const padV = Math.max(4, Math.round(h * 0.006));
+                const newTop = Math.max(0, Math.min(sy, ln.bbox.y0 - padV));
+                const newBot = Math.min(h, Math.max(sy + sh, ln.bbox.y1 + padV));
+                sy = newTop;
+                sh = newBot - newTop;
+            }
+        }
+    }
+
+    sy = Math.max(0, Math.min(h - 20, Math.round(sy)));
+    sh = Math.max(20, Math.min(h - sy, Math.round(sh)));
+
+    return {
+        sx: Math.round(w * 0.05),
+        sy,
+        sw: Math.max(1, Math.round(w * 0.90)),
+        sh
+    };
+}
+
+/**
+ * Recorta la franja del monto aislando los dígitos mediante bounding boxes (resOcr.data.lines)
+ * o proporción segura, añade margen blanco (con escalado 2x si la franja es baja) y permite
+ * modo binarizado o escala de grises contrastada para el reintento sin whitelist agresivo.
+ */
+export function recortarZonaMonto(ocrCanvas, ocrLines = null, opts = {}) {
     if (typeof document === 'undefined' || !ocrCanvas || typeof ocrCanvas.getContext !== 'function') {
         return ocrCanvas;
     }
@@ -975,14 +1129,13 @@ export function recortarZonaMonto(ocrCanvas) {
     const h = ocrCanvas.height || 0;
     if (!w || !h) return ocrCanvas;
 
-    const sx = Math.round(w * 0.04);
-    const sy = Math.round(h * 0.27);
-    const sw = Math.max(1, Math.round(w * 0.72));
-    const sh = Math.max(1, Math.round(h * 0.20));
+    const binarizar = opts?.binarizar !== false;
+    const { sx, sy, sw, sh } = calcularBandaMontoDesdeLineas(w, h, ocrLines);
 
-    const pad = 12;
-    const dstW = sw;
-    const dstH = sh;
+    const scale = sh < 180 ? 2 : 1;
+    const pad = 18;
+    const dstW = sw * scale;
+    const dstH = sh * scale;
 
     const cRoi = document.createElement('canvas');
     cRoi.width = dstW + pad * 2;
@@ -997,7 +1150,13 @@ export function recortarZonaMonto(ocrCanvas) {
     const px = imgData.data;
     for (let i = 0; i < px.length; i += 4) {
         const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-        const v = lum < 132 ? 0 : 255;
+        let v;
+        if (binarizar) {
+            v = lum < 142 ? 0 : 255;
+        } else {
+            // Escala de grises suave con contraste reforzado para no amputar trazos de montos enteros como "S/ 12"
+            v = lum > 225 ? 255 : Math.max(0, Math.min(255, Math.round((lum - 45) * 1.32)));
+        }
         px[i] = v;
         px[i + 1] = v;
         px[i + 2] = v;
@@ -1032,7 +1191,8 @@ export function seleccionarMontoDesdeTextoRoi(textoZonaMontoRaw, montoEsperadoRo
 
     for (let idx = 0; idx < lineasRoi.length; idx++) {
         const linea = lineasRoi[idx];
-        const mLinea = linea.match(/^(?:[S$s5\/|!.\-\s]{0,4})?(\d+(?:\s*[.,]\s*\d{3})*(?:\s*[.,]\s*\d{1,2})?|\d+(?:\s*[.,]\s*\d{1,2})?)\s*[.,]?$/);
+        if (/^\d[ \t]+\d[ \t]+\d$/.test(linea) || /seguridad/i.test(linea)) continue;
+        const mLinea = linea.match(/^(?:(?:[Ss$]\s*[\/|!lI.]?|5\s*[\/|!])\s*|[.\-\s]{0,2})?(\d+(?:\s*[.,]\s*\d{3})*(?:\s*[.,]\s*\d{1,2})?|\d+(?:\s*[.,]\s*\d{1,2})?)\s*[.,]?$/);
         if (!mLinea) continue;
         const rawNum = mLinea[1];
         const val = parseMontoPeruano(rawNum);
@@ -1148,25 +1308,51 @@ export async function analizarComprobantePago(archivoImagen, datosPedido = {}, d
         const primerPaseSinCoincidencia = evaluacion.montoLeido === null
             || (montoEsperadoPass2 !== null && montoEsperadoPass2 !== undefined && montoEsperadoPass2 !== '' && !evaluacion.montoCoincide);
 
-        // Segundo pase OCR en ROI de monto si el primer escaneo no leyó monto o no coincidió con montoEsperado
+        // Segundo pase OCR en ROI de monto (aislado por bounding boxes de resOcr.data.lines) si el primer escaneo falló
         if (primerPaseSinCoincidencia) {
-            const canvasZonaMonto = recortarZonaMonto(ocrInput);
+            const ocrLinesPass1 = resOcr?.data?.lines || null;
+            const esperadoNumPass2 = (montoEsperadoPass2 !== null && montoEsperadoPass2 !== undefined && montoEsperadoPass2 !== '')
+                ? Number(montoEsperadoPass2)
+                : null;
+
+            // Pase 2A: ROI binarizado con PSM 11
+            const canvasZonaMontoBin = recortarZonaMonto(ocrInput, ocrLinesPass1, { binarizar: true });
             await worker.setParameters({
                 tessedit_pageseg_mode: '11',
                 tessedit_char_whitelist: '0123456789.,S/ '
             });
-            const resRoi = await worker.recognize(canvasZonaMonto);
-            const textoZonaMontoRaw = resRoi?.data?.text || '';
-            console.log('[OCR] Texto zona monto:', textoZonaMontoRaw);
+            const resRoiA = await worker.recognize(canvasZonaMontoBin);
+            const textoZonaMontoRawA = resRoiA?.data?.text || '';
+            console.log('[OCR] Texto zona monto (2A):', textoZonaMontoRawA);
 
-            const montoRescatado = seleccionarMontoDesdeTextoRoi(textoZonaMontoRaw, montoEsperadoPass2, monedaVendedorPass2);
-            const esperadoNumPass2 = (montoEsperadoPass2 !== null && montoEsperadoPass2 !== undefined && montoEsperadoPass2 !== '')
-                ? Number(montoEsperadoPass2)
-                : null;
-            const rescatadoCoincide = montoRescatado !== null
+            let montoRescatado = seleccionarMontoDesdeTextoRoi(textoZonaMontoRawA, montoEsperadoPass2, monedaVendedorPass2);
+            let rescatadoCoincide = montoRescatado !== null
                 && esperadoNumPass2 !== null
                 && Number.isFinite(esperadoNumPass2)
                 && Math.abs(montoRescatado - esperadoNumPass2) < 0.01;
+
+            // Pase 2B: Reintento sin tessedit_char_whitelist agresivo (ideal para montos enteros como "S/ 12" o "S 12")
+            if (montoRescatado === null || (esperadoNumPass2 !== null && Number.isFinite(esperadoNumPass2) && !rescatadoCoincide)) {
+                const canvasZonaMontoSuave = recortarZonaMonto(ocrInput, ocrLinesPass1, { binarizar: false });
+                await worker.setParameters({
+                    tessedit_pageseg_mode: '6',
+                    tessedit_char_whitelist: ''
+                });
+                const resRoiB = await worker.recognize(canvasZonaMontoSuave);
+                const textoZonaMontoRawB = resRoiB?.data?.text || '';
+                console.log('[OCR] Texto zona monto sin whitelist (2B):', textoZonaMontoRawB);
+
+                const montoRescatadoB = seleccionarMontoDesdeTextoRoi(textoZonaMontoRawB, montoEsperadoPass2, monedaVendedorPass2);
+                const coincideB = montoRescatadoB !== null
+                    && esperadoNumPass2 !== null
+                    && Number.isFinite(esperadoNumPass2)
+                    && Math.abs(montoRescatadoB - esperadoNumPass2) < 0.01;
+
+                if (coincideB || (montoRescatado === null && montoRescatadoB !== null)) {
+                    montoRescatado = montoRescatadoB;
+                    rescatadoCoincide = coincideB;
+                }
+            }
 
             if (montoRescatado !== null && (evaluacion.montoLeido === null || rescatadoCoincide)) {
                 textoCrudo = `S/ ${montoRescatado}\n${textoCrudo}`;
