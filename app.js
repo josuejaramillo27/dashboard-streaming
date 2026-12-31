@@ -207,21 +207,112 @@ window.recordVerifiedDelivery = async ({ pedidoId, vendedorId, plataforma, tipo 
         codigoMask: maskVerifiedPortalCode(codigo)
     };
 
+    // 1. Delegar persistencia principal al backend (Admin SDK) para evitar bloqueos o errores de permisos en navegador
+    let backendSaved = false;
     try {
-        await setDoc(doc(db, "entregasVerificadas", cleanId), record);
+        const resp = await fetch('https://bot.panelagc.com/api/registrar-evidencia', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                pedidoId: pedidoId || '',
+                vendedorId: cleanSeller,
+                plataforma: record.plataforma,
+                tipo: record.tipo,
+                nombre,
+                telefono,
+                codigo,
+                fecha: record.fecha
+            })
+        });
+        if (resp.ok) backendSaved = true;
     } catch (_) { }
 
+    // 2. Si el comprador no tiene sesión activa del vendedor, no intentar escrituras directas en Firestore desde el cliente
+    if (!currentUser || currentUser.uid !== cleanSeller) {
+        return record;
+    }
+
+    // 3. Si el vendedor tiene sesión activa en el panel, actualizar su caché local y perfil sin lanzar errores en consola
     try {
-        if (currentUser && currentUser.uid === cleanSeller && currentUserData) {
+        if (currentUserData) {
             const existing = Array.isArray(currentUserData.entregasVerificadas) ? currentUserData.entregasVerificadas : [];
             const deduped = [record, ...existing.filter(e => e && e.id !== cleanId)].slice(0, 80);
-            await updateDoc(doc(db, "users", cleanSeller), { entregasVerificadas: deduped });
             currentUserData.entregasVerificadas = deduped;
+            if (!backendSaved) {
+                await updateDoc(doc(db, "users", cleanSeller), { entregasVerificadas: deduped });
+            }
         }
-    } catch (errEv) {
-        console.warn("No se pudo sincronizar entregasVerificadas en perfil:", errEv);
+    } catch (_) { }
+
+    if (!backendSaved) {
+        try {
+            await setDoc(doc(db, "entregasVerificadas", cleanId), record);
+        } catch (_) { }
     }
+
     return record;
+};
+
+window.syncPublicVerifiedDeliveries = async (vendedorId, embeddedList = []) => {
+    const cleanSeller = String(vendedorId || '').trim();
+    const mapById = new Map();
+    const addItems = (arr) => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach((ev, idx) => {
+            if (!ev || typeof ev !== 'object') return;
+            const key = String(ev.id || `ev_${idx}_${ev.fecha || ''}`);
+            mapById.set(key, { ...ev, id: key });
+        });
+    };
+
+    addItems(embeddedList);
+    addItems(window.publicVerifiedDeliveriesCache);
+
+    if (cleanSeller) {
+        let collectionLoaded = false;
+        try {
+            const qEv = query(collection(db, "entregasVerificadas"), where("vendedorId", "==", cleanSeller), limit(80));
+            const snapEv = await getDocs(qEv);
+            collectionLoaded = true;
+            if (!snapEv.empty) {
+                addItems(snapEv.docs.map(d => ({ id: d.id, ...d.data() })));
+            }
+        } catch (_) {
+            // Silencioso si las reglas de Firestore restringen lectura pública directa de entregasVerificadas
+        }
+
+        if (!collectionLoaded || mapById.size === 0) {
+            try {
+                const respEv = await fetch(`https://bot.panelagc.com/api/evidencias-publicas/${encodeURIComponent(cleanSeller)}`);
+                if (respEv.ok) {
+                    const jsonEv = await respEv.json().catch(() => ({}));
+                    if (Array.isArray(jsonEv?.items) && jsonEv.items.length > 0) {
+                        addItems(jsonEv.items);
+                    }
+                }
+            } catch (_) { }
+        }
+    }
+
+    const merged = Array.from(mapById.values())
+        .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
+        .slice(0, 80);
+
+    window.publicVerifiedDeliveriesCache = merged;
+    if (window.publicStoreDataCache && window.publicStoreDataCache.uid === cleanSeller) {
+        window.publicStoreDataCache.entregasVerificadas = merged;
+    }
+
+    const refBtn = document.getElementById('publicStoreReferencesBtn');
+    if (refBtn) {
+        const hasManualRefs = Array.isArray(window.publicStoreDataCache?.storeReferences)
+            && window.publicStoreDataCache.storeReferences.length > 0;
+        if (hasManualRefs || merged.length > 0) {
+            refBtn.style.display = 'inline-flex';
+        }
+    }
+
+    return merged;
 };
 
 const macPalette = ['#FF2D55', '#5856D6', '#FF9500', '#34C759', '#007AFF', '#AF52DE', '#FF3B30', '#FFCC00', '#5AC8FA'];
@@ -6377,26 +6468,8 @@ const checkPublicStore = async () => {
             if (refBtn) {
                 refBtn.style.display = (hasManualRefs || hasEmbeddedVerified) ? 'inline-flex' : 'none';
             }
-            // Sincronizar también la colección pública entregasVerificadas en segundo plano
-            (async () => {
-                try {
-                    const qEv = query(collection(db, "entregasVerificadas"), where("vendedorId", "==", data.uid), limit(80));
-                    const snapEv = await getDocs(qEv);
-                    if (!snapEv.empty) {
-                        const mapById = new Map();
-                        (window.publicVerifiedDeliveriesCache || []).forEach(e => { if (e && e.id) mapById.set(e.id, e); });
-                        snapEv.docs.forEach(d => {
-                            const ev = { id: d.id, ...d.data() };
-                            mapById.set(ev.id, ev);
-                        });
-                        window.publicVerifiedDeliveriesCache = Array.from(mapById.values())
-                            .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
-                        if (refBtn && window.publicVerifiedDeliveriesCache.length > 0) {
-                            refBtn.style.display = 'inline-flex';
-                        }
-                    }
-                } catch (_) { }
-            })();
+            // Sincronizar entregasVerificadas (users + colección filtrada por vendedorId + respaldo API) sin errores de permisos
+            window.syncPublicVerifiedDeliveries(data.uid, data.entregasVerificadas).catch(() => { });
             // 🔥 Cuando el catálogo carga con éxito, movemos todo hacia arriba sin forzar paddingTop fijo
             const storeViewEl = document.getElementById('publicStoreView');
             if (storeViewEl) {
@@ -7919,9 +7992,25 @@ window.submitCheckout = async () => {
         const vendedorId = data.uid;
 
         const compressedReceipt = await compressImageFile(file, { maxWidth: 900, quality: 0.78 });
-        const storageRef = ref(storage, `comprobantes/${vendedorId}_${Date.now()}_${compressedReceipt.name}`);
-        await uploadBytes(storageRef, compressedReceipt);
-        const comprobanteUrl = await getDownloadURL(storageRef);
+        let comprobanteUrl = '';
+        let storageUploadIssue = '';
+        try {
+            const storageRef = ref(storage, `comprobantes/${vendedorId}_${Date.now()}_${compressedReceipt.name}`);
+            await uploadBytes(storageRef, compressedReceipt);
+            comprobanteUrl = await getDownloadURL(storageRef);
+        } catch (errUpload) {
+            const upCode = String(errUpload?.code || '').toLowerCase();
+            const upMsg = String(errUpload?.message || '');
+            const isStoragePermOrQuota = upCode.includes('storage/unauthorized')
+                || upCode.includes('storage/quota-exceeded')
+                || /storage\/(unauthorized|quota-exceeded)|unauthorized|permission|quota[\s_-]*exceeded/i.test(upMsg);
+            if (!isStoragePermOrQuota) {
+                throw errUpload;
+            }
+            storageUploadIssue = (upCode.includes('quota') || /quota[\s_-]*exceeded/i.test(upMsg)) ? 'quota' : 'unauthorized';
+            const ocrThumb = window.currentCheckoutOcrResult?.previewDataUrl || '';
+            comprobanteUrl = (ocrThumb && ocrThumb.length < 280000) ? ocrThumb : 'COMPROBANTE_POR_WHATSAPP';
+        }
 
         // -- REVERSE LOOKUP Y DETALLE POR ÍTEM --
         const rules = getActiveStoreStockRules(false);
@@ -8024,10 +8113,45 @@ window.submitCheckout = async () => {
         const dataTienda = window.publicStoreDataCache || portalStoreData;
         const vendedorNum = dataTienda.phone ? dataTienda.phone.replace(/[^\d]/g, '') : '';
         const orderUrlForWa = window.getOrderTrackingUrl(dataTienda, vendedorId, pedidoId);
-        const wsText = `Hola, acabo de pagar mi pedido en tu tienda web.\n\n*🛒 Producto:* ${currentCheckoutItem.platform}\n*💰 Total Pagado:* ${window.formatStorePrice(currentCheckoutItem.price)}\n*👤 A nombre de:* ${name}\n*🔎 Pedido:* ${orderUrlForWa}\n\nPor favor, verifica mi comprobante para entregarme el acceso.`;
+        const wsText = storageUploadIssue
+            ? `Hola, acabo de pagar mi pedido en tu tienda web.\n\n*🛒 Producto:* ${currentCheckoutItem.platform}\n*💰 Total Pagado:* ${window.formatStorePrice(currentCheckoutItem.price)}\n*👤 A nombre de:* ${name}\n*🔎 Seguimiento de mi pedido:* ${orderUrlForWa}\n\nTe adjunto la captura de mi comprobante de pago por aquí para validar mi entrega.`
+            : `Hola, acabo de pagar mi pedido en tu tienda web.\n\n*🛒 Producto:* ${currentCheckoutItem.platform}\n*💰 Total Pagado:* ${window.formatStorePrice(currentCheckoutItem.price)}\n*👤 A nombre de:* ${name}\n*🔎 Pedido:* ${orderUrlForWa}\n\nPor favor, verifica mi comprobante para entregarme el acceso.`;
         const waUrl = `https://wa.me/${vendedorNum}?text=${encodeURIComponent(wsText)}`;
 
         const inPublicStore = document.getElementById('publicStoreView')?.style.display === 'block';
+
+        if (storageUploadIssue) {
+            if (inPublicStore && typeof window.openPublicOrderTracking === 'function') {
+                window.openPublicOrderTracking(pedidoId, {
+                    updateUrl: true,
+                    waNotifyUrl: waUrl
+                });
+            }
+            const issueNote = storageUploadIssue === 'quota'
+                ? 'El almacenamiento temporal de imágenes está lleno, pero <b>tu pedido y enlace de seguimiento ya quedaron registrados</b>.'
+                : 'No se pudo adjuntar la imagen directamente en el servidor, pero <b>tu pedido y enlace de seguimiento ya quedaron registrados</b>.';
+            window.showNotification("⚠️ Pedido registrado. Envía tu captura por WhatsApp usando el botón directo.");
+            Swal.fire({
+                icon: 'warning',
+                title: 'Envía tu comprobante por WhatsApp',
+                html: `<p style="font-size:14px; color:var(--mac-text-secondary); line-height:1.5;">${issueNote}<br><br><b>Pulsa el botón verde para enviar tu captura por WhatsApp</b> (ya incluye tu enlace de seguimiento en vivo).</p>`,
+                confirmButtonText: '<i class="bx bxl-whatsapp" style="font-size:19px; vertical-align:middle;"></i> Enviar Comprobante por WhatsApp',
+                confirmButtonColor: '#25D366',
+                showCancelButton: true,
+                cancelButtonText: 'Ver seguimiento del pedido',
+                allowOutsideClick: false,
+                background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+                color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000'
+            }).then((resSwal) => {
+                if (resSwal.isConfirmed && waUrl) {
+                    window.open(waUrl, '_blank');
+                } else if (!inPublicStore && resSwal.dismiss === Swal.DismissReason.cancel) {
+                    window.location.href = orderUrlForWa;
+                }
+            });
+            return;
+        }
+
         if (inPublicStore && typeof window.openPublicOrderTracking === 'function') {
             window.openPublicOrderTracking(pedidoId, {
                 updateUrl: true,
@@ -8070,19 +8194,27 @@ window.submitCheckout = async () => {
     } catch (error) {
         const errCode = String(error?.code || '').toLowerCase();
         const errMsg = String(error?.message || '');
-        if (errCode.includes('storage/quota-exceeded') || /quota[\s_-]*exceeded/i.test(errMsg)) {
+        if (
+            errCode.includes('storage/unauthorized')
+            || errCode.includes('storage/quota-exceeded')
+            || /storage\/(unauthorized|quota-exceeded)|quota[\s_-]*exceeded/i.test(errMsg)
+        ) {
             const dataTiendaErr = window.publicStoreDataCache || portalStoreData || {};
+            const vendedorIdErr = dataTiendaErr.uid || '';
             const vendedorNumErr = dataTiendaErr.phone ? String(dataTiendaErr.phone).replace(/[^\d]/g, '') : '';
             const prodLabelErr = currentCheckoutItem?.platform || 'mi pedido';
             const totalLblErr = currentCheckoutItem ? window.formatStorePrice(currentCheckoutItem.price) : '';
-            const wsQuotaText = `Hola, acabo de realizar el pago de *${prodLabelErr}* (${totalLblErr}) a nombre de *${name}*, pero el almacenamiento de comprobantes está lleno. Te adjunto mi captura de pago por aquí para validar mi entrega.`;
+            const fallbackTrackUrl = (typeof window.getStoreUrl === 'function' && vendedorIdErr)
+                ? `${window.getCleanBaseUrl()}/?tienda=${encodeURIComponent(dataTiendaErr.storeAlias || vendedorIdErr)}`
+                : window.location.href;
+            const wsQuotaText = `Hola, acabo de realizar el pago de *${prodLabelErr}* (${totalLblErr}) a nombre de *${name}*.\n*🔎 Tienda:* ${fallbackTrackUrl}\n\nTe adjunto mi captura de comprobante por aquí para validar mi entrega.`;
             const waQuotaUrl = vendedorNumErr ? `https://wa.me/${vendedorNumErr}?text=${encodeURIComponent(wsQuotaText)}` : '';
 
-            window.showNotification("⚠️ Almacenamiento temporal lleno. Envía tu comprobante directo por WhatsApp.");
+            window.showNotification("⚠️ No se pudo subir la imagen. Envía tu comprobante directo por WhatsApp.");
             Swal.fire({
                 icon: 'warning',
                 title: 'Envía tu comprobante por WhatsApp',
-                html: `<p style="font-size:14px; color:var(--mac-text-secondary); line-height:1.5;">El buzón web de imágenes alcanzó su límite diario. <b>Por favor, avísale al vendedor por WhatsApp adjuntando la captura de tu comprobante</b> para entregarte tu pedido de inmediato.</p>`,
+                html: `<p style="font-size:14px; color:var(--mac-text-secondary); line-height:1.5;">No fue posible subir la captura directamente. <b>Por favor, avísale al vendedor por WhatsApp adjuntando la foto de tu comprobante</b> para entregarte tu pedido de inmediato.</p>`,
                 confirmButtonText: '<i class="bx bxl-whatsapp" style="font-size:19px; vertical-align:middle;"></i> Enviar Comprobante por WhatsApp',
                 confirmButtonColor: '#25D366',
                 showCancelButton: true,
@@ -8888,16 +9020,21 @@ window.openPedidosModal = async () => {
                 }
             }
 
+            const hasReceiptImg = pedido.comprobanteUrl && pedido.comprobanteUrl !== 'COMPROBANTE_POR_WHATSAPP';
+            const receiptPreviewHtml = hasReceiptImg
+                ? `<a href="${pedido.comprobanteUrl}" target="_blank" style="display:block; width:100%; text-align:center;">
+                        <img src="${pedido.comprobanteUrl}" onerror="window.handleStoreImageError(this, 'ref')" style="max-width:100%; max-height:220px; width:auto; height:auto; border-radius:8px; object-fit:contain; border:1px solid var(--mac-border); box-shadow:0 2px 6px rgba(0,0,0,0.08); transition:transform 0.2s;" onmouseover="this.style.transform='scale(1.03)'" onmouseout="this.style.transform='scale(1)'">
+                    </a>
+                    <span style="font-size:11px; color:var(--mac-blue); margin-top:8px; font-weight:600;"><i class='bx bx-zoom-in'></i> Ver completo</span>`
+                : `<div style="padding:18px 10px; text-align:center; color:var(--mac-green); font-size:12px; font-weight:700;"><i class='bx bxl-whatsapp' style="font-size:28px; display:block; margin-bottom:6px;"></i>Enviado por WhatsApp</div>`;
+
             const div = document.createElement('div');
             div.className = "pedido-card-grid";
             div.style.cssText = "background:var(--mac-surface); padding:20px; border-radius:14px; border:1px solid var(--mac-border); box-shadow:0 2px 8px rgba(0,0,0,0.04); display:grid; grid-template-columns: 200px 1fr; gap:20px; align-items:start;";
             div.innerHTML = `
                 <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; background:var(--mac-gray); padding:12px; border-radius:10px; border:1px solid var(--mac-border); height:100%; box-sizing:border-box;">
                     <span style="font-size:11px; font-weight:700; color:var(--mac-text-secondary); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">Comprobante</span>
-                    <a href="${pedido.comprobanteUrl}" target="_blank" style="display:block; width:100%; text-align:center;">
-                        <img src="${pedido.comprobanteUrl}" style="max-width:100%; max-height:220px; width:auto; height:auto; border-radius:8px; object-fit:contain; border:1px solid var(--mac-border); box-shadow:0 2px 6px rgba(0,0,0,0.08); transition:transform 0.2s;" onmouseover="this.style.transform='scale(1.03)'" onmouseout="this.style.transform='scale(1)'">
-                    </a>
-                    <span style="font-size:11px; color:var(--mac-blue); margin-top:8px; font-weight:600;"><i class='bx bx-zoom-in'></i> Ver completo</span>
+                    ${receiptPreviewHtml}
                 </div>
                 <div style="display:flex; flex-direction:column; gap:12px;">
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:1px solid var(--mac-border); padding-bottom:10px;">
@@ -8954,6 +9091,9 @@ window.confirmarRevisionPagoAuto = async (pedidoId) => {
             estado: "aprobado",
             ocrPagoRevisadoAt: new Date().toISOString()
         });
+        if (currentUser?.uid) {
+            window.recordVerifiedDelivery({ pedidoId, vendedorId: currentUser.uid }).catch(() => { });
+        }
         window.playAgcSound('sale');
         window.showNotification("✅ Pago confirmado y pedido movido de pendientes.");
         await window.openPedidosModal();
@@ -17511,20 +17651,17 @@ function formatVerifiedDeliveryDateTime(isoStr) {
 
 window.openPublicReferences = async () => {
     const storeData = window.publicStoreDataCache || {};
-    // Intentar refrescar entregasVerificadas desde la colección pública
     if (storeData.uid) {
-        try {
-            const qEv = query(collection(db, "entregasVerificadas"), where("vendedorId", "==", storeData.uid), limit(80));
-            const snapEv = await getDocs(qEv);
-            if (!snapEv.empty) {
-                window.publicVerifiedDeliveriesCache = snapEv.docs.map(d => ({ id: d.id, ...d.data() }));
-            }
-        } catch (_) { }
+        await window.syncPublicVerifiedDeliveries(storeData.uid, storeData.entregasVerificadas);
     }
 
     const refs = Array.isArray(storeData.storeReferences) ? storeData.storeReferences : [];
     const verified = getMergedPublicVerifiedDeliveries();
     const filterSelect = document.getElementById('publicRefFilter');
+    const salesCountEl = document.getElementById('publicRefSalesCount');
+    if (salesCountEl) {
+        salesCountEl.textContent = String(storeData.storeSalesCount || verified.length || 0);
+    }
 
     const platSet = new Set();
     refs.forEach(r => { if (r?.platform) platSet.add(String(r.platform).trim()); });
