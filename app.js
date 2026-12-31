@@ -253,6 +253,374 @@ window.recordVerifiedDelivery = async ({ pedidoId, vendedorId, plataforma, tipo 
     return record;
 };
 
+function blobToDataUrlSafe(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('No se pudo codificar el recibo.'));
+        reader.readAsDataURL(blob);
+    });
+}
+
+function formatEvidenceReceiptDateLabel(fechaVencimiento = '', fechaIso = '') {
+    const rawExp = String(fechaVencimiento || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(rawExp)) {
+        const [y, m, d] = rawExp.slice(0, 10).split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        if (!Number.isNaN(dt.getTime())) {
+            return {
+                kicker: 'Válido hasta',
+                value: dt.toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' })
+            };
+        }
+    }
+    if (rawExp) {
+        return { kicker: 'Válido hasta', value: rawExp };
+    }
+    const ts = fechaIso ? new Date(fechaIso) : new Date();
+    const validTs = Number.isNaN(ts.getTime()) ? new Date() : ts;
+    return {
+        kicker: 'Fecha verificada',
+        value: validTs.toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' })
+    };
+}
+
+window.generateAndUploadReceiptEvidence = async ({
+    pedidoId = '',
+    vendedorId = '',
+    sellerData = null,
+    tipo = 'Compra',
+    plataforma = '',
+    clienteNombre = '',
+    clienteNumero = '',
+    precio = null,
+    moneda = '',
+    fechaVencimiento = '',
+    portalCode = '',
+    fechaIso = ''
+} = {}) => {
+    const cleanSeller = String(vendedorId || currentUser?.uid || '').trim();
+    const cleanPedidoId = String(pedidoId || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+    if (!cleanSeller || !cleanPedidoId || window.isDemoMode === true || typeof html2canvas !== 'function') {
+        return null;
+    }
+
+    const evidenceId = `ev_${cleanPedidoId}`;
+    if (!window._processedEvidenceReceiptIds) {
+        window._processedEvidenceReceiptIds = new Set();
+    }
+    if (window._processedEvidenceReceiptIds.has(evidenceId)) {
+        return null;
+    }
+
+    try {
+        if (localStorage.getItem(`agc_ev_img_${evidenceId}`) === '1') {
+            window._processedEvidenceReceiptIds.add(evidenceId);
+            return null;
+        }
+    } catch (_) { }
+
+    const resolvedSeller = sellerData
+        || (currentUser?.uid === cleanSeller ? currentUserData : null)
+        || (window.publicStoreDataCache?.uid === cleanSeller ? window.publicStoreDataCache : null)
+        || (typeof portalStoreData !== 'undefined' && portalStoreData?.uid === cleanSeller ? portalStoreData : null)
+        || {};
+
+    const candidateRefLists = [
+        resolvedSeller?.storeReferences,
+        currentUser?.uid === cleanSeller ? currentUserData?.storeReferences : null,
+        window.publicStoreDataCache?.uid === cleanSeller ? window.publicStoreDataCache?.storeReferences : null
+    ];
+    for (const refArr of candidateRefLists) {
+        if (!Array.isArray(refArr)) continue;
+        const foundRef = refArr.find(r =>
+            r && (
+                r.evidenceId === evidenceId
+                || r.pedidoId === cleanPedidoId
+                || String(r.url || '').includes(`/${evidenceId}.`)
+                || String(r.url || '').includes(`%2F${evidenceId}.`)
+            )
+        );
+        if (foundRef?.url) {
+            window._processedEvidenceReceiptIds.add(evidenceId);
+            return foundRef.url;
+        }
+    }
+
+    window._processedEvidenceReceiptIds.add(evidenceId);
+
+    try {
+        let effTipo = tipo;
+        let effPlat = plataforma;
+        let effNombre = clienteNombre;
+        let effNumero = clienteNumero;
+        let effPrecio = precio;
+        let effVencimiento = fechaVencimiento;
+        let effCode = portalCode;
+        let effFechaIso = fechaIso;
+
+        if (!effPlat || !effNombre || !effNumero || effPrecio === null || effPrecio === undefined || !effCode) {
+            try {
+                const pedSnap = await getDoc(doc(db, "pedidos", cleanPedidoId));
+                if (pedSnap.exists()) {
+                    const p = pedSnap.data() || {};
+                    if (p.evidenceImageUrl) {
+                        try { localStorage.setItem(`agc_ev_img_${evidenceId}`, '1'); } catch (_) { }
+                        return p.evidenceImageUrl;
+                    }
+                    effTipo = effTipo || (String(p.tipo || '').toLowerCase() === 'renovacion' ? 'Renovación' : 'Compra');
+                    effPlat = effPlat || p.plataformasEntregadas || p.plataforma || 'Streaming';
+                    effNombre = effNombre || p.clienteNombre || 'Cliente';
+                    effNumero = effNumero || p.clienteNumero || '';
+                    if (effPrecio === null || effPrecio === undefined) effPrecio = Number(p.precio || 0);
+                    effVencimiento = effVencimiento || p.fechaVencimiento || '';
+                    effCode = effCode || p.portalCode || '';
+                    effFechaIso = effFechaIso || p.entregadoAt || p.ocrPagoRevisadoAt || p.fecha || '';
+                }
+            } catch (_) { }
+        }
+
+        const isRenov = String(effTipo || '').toLowerCase().includes('renov');
+        const tipoLabel = isRenov ? 'Renovación' : 'Compra';
+        const rawPlat = String(effPlat || 'Streaming').trim() || 'Streaming';
+        const basePlats = [...new Set(
+            rawPlat.split(/[+,]/).map(p => p.replace(/\s*\(\d+\)\s*$/, '').trim()).filter(Boolean)
+        )];
+        const displayPlatform = basePlats.join(' + ') || rawPlat;
+        const primaryPlatform = basePlats[0] || rawPlat;
+        const maskedName = maskVerifiedClientName(effNombre);
+        const maskedPhone = maskVerifiedClientPhone(effNumero);
+        const maskedCode = maskVerifiedPortalCode(effCode);
+        const currSymbol = String(
+            moneda
+            || resolvedSeller.currency
+            || (currentUser?.uid === cleanSeller ? globalCurrency : '')
+            || 'S/'
+        ).trim();
+        const numericPrice = Number.isFinite(Number(effPrecio)) ? Number(effPrecio) : 0;
+        const dateMeta = formatEvidenceReceiptDateLabel(effVencimiento, effFechaIso);
+
+        // Renderizar recibo en #ticketTemplate usando cola exclusiva para no interferir con downloadTicket
+        const captureCanvasTask = async () => {
+            const ticketEl = document.getElementById('ticketTemplate');
+            if (!ticketEl) return null;
+
+            const brandEl = document.getElementById('ticketBrand');
+            const platEl = document.getElementById('ticketPlatform');
+            const clientEl = document.getElementById('ticketClient');
+            const phoneEl = document.getElementById('ticketPhone');
+            const codeRowEl = document.getElementById('ticketCodeRow');
+            const codeEl = document.getElementById('ticketPortalCode');
+            const dateLabelEl = document.getElementById('ticketDateLabel');
+            const dateEl = document.getElementById('ticketDate');
+            const priceEl = document.getElementById('ticketPrice');
+            const pillEl = document.getElementById('ticketVerifiedPill');
+            const pillTextEl = document.getElementById('ticketVerifiedPillText');
+            const metaEl = document.getElementById('ticketEvidenceMeta');
+            const ticketLogo = document.getElementById('ticketLogo');
+
+            if (brandEl) brandEl.innerText = resolvedSeller.name || 'Distribuidor A.G.C.';
+            if (platEl) platEl.innerText = displayPlatform;
+            if (clientEl) clientEl.innerText = maskedName;
+            if (phoneEl) phoneEl.innerText = maskedPhone;
+            if (codeEl) codeEl.innerText = maskedCode;
+            if (codeRowEl) codeRowEl.style.display = effCode ? '' : 'none';
+            if (dateLabelEl) dateLabelEl.innerText = dateMeta.kicker;
+            if (dateEl) dateEl.innerText = dateMeta.value;
+            if (priceEl) priceEl.innerText = `${currSymbol}${numericPrice.toFixed(2)}`;
+            if (pillTextEl) pillTextEl.innerText = isRenov ? 'RENOVACIÓN VERIFICADA' : 'COMPRA VERIFICADA';
+            if (pillEl) pillEl.classList.toggle('is-renovacion', isRenov);
+            if (metaEl) metaEl.innerText = `#${cleanPedidoId.slice(-6).toUpperCase()}`;
+
+            if (ticketLogo) {
+                if (resolvedSeller.logoUrl) {
+                    await new Promise((resolve) => {
+                        let settled = false;
+                        const done = () => { if (!settled) { settled = true; resolve(); } };
+                        const timer = setTimeout(() => {
+                            ticketLogo.style.display = 'none';
+                            done();
+                        }, 2500);
+
+                        const img = new Image();
+                        img.crossOrigin = 'anonymous';
+                        img.onload = () => {
+                            clearTimeout(timer);
+                            try {
+                                const tempCanvas = document.createElement('canvas');
+                                tempCanvas.width = img.naturalWidth || img.width || 88;
+                                tempCanvas.height = img.naturalHeight || img.height || 88;
+                                const ctx = tempCanvas.getContext('2d');
+                                ctx.drawImage(img, 0, 0, tempCanvas.width, tempCanvas.height);
+                                ticketLogo.src = tempCanvas.toDataURL('image/png');
+                                ticketLogo.style.display = 'inline-block';
+                            } catch (_) {
+                                ticketLogo.style.display = 'none';
+                            }
+                            done();
+                        };
+                        img.onerror = () => {
+                            clearTimeout(timer);
+                            ticketLogo.style.display = 'none';
+                            done();
+                        };
+                        img.src = resolvedSeller.logoUrl + (resolvedSeller.logoUrl.includes('?') ? '&' : '?') + 'cb=' + Date.now();
+                    });
+                } else {
+                    ticketLogo.style.display = 'none';
+                }
+            }
+
+            ticketEl.setAttribute('data-mode', 'evidence');
+            ticketEl.style.left = '0px';
+            try {
+                await new Promise(r => requestAnimationFrame(() => setTimeout(r, 40)));
+                return await html2canvas(ticketEl, {
+                    backgroundColor: '#0D0F14',
+                    scale: 2,
+                    useCORS: true,
+                    logging: false
+                });
+            } finally {
+                ticketEl.style.left = '-9999px';
+                ticketEl.setAttribute('data-mode', 'download');
+                if (dateLabelEl) dateLabelEl.innerText = 'Válido hasta';
+                if (codeRowEl) codeRowEl.style.display = '';
+            }
+        };
+
+        window._ticketTemplateMutex = (window._ticketTemplateMutex || Promise.resolve())
+            .then(captureCanvasTask, captureCanvasTask);
+        const rawCanvas = await window._ticketTemplateMutex;
+        if (!rawCanvas || !rawCanvas.width || !rawCanvas.height) {
+            window._processedEvidenceReceiptIds.delete(evidenceId);
+            return null;
+        }
+
+        // Redimensionar a ~720px de ancho y comprimir a WebP (calidad 0.78, fallback JPEG)
+        const targetWidth = 720;
+        const ratio = targetWidth / rawCanvas.width;
+        const targetHeight = Math.max(1, Math.round(rawCanvas.height * ratio));
+        const scaledCanvas = document.createElement('canvas');
+        scaledCanvas.width = targetWidth;
+        scaledCanvas.height = targetHeight;
+        const sCtx = scaledCanvas.getContext('2d');
+        sCtx.imageSmoothingEnabled = true;
+        sCtx.imageSmoothingQuality = 'high';
+        sCtx.drawImage(rawCanvas, 0, 0, targetWidth, targetHeight);
+
+        const encodedBlob = await new Promise((resolve) => {
+            scaledCanvas.toBlob((webpBlob) => {
+                if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0) {
+                    resolve(webpBlob);
+                } else {
+                    scaledCanvas.toBlob((jpgBlob) => resolve(jpgBlob || null), 'image/jpeg', 0.78);
+                }
+            }, 'image/webp', 0.78);
+        });
+
+        if (!encodedBlob || encodedBlob.size === 0) {
+            window._processedEvidenceReceiptIds.delete(evidenceId);
+            return null;
+        }
+
+        const isSellerSession = Boolean(currentUser && currentUser.uid === cleanSeller);
+        const ext = encodedBlob.type === 'image/webp' ? 'webp' : 'jpg';
+        const storagePath = `references/${cleanSeller}/ev_${cleanPedidoId}.${ext}`;
+        let finalDownloadUrl = '';
+
+        if (isSellerSession) {
+            try {
+                const evStorageRef = ref(storage, storagePath);
+                await uploadBytes(evStorageRef, encodedBlob, { contentType: encodedBlob.type });
+                finalDownloadUrl = await getDownloadURL(evStorageRef);
+            } catch (_) { }
+        }
+
+        let backendRefItem = null;
+        try {
+            const dataUrlPayload = finalDownloadUrl ? '' : await blobToDataUrlSafe(encodedBlob);
+            const resp = await fetch('https://bot.panelagc.com/api/registrar-evidencia', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pedidoId: cleanPedidoId,
+                    vendedorId: cleanSeller,
+                    plataforma: displayPlatform,
+                    tipo: tipoLabel,
+                    nombre: effNombre,
+                    telefono: effNumero,
+                    codigo: effCode,
+                    fecha: effFechaIso || new Date().toISOString(),
+                    referenceImageUrl: finalDownloadUrl || '',
+                    evidenceImageBase64: dataUrlPayload || ''
+                })
+            });
+            if (resp.ok) {
+                const respJson = await resp.json().catch(() => ({}));
+                if (respJson?.referenceUrl) finalDownloadUrl = respJson.referenceUrl;
+                if (respJson?.referenceEntry) backendRefItem = respJson.referenceEntry;
+            }
+        } catch (_) { }
+
+        // Fallback directo a Storage si el comprador está en navegador público y el endpoint aún no procesó el binario
+        if (!finalDownloadUrl && !isSellerSession) {
+            try {
+                const evStorageRef = ref(storage, storagePath);
+                await uploadBytes(evStorageRef, encodedBlob, { contentType: encodedBlob.type });
+                finalDownloadUrl = await getDownloadURL(evStorageRef);
+            } catch (_) { }
+        }
+
+        if (!finalDownloadUrl) {
+            window._processedEvidenceReceiptIds.delete(evidenceId);
+            return null;
+        }
+
+        const refEntry = backendRefItem || {
+            id: evidenceId,
+            evidenceId,
+            pedidoId: cleanPedidoId,
+            url: finalDownloadUrl,
+            platform: primaryPlatform,
+            platforms: basePlats.length > 0 ? basePlats : [primaryPlatform],
+            description: `${tipoLabel} verificada · ${maskedName} (${maskedPhone})`,
+            date: effFechaIso || new Date().toISOString(),
+            isAutoEvidence: true
+        };
+
+        const mergeRefIntoList = (prevArr) => {
+            const list = Array.isArray(prevArr) ? [...prevArr] : [];
+            const withoutDup = list.filter(r => r && r.evidenceId !== evidenceId && r.pedidoId !== cleanPedidoId);
+            return [refEntry, ...withoutDup];
+        };
+
+        if (isSellerSession && currentUserData) {
+            currentUserData.storeReferences = mergeRefIntoList(currentUserData.storeReferences);
+            if (!backendRefItem) {
+                try {
+                    await updateDoc(doc(db, "users", cleanSeller), { storeReferences: currentUserData.storeReferences });
+                } catch (_) { }
+            }
+            if (typeof window.renderStoreReferences === 'function') {
+                window.renderStoreReferences();
+            }
+        }
+
+        if (window.publicStoreDataCache && window.publicStoreDataCache.uid === cleanSeller) {
+            window.publicStoreDataCache.storeReferences = mergeRefIntoList(window.publicStoreDataCache.storeReferences);
+            const refBtn = document.getElementById('publicStoreReferencesBtn');
+            if (refBtn) refBtn.style.display = 'inline-flex';
+        }
+
+        try { localStorage.setItem(`agc_ev_img_${evidenceId}`, '1'); } catch (_) { }
+        return finalDownloadUrl;
+    } catch (_) {
+        window._processedEvidenceReceiptIds.delete(evidenceId);
+        return null;
+    }
+};
+
 window.syncPublicVerifiedDeliveries = async (vendedorId, embeddedList = []) => {
     const cleanSeller = String(vendedorId || '').trim();
     const mapById = new Map();
@@ -288,6 +656,16 @@ window.syncPublicVerifiedDeliveries = async (vendedorId, embeddedList = []) => {
                     const jsonEv = await respEv.json().catch(() => ({}));
                     if (Array.isArray(jsonEv?.items) && jsonEv.items.length > 0) {
                         addItems(jsonEv.items);
+                    }
+                    if (Array.isArray(jsonEv?.storeReferences) && jsonEv.storeReferences.length > 0 && window.publicStoreDataCache && window.publicStoreDataCache.uid === cleanSeller) {
+                        const existingRefs = Array.isArray(window.publicStoreDataCache.storeReferences) ? window.publicStoreDataCache.storeReferences : [];
+                        const refMap = new Map();
+                        [...jsonEv.storeReferences, ...existingRefs].forEach((r, rIdx) => {
+                            if (!r || !r.url) return;
+                            const rKey = r.evidenceId || r.id || r.url || `ref_${rIdx}`;
+                            if (!refMap.has(rKey)) refMap.set(rKey, r);
+                        });
+                        window.publicStoreDataCache.storeReferences = Array.from(refMap.values());
                     }
                 }
             } catch (_) { }
@@ -7039,13 +7417,13 @@ window.iniciarPagoAutomatico = async (metodo) => {
         }
     }
 
-    let clienteCorreo = '';
-    if (currentCheckoutItem.requiresInvite) {
-        clienteCorreo = document.getElementById('checkoutClientEmail').value.trim();
-        if (!clienteCorreo) return window.showNotification("⚠️ Debes ingresar tu correo para recibir la invitación.");
-    }
-
     const dataTiendaCheck = window.publicStoreDataCache || portalStoreData;
+    let clienteCorreo = (document.getElementById('checkoutClientEmail')?.value || '').trim();
+    if (currentCheckoutItem.requiresInvite) {
+        if (!clienteCorreo) return window.showNotification("⚠️ Debes ingresar tu correo para recibir la invitación.");
+    } else if (!clienteCorreo && typeof window.getStoreCustomerProfile === 'function') {
+        clienteCorreo = String(window.getStoreCustomerProfile(dataTiendaCheck)?.email || '').trim();
+    }
     const { mpEnabled, binanceEnabled } = window.getGatewayAvailability(dataTiendaCheck);
     if (metodo === 'mercadopago' && !mpEnabled) {
         return window.showNotification("⚠️ Este vendedor no tiene habilitado Mercado Pago en este momento.");
@@ -7200,6 +7578,22 @@ window.iniciarPagoAutomatico = async (metodo) => {
                 document.getElementById('floatingCartBtn').style.display = 'none';
                 document.getElementById('checkoutModal').style.display = 'none';
 
+                if (typeof window.generateAndUploadReceiptEvidence === 'function') {
+                    window.generateAndUploadReceiptEvidence({
+                        pedidoId,
+                        vendedorId,
+                        sellerData: dataTienda,
+                        tipo: currentCheckoutItem.isRenewal ? 'Renovación' : 'Compra',
+                        plataforma: dataResp.plataformasEntregadas || currentCheckoutItem.platform,
+                        clienteNombre: name,
+                        clienteNumero: phone,
+                        precio: currentCheckoutItem.price,
+                        moneda: dataTienda.currency || 'S/',
+                        fechaVencimiento: dataResp.fechaVencimiento || '',
+                        portalCode: dataResp.portalCode || ''
+                    }).catch(() => { });
+                }
+
                 const inPublicStore = document.getElementById('publicStoreView')?.style.display === 'block';
                 if (inPublicStore && typeof window.openPublicOrderTracking === 'function') {
                     Swal.close();
@@ -7237,6 +7631,22 @@ window.iniciarPagoAutomatico = async (metodo) => {
                 document.getElementById('cartBadge').innerText = '0';
                 document.getElementById('floatingCartBtn').style.display = 'none';
                 document.getElementById('checkoutModal').style.display = 'none';
+
+                if (typeof window.generateAndUploadReceiptEvidence === 'function') {
+                    window.generateAndUploadReceiptEvidence({
+                        pedidoId,
+                        vendedorId,
+                        sellerData: dataTienda,
+                        tipo: currentCheckoutItem.isRenewal ? 'Renovación' : 'Compra',
+                        plataforma: dataResp.plataformasEntregadas || currentCheckoutItem.platform,
+                        clienteNombre: name,
+                        clienteNumero: phone,
+                        precio: currentCheckoutItem.price,
+                        moneda: dataTienda.currency || 'S/',
+                        fechaVencimiento: dataResp.fechaVencimiento || '',
+                        portalCode: dataResp.portalCode || ''
+                    }).catch(() => { });
+                }
 
                 // Redirigir a Mercado Pago
                 window.location.href = dataResp.init_point;
@@ -7959,10 +8369,12 @@ window.submitCheckout = async () => {
         }
     }
 
-    let clienteCorreo = '';
+    const dataForProfile = window.publicStoreDataCache || portalStoreData;
+    let clienteCorreo = (document.getElementById('checkoutClientEmail')?.value || '').trim();
     if (currentCheckoutItem.requiresInvite) {
-        clienteCorreo = document.getElementById('checkoutClientEmail').value.trim();
         if (!clienteCorreo) return window.showNotification("⚠️ Debes ingresar tu correo para recibir la invitación.");
+    } else if (!clienteCorreo && typeof window.getStoreCustomerProfile === 'function') {
+        clienteCorreo = String(window.getStoreCustomerProfile(dataForProfile)?.email || '').trim();
     }
 
     const btn = document.getElementById('btnSubmitCheckout');
@@ -8064,6 +8476,7 @@ window.submitCheckout = async () => {
         }
 
         let ocrAutoApproved = false;
+        let ocrAutoMeta = null;
 
         // 2. Si el OCR dio VERDE, delegar la auto-renovación o auto-venta al servidor seguro (firebase-admin)
         if (isOcrVerde && (isRenewal || !requiereInvitacion)) {
@@ -8079,10 +8492,27 @@ window.submitCheckout = async () => {
                 const autoJson = await resOcrAuto.json().catch(() => ({}));
                 if (resOcrAuto.ok && autoJson && autoJson.autoApproved === true) {
                     ocrAutoApproved = true;
+                    ocrAutoMeta = autoJson;
                 }
             } catch (errOcrBackend) {
                 console.error("Error procesando auto-aprobación OCR en el servidor:", errOcrBackend);
             }
+        }
+
+        if (ocrAutoApproved && typeof window.generateAndUploadReceiptEvidence === 'function') {
+            window.generateAndUploadReceiptEvidence({
+                pedidoId,
+                vendedorId,
+                sellerData: data,
+                tipo: isRenewal ? 'Renovación' : 'Compra',
+                plataforma: ocrAutoMeta?.plataformasEntregadas || currentCheckoutItem.platform,
+                clienteNombre: name,
+                clienteNumero: phone,
+                precio: currentCheckoutItem.price,
+                moneda: data.currency || 'S/',
+                fechaVencimiento: ocrAutoMeta?.fechaVencimiento || '',
+                portalCode: ocrAutoMeta?.portalCode || ''
+            }).catch(() => { });
         }
 
         if (currentUser && currentUser.uid === vendedorId && typeof window.updatePendingOrdersBellBadge === 'function') {
@@ -9093,6 +9523,13 @@ window.confirmarRevisionPagoAuto = async (pedidoId) => {
         });
         if (currentUser?.uid) {
             window.recordVerifiedDelivery({ pedidoId, vendedorId: currentUser.uid }).catch(() => { });
+            if (typeof window.generateAndUploadReceiptEvidence === 'function') {
+                window.generateAndUploadReceiptEvidence({
+                    pedidoId,
+                    vendedorId: currentUser.uid,
+                    sellerData: currentUserData
+                }).catch(() => { });
+            }
         }
         window.playAgcSound('sale');
         window.showNotification("✅ Pago confirmado y pedido movido de pendientes.");
@@ -9332,8 +9769,10 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
 
             const nuevoClienteObj = {
                 userId: currentUser.uid,
+                pedidoId: pedidoId,
                 name: finalClientName,
                 phone: numeroBonito,
+                clientEmail: clienteCorreo || '',
                 platform: plataforma,
                 accountSaleType: 'Perfil',
                 accountEmail: clienteCorreo,
@@ -9352,9 +9791,17 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 color: macPalette[Math.floor(Math.random() * macPalette.length)]
             };
 
-            const docRef = await addDoc(collection(db, "clients"), nuevoClienteObj);
-            primerClienteId = docRef.id;
-            clients.unshift({ id: docRef.id, ...nuevoClienteObj });
+            const existingByOrderInv = clients.find(x => x.pedidoId && x.pedidoId === pedidoId);
+            if (existingByOrderInv?.id) {
+                await updateDoc(doc(db, "clients", existingByOrderInv.id), nuevoClienteObj);
+                primerClienteId = existingByOrderInv.id;
+                const cIdx = clients.findIndex(x => x.id === existingByOrderInv.id);
+                if (cIdx >= 0) clients[cIdx] = { ...clients[cIdx], ...nuevoClienteObj };
+            } else {
+                const docRef = await addDoc(collection(db, "clients"), nuevoClienteObj);
+                primerClienteId = docRef.id;
+                clients.unshift({ id: docRef.id, ...nuevoClienteObj });
+            }
 
             if (matrizId) {
                 try {
@@ -9454,12 +9901,14 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
 
             stock = deductDeliveredAccountsFromStock(stock, cuentasEntregar);
 
-            // Creamos UN SOLO cliente con todas las plataformas del combo
+            // Creamos o actualizamos UN SOLO cliente con idempotencia por pedidoId
             const cuentaPrincipal = cuentasEntregar[0];
             const nuevoClienteObj = {
                 userId: currentUser.uid,
+                pedidoId: pedidoId,
                 name: finalClientName,
                 phone: numeroBonito,
+                clientEmail: clienteCorreo || '',
                 platform: plataformasEntregadasStr,
                 accountSaleType: cuentaPrincipal.type === 'Completa' ? 'Cuenta Completa' : 'Perfil',
                 accountEmail: cuentaPrincipal.email,
@@ -9478,9 +9927,31 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
                 color: macPalette[Math.floor(Math.random() * macPalette.length)]
             };
 
-            const docRef = await addDoc(collection(db, "clients"), nuevoClienteObj);
-            primerClienteId = docRef.id;
-            clients.unshift({ id: docRef.id, ...nuevoClienteObj });
+            let existingOrderClientId = clients.find(x => x.pedidoId && x.pedidoId === pedidoId)?.id || null;
+            if (!existingOrderClientId && pedidoId) {
+                try {
+                    const qExist = query(
+                        collection(db, "clients"),
+                        where("userId", "==", currentUser.uid),
+                        where("pedidoId", "==", pedidoId),
+                        limit(1)
+                    );
+                    const snapExist = await getDocs(qExist);
+                    if (!snapExist.empty) existingOrderClientId = snapExist.docs[0].id;
+                } catch (_) { }
+            }
+
+            if (existingOrderClientId) {
+                await updateDoc(doc(db, "clients", existingOrderClientId), nuevoClienteObj);
+                primerClienteId = existingOrderClientId;
+                const cIdx = clients.findIndex(x => x.id === existingOrderClientId);
+                if (cIdx >= 0) clients[cIdx] = { ...clients[cIdx], ...nuevoClienteObj };
+                else clients.unshift({ id: existingOrderClientId, ...nuevoClienteObj });
+            } else {
+                const docRef = await addDoc(collection(db, "clients"), nuevoClienteObj);
+                primerClienteId = docRef.id;
+                clients.unshift({ id: docRef.id, ...nuevoClienteObj });
+            }
 
             await updateDoc(doc(db, "users", currentUser.uid), { inventory: stock });
             currentUserData.inventory = stock;
@@ -9552,6 +10023,7 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             portalCode: generatedPortalCode,
             clienteId: primerClienteId || null,
             plataformasEntregadas: plataformasEntregadasStr,
+            fechaVencimiento: dateFirebase,
             entregadoAt: entregadoIso
         });
         await window.recordVerifiedDelivery({
@@ -9564,6 +10036,22 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
             codigo: generatedPortalCode,
             fecha: entregadoIso
         });
+        if (typeof window.generateAndUploadReceiptEvidence === 'function') {
+            window.generateAndUploadReceiptEvidence({
+                pedidoId,
+                vendedorId: currentUser.uid,
+                sellerData: currentUserData,
+                tipo: 'Compra',
+                plataforma: plataformasEntregadasStr,
+                clienteNombre: finalClientName,
+                clienteNumero: numeroBonito,
+                precio: precioTotal,
+                moneda: currentUserData.currency || globalCurrency || 'S/',
+                fechaVencimiento: dateFirebase,
+                portalCode: generatedPortalCode,
+                fechaIso: entregadoIso
+            }).catch(() => { });
+        }
         await window.upsertSellerContactListEntry(currentUser.uid, 'clientes', {
             jid: numeroLimpio ? `${numeroLimpio}@s.whatsapp.net` : '',
             phone: numeroBonito,
@@ -9781,11 +10269,13 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
 
             // 2. Marcar pedido como aprobado y guardar portalCode para el seguimiento en tiempo real
             const renovadoIso = new Date().toISOString();
+            const renewedExpirationIso = resApply.primaryClient?.date || '';
             await updateDoc(doc(db, "pedidos", pedidoId), {
                 estado: "aprobado",
                 portalCode: resApply.primaryClient?.portalCode || '',
                 clienteId: resApply.primaryClient?.id || primaryClientId || null,
                 plataformasEntregadas: renewedPlatLabel,
+                fechaVencimiento: renewedExpirationIso || nuevaFechaBonita,
                 entregadoAt: renovadoIso
             });
             await window.recordVerifiedDelivery({
@@ -9798,6 +10288,23 @@ window.aprobarRenovacionPedido = async (pedidoId, clientId, plataforma, precioVe
                 codigo: resApply.primaryClient?.portalCode || c?.portalCode || '',
                 fecha: renovadoIso
             });
+            const precioTotalValidadoForEv = parseFloat(document.getElementById(`precio_venta_${pedidoId}`)?.value) || precioVenta || Number(pedidoData?.precio || 0);
+            if (typeof window.generateAndUploadReceiptEvidence === 'function') {
+                window.generateAndUploadReceiptEvidence({
+                    pedidoId,
+                    vendedorId: currentUser.uid,
+                    sellerData: currentUserData,
+                    tipo: 'Renovación',
+                    plataforma: renewedPlatLabel,
+                    clienteNombre: resApply.primaryClient?.name || c?.name || pedidoData?.clienteNombre || 'Cliente',
+                    clienteNumero: resApply.primaryClient?.phone || c?.phone || pedidoData?.clienteNumero || '',
+                    precio: precioTotalValidadoForEv,
+                    moneda: currentUserData.currency || globalCurrency || 'S/',
+                    fechaVencimiento: renewedExpirationIso || nuevaFechaBonita,
+                    portalCode: resApply.primaryClient?.portalCode || c?.portalCode || '',
+                    fechaIso: renovadoIso
+                }).catch(() => { });
+            }
             window.playAgcSound('renew');
             if (typeof window.updatePendingOrdersBellBadge === 'function') {
                 window.updatePendingOrdersBellBadge();
@@ -16745,6 +17252,23 @@ window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
     const isRejected = pedido.estado === 'rechazado';
     const isWaitingPayment = pedido.estado === 'esperando_pago';
 
+    if (isDelivered && pedidoId && !pedido.evidenceImageUrl && typeof window.generateAndUploadReceiptEvidence === 'function') {
+        window.generateAndUploadReceiptEvidence({
+            pedidoId,
+            vendedorId: data.uid,
+            sellerData: data,
+            tipo: String(pedido.tipo || '').toLowerCase() === 'renovacion' ? 'Renovación' : 'Compra',
+            plataforma: pedido.plataformasEntregadas || pedido.plataforma || 'Streaming',
+            clienteNombre: pedido.clienteNombre || 'Cliente',
+            clienteNumero: pedido.clienteNumero || '',
+            precio: Number(pedido.precio || 0),
+            moneda: data.currency || 'S/',
+            fechaVencimiento: pedido.fechaVencimiento || '',
+            portalCode: pedido.portalCode || '',
+            fechaIso: pedido.entregadoAt || pedido.fecha || ''
+        }).catch(() => { });
+    }
+
     // Clases de los 3 pasos: Realizado -> Pagado -> Entregado
     const step1Class = isWaitingPayment ? 'is-active' : 'is-done';
     const step2Class = isDelivered ? 'is-done' : (isWaitingPayment || isRejected ? '' : 'is-active');
@@ -17601,12 +18125,16 @@ window.renderStoreReferences = () => {
 
     list.innerHTML = '';
     refs.forEach((r, index) => {
+        const isAutoRec = Boolean(r?.isAutoEvidence || r?.evidenceId || /\/ev_ped_|%2Fev_ped_/i.test(String(r?.url || '')));
+        const imgFitStyle = isAutoRec
+            ? 'width: 100%; height: 185px; object-fit: contain; background: #0D0F14; padding: 4px; box-sizing: border-box;'
+            : 'width: 100%; height: 150px; object-fit: cover;';
         list.innerHTML += `
             <div style="background: var(--mac-surface); border-radius: 12px; border: 1px solid var(--mac-border); overflow: hidden; position: relative;">
-                <img src="${r.url}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'ref')" style="width: 100%; height: 150px; object-fit: cover;">
+                <img src="${r.url}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'ref')" style="${imgFitStyle}">
                 <div style="padding: 10px;">
                     <p style="margin: 0; font-weight: bold; font-size: 13px; color: var(--mac-blue);">${r.platform}</p>
-                    <p style="margin: 5px 0 0 0; font-size: 11px; color: var(--mac-text-secondary);">${r.description}</p>
+                    <p style="margin: 5px 0 0 0; font-size: 11px; color: var(--mac-text-secondary);">${r.description || ''}</p>
                 </div>
                 <button onclick="window.deleteStoreReference(${index})" style="position: absolute; top: 5px; right: 5px; background: rgba(255,0,0,0.8); color: white; border: none; border-radius: 50%; width: 25px; height: 25px; cursor: pointer; display: flex; align-items: center; justify-content: center;"><i class='bx bx-trash'></i></button>
             </div>
@@ -17719,8 +18247,23 @@ window.filterPublicReferences = (platform) => {
         return String(ev?.plataforma || '').toLowerCase().includes(target);
     };
 
-    const filteredRefs = platform === 'all' ? refs : refs.filter(r => r.platform === platform);
-    const filteredVerified = verified.filter(ev => matchVerifiedPlat(ev, platform));
+    const matchRefPlat = (r, plat) => {
+        if (plat === 'all') return true;
+        const target = String(plat || '').trim().toLowerCase();
+        if (String(r?.platform || '').trim().toLowerCase() === target) return true;
+        if (Array.isArray(r?.platforms) && r.platforms.some(p => String(p || '').trim().toLowerCase() === target)) return true;
+        return String(r?.platform || '').toLowerCase().includes(target);
+    };
+
+    const graphicEvidenceIds = new Set();
+    refs.forEach(r => {
+        if (!r || !r.url) return;
+        if (r.evidenceId) graphicEvidenceIds.add(String(r.evidenceId));
+        else if (r.pedidoId) graphicEvidenceIds.add(`ev_${String(r.pedidoId).replace(/[^A-Za-z0-9_-]/g, '')}`);
+    });
+
+    const filteredRefs = refs.filter(r => matchRefPlat(r, platform));
+    const filteredVerified = verified.filter(ev => matchVerifiedPlat(ev, platform) && !graphicEvidenceIds.has(String(ev?.id || '')));
     const totalEvidences = filteredRefs.length + filteredVerified.length;
 
     const pElement = document.querySelector('#publicReferencesSection p');
@@ -17745,7 +18288,31 @@ window.filterPublicReferences = (platform) => {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 
-    // 1. Renderizar entregas automáticas verificadas y anonimizadas (sin exponer datos sensibles)
+    // 1. Renderizar capturas de referencias y recibos automáticos enmascarados (storeReferences)
+    filteredRefs.forEach(r => {
+        const isAutoRec = Boolean(r?.isAutoEvidence || r?.evidenceId || /\/ev_ped_|%2Fev_ped_/i.test(String(r?.url || '')));
+        const card = document.createElement('div');
+        card.className = `ref-gallery-card${isAutoRec ? ' is-auto-receipt' : ''}`;
+        const safeUrl = escHtml(r.url || '');
+        card.innerHTML = `
+            <img src="${safeUrl}" alt="${escHtml(r.platform)}" class="ref-gallery-img" loading="lazy" decoding="async"
+                onerror="window.handleStoreImageError(this, 'ref')">
+            <div style="padding: 14px 15px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span class="vd-plat-badge">${escHtml(r.platform)}</span>
+                    ${isAutoRec ? `<span class="vd-verified-pill"><i class='bx bxs-badge-check'></i> Verificado</span>` : ''}
+                </div>
+                <p style="margin: 9px 0 0 0; font-size: 12.5px; color: var(--mac-text-main); font-weight: 700; font-variant-numeric: tabular-nums;">${escHtml(r.description || 'Cliente satisfecho')}</p>
+            </div>
+        `;
+        const imgNode = card.querySelector('img');
+        if (imgNode && r.url) {
+            imgNode.onclick = () => window.viewFullReference(r.url);
+        }
+        grid.appendChild(card);
+    });
+
+    // 2. Renderizar entregas automáticas verificadas y anonimizadas (respaldo sin duplicar recibos gráficos)
     filteredVerified.forEach(ev => {
         const isRenov = String(ev.tipo || '').toLowerCase().includes('renov');
         const tipoClass = isRenov ? 'is-renovacion' : 'is-compra';
@@ -17780,28 +18347,6 @@ window.filterPublicReferences = (platform) => {
                 <span>Entrega real</span>
             </div>
         `;
-        grid.appendChild(card);
-    });
-
-    // 2. Renderizar capturas de referencias subidas manualmente con fallback de imagen
-    filteredRefs.forEach(r => {
-        const card = document.createElement('div');
-        card.style.cssText = 'background: var(--mac-surface); border-radius: 16px; border: 1px solid var(--mac-border); overflow: hidden; box-shadow: var(--glass-shadow); display: flex; flex-direction: column;';
-        const safeUrl = escHtml(r.url || '');
-        card.innerHTML = `
-            <img src="${safeUrl}" alt="${escHtml(r.platform)}" loading="lazy" decoding="async"
-                onerror="window.handleStoreImageError(this, 'ref')"
-                style="width: 100%; height: 180px; object-fit: cover; cursor: pointer; transition: opacity 0.2s;"
-                onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">
-            <div style="padding: 15px;">
-                <span class="vd-plat-badge">${escHtml(r.platform)}</span>
-                <p style="margin: 10px 0 0 0; font-size: 13px; color: var(--mac-text-main); font-weight: 700;">${escHtml(r.description || 'Cliente satisfecho')}</p>
-            </div>
-        `;
-        const imgNode = card.querySelector('img');
-        if (imgNode && r.url) {
-            imgNode.onclick = () => window.viewFullReference(r.url);
-        }
         grid.appendChild(card);
     });
 };

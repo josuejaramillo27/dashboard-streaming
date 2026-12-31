@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#090A0F">
-    <link rel="stylesheet" href="style.css?v=42">
+    <link rel="stylesheet" href="style.css?v=43">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -2779,41 +2779,74 @@
     <!-- ==============================================
      PLANTILLAS OCULTAS (RECIBO Y WRAPPED)
 =================================================== -->
-    <div id="ticketTemplate"
-        style="position: fixed; left: -9999px; top: -9999px; background: #1c1c1e; color: #ffffff; width: 380px; padding: 30px; border-radius: 16px; font-family: -apple-system, sans-serif; box-sizing: border-box; border: 1px solid #38383a; box-shadow: 0 10px 30px rgba(0,0,0,0.5); z-index: -9999;">
-        <div
-            style="text-align: center; border-bottom: 1px solid var(--mac-border); padding-bottom: 20px; margin-bottom: 20px;">
-            <img id="ticketLogo" src=""
-                style="width: 70px; height: 70px; border-radius: 12px; object-fit: cover; margin-bottom: 10px; display: none;">
-            <h2 id="ticketBrand" style="margin: 0; font-size: 24px; color: #ffffff; font-weight: 800;">A.G.C.</h2>
-            <p
-                style="margin: 5px 0 0 0; color: #86868b; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;">
-                Comprobante de Suscripción</p>
-        </div>
-        <div style="margin-bottom: 20px;">
-            <p style="margin: 5px 0; font-size: 13px; color: #86868b; text-transform: uppercase;">A nombre de:</p>
-            <p id="ticketClient" style="margin: 0; font-size: 18px; font-weight: bold;"></p>
-        </div>
-        <div style="margin-bottom: 20px;">
-            <p style="margin: 5px 0; font-size: 13px; color: #86868b; text-transform: uppercase;">Servicio Contratado:
-            </p>
-            <p id="ticketPlatform" style="margin: 0; font-size: 18px; font-weight: bold; color: #0a84ff;"></p>
-        </div>
-        <div
-            style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--mac-border); padding-bottom: 20px; margin-bottom: 20px;">
-            <div>
-                <p style="margin: 5px 0; font-size: 13px; color: #86868b; text-transform: uppercase;">Válido hasta:</p>
-                <p id="ticketDate" style="margin: 0; font-size: 16px; font-weight: bold;"></p>
+    <div id="ticketTemplate" class="agc-ticket-shell" data-mode="download">
+        <div class="agc-ticket-surface">
+            <!-- Cabecera horizontal: Logo + Marca + Estado -->
+            <div class="agc-ticket-header">
+                <div class="agc-ticket-brand-row">
+                    <img id="ticketLogo" class="agc-ticket-logo" src="" alt="" style="display: none;">
+                    <div class="agc-ticket-logo-fallback" aria-hidden="true">
+                        <i class='bx bxs-check-shield'></i>
+                    </div>
+                    <div class="agc-ticket-brand-meta">
+                        <h2 id="ticketBrand" class="agc-ticket-brand">A.G.C.</h2>
+                        <p class="agc-ticket-subtitle ticket-download-only">Comprobante de Suscripción</p>
+                        <p class="agc-ticket-subtitle ticket-evidence-only">Entrega Digital Verificada</p>
+                    </div>
+                </div>
+                <span id="ticketVerifiedPill" class="agc-ticket-verified-pill ticket-evidence-only">
+                    <i class='bx bxs-badge-check'></i>
+                    <span id="ticketVerifiedPillText">COMPRA VERIFICADA</span>
+                </span>
             </div>
-            <div style="text-align: right;">
-                <p style="margin: 5px 0; font-size: 13px; color: #86868b; text-transform: uppercase;">Total Abonado:</p>
-                <p id="ticketPrice" style="margin: 0; font-size: 22px; font-weight: bold; color: #30d158;"></p>
+
+            <!-- Bloque principal de Servicio -->
+            <div class="agc-ticket-hero-service">
+                <span class="agc-ticket-kicker">Servicio contratado</span>
+                <p id="ticketPlatform" class="agc-ticket-platform"></p>
             </div>
-        </div>
-        <div style="text-align: center;">
-            <p style="margin: 0; font-size: 13px; color: #86868b;">¡Gracias por tu preferencia y confianza!</p>
-            <p style="margin: 8px 0 0 0; font-size: 10px; color: #38383a; text-transform: uppercase;">Generado
-                automáticamente por Panel A.G.C.</p>
+
+            <!-- Filas de Detalle con tabular-nums -->
+            <div class="agc-ticket-rows">
+                <div class="agc-ticket-row">
+                    <span class="agc-ticket-label">Titular</span>
+                    <span id="ticketClient" class="agc-ticket-val"></span>
+                </div>
+                <div id="ticketPhoneRow" class="agc-ticket-row ticket-evidence-only">
+                    <span class="agc-ticket-label">WhatsApp</span>
+                    <span id="ticketPhone" class="agc-ticket-val is-mono">+51 *** *** ***</span>
+                </div>
+                <div id="ticketCodeRow" class="agc-ticket-row ticket-evidence-only">
+                    <span class="agc-ticket-label">Código Web</span>
+                    <span id="ticketPortalCode" class="agc-ticket-val is-mono">A**C</span>
+                </div>
+            </div>
+
+            <!-- Resumen inferior: Vigencia + Total Abonado -->
+            <div class="agc-ticket-totals-bar">
+                <div class="agc-ticket-total-col">
+                    <span id="ticketDateLabel" class="agc-ticket-kicker">Válido hasta</span>
+                    <p id="ticketDate" class="agc-ticket-date"></p>
+                </div>
+                <div class="agc-ticket-total-col is-right">
+                    <span class="agc-ticket-kicker">Total abonado</span>
+                    <p id="ticketPrice" class="agc-ticket-price"></p>
+                </div>
+            </div>
+
+            <!-- Pie modo descarga (cliente) -->
+            <div class="agc-ticket-footer-download ticket-download-only">
+                <p class="agc-ticket-thanks">Gracias por tu preferencia y confianza</p>
+                <span class="agc-ticket-watermark">Emitido con Panel A.G.C.</span>
+            </div>
+
+            <!-- Cinta / Sello discreto modo evidencia pública -->
+            <div id="ticketEvidenceRibbon" class="agc-ticket-evidence-ribbon ticket-evidence-only">
+                <span class="agc-ticket-ribbon-seal">
+                    <i class='bx bxs-shield-alt-2'></i> EVIDENCIA PÚBLICA · DATOS PROTEGIDOS
+                </span>
+                <span id="ticketEvidenceMeta" class="agc-ticket-ribbon-meta">A.G.C.</span>
+            </div>
         </div>
     </div>
 
@@ -3835,7 +3868,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=55"></script>
+    <script type="module" src="app.js?v=56"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
