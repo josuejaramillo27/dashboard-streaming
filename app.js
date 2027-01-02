@@ -159,11 +159,20 @@ async function compressImageFile(file, { maxWidth = 900, quality = 0.78 } = {}) 
 }
 window.compressImageFile = compressImageFile;
 
+function formatEvidencePublicClientName(rawName) {
+    const raw = String(rawName || '').trim().replace(/\s+/g, ' ');
+    if (!raw || /^cliente(\s+nuevo)?$/i.test(raw)) return 'Cliente';
+    const noEmail = raw.includes('@') ? raw.split('@')[0] : raw;
+    const clean = noEmail.replace(/[^\p{L}\p{N}\s._-]/gu, '').trim();
+    if (!clean || /^\d+$/.test(clean)) return 'Cliente';
+    const parts = clean.split(' ').filter(Boolean);
+    if (parts.length === 1) return parts[0].slice(0, 22);
+    if (parts[1].length <= 4) return `${parts[0]} ${parts[1]}`.slice(0, 24);
+    return `${parts[0]} ${parts[1].charAt(0).toUpperCase()}.`.slice(0, 24);
+}
+
 function maskVerifiedClientName(rawName) {
-    const clean = String(rawName || '').trim().replace(/\s+/g, ' ');
-    const firstWord = (clean.split(' ')[0] || 'Cliente').replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]/g, '') || 'Cliente';
-    if (firstWord.length <= 2) return `${firstWord.charAt(0)}**`;
-    return `${firstWord.slice(0, 3)}**`;
+    return formatEvidencePublicClientName(rawName);
 }
 
 function maskVerifiedClientPhone(rawPhone) {
@@ -187,24 +196,34 @@ function maskVerifiedPortalCode(rawCode) {
     return `${clean[0]}${'*'.repeat(Math.max(2, clean.length - 2))}${clean[clean.length - 1]}`;
 }
 
-window.recordVerifiedDelivery = async ({ pedidoId, vendedorId, plataforma, tipo = 'Compra', nombre = '', telefono = '', codigo = '', fecha = '' } = {}) => {
+window.recordVerifiedDelivery = async ({ pedidoId, vendedorId, plataforma, tipo = 'Compra', deliveryMode = '', nombre = '', telefono = '', codigo = '', fecha = '' } = {}) => {
     const cleanSeller = String(vendedorId || currentUser?.uid || '').trim();
     if (!cleanSeller) return null;
     const rawPlat = String(plataforma || 'Streaming').trim() || 'Streaming';
     const basePlats = [...new Set(
         rawPlat.split(/[+,]/).map(p => p.replace(/\s*\(\d+\)\s*$/, '').trim()).filter(Boolean)
     )];
+    const normMode = typeof window.normalizeProductDeliveryMode === 'function'
+        ? window.normalizeProductDeliveryMode(deliveryMode)
+        : String(deliveryMode || 'subscription');
+    const rawTipoLower = String(tipo || '').toLowerCase();
+    let resolvedTipo = 'Compra';
+    if (rawTipoLower.includes('renov')) resolvedTipo = 'Renovación';
+    else if (normMode === 'one_time_recharge' || rawTipoLower.includes('recarga')) resolvedTipo = 'Recarga';
+    else if (normMode === 'license_perpetual' || normMode === 'license_temp' || rawTipoLower.includes('licencia')) resolvedTipo = 'Licencia';
+
     const cleanId = pedidoId ? `ev_${String(pedidoId).replace(/[^A-Za-z0-9_-]/g, '')}` : `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const record = {
         id: cleanId,
         vendedorId: cleanSeller,
         plataforma: basePlats.join(', ') || rawPlat,
         platforms: basePlats.length > 0 ? basePlats : [rawPlat],
-        tipo: String(tipo || '').toLowerCase().includes('renov') ? 'Renovación' : 'Compra',
+        tipo: resolvedTipo,
+        deliveryMode: normMode,
         fecha: fecha || new Date().toISOString(),
-        nombreMask: maskVerifiedClientName(nombre),
+        nombreMask: formatEvidencePublicClientName(nombre),
         telefonoMask: maskVerifiedClientPhone(telefono),
-        codigoMask: maskVerifiedPortalCode(codigo)
+        codigoMask: codigo ? maskVerifiedPortalCode(codigo) : '—'
     };
 
     // 1. Delegar persistencia principal al backend (Admin SDK) para evitar bloqueos o errores de permisos en navegador
@@ -218,6 +237,7 @@ window.recordVerifiedDelivery = async ({ pedidoId, vendedorId, plataforma, tipo 
                 vendedorId: cleanSeller,
                 plataforma: record.plataforma,
                 tipo: record.tipo,
+                deliveryMode: normMode,
                 nombre,
                 telefono,
                 codigo,
@@ -262,7 +282,23 @@ function blobToDataUrlSafe(blob) {
     });
 }
 
-function formatEvidenceReceiptDateLabel(fechaVencimiento = '', fechaIso = '') {
+function formatEvidenceReceiptDateLabel(fechaVencimiento = '', fechaIso = '', deliveryMode = 'subscription') {
+    if (deliveryMode === 'one_time_recharge') {
+        const ts = fechaIso ? new Date(fechaIso) : new Date();
+        const validTs = Number.isNaN(ts.getTime()) ? new Date() : ts;
+        return {
+            kicker: 'Tipo de entrega',
+            value: `RECARGA · ${validTs.toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`
+        };
+    }
+    if (deliveryMode === 'license_perpetual') {
+        const ts = fechaIso ? new Date(fechaIso) : new Date();
+        const validTs = Number.isNaN(ts.getTime()) ? new Date() : ts;
+        return {
+            kicker: 'Tipo de entrega',
+            value: `LICENCIA · ${validTs.toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`
+        };
+    }
     const rawExp = String(fechaVencimiento || '').trim();
     if (/^\d{4}-\d{2}-\d{2}/.test(rawExp)) {
         const [y, m, d] = rawExp.slice(0, 10).split('-').map(Number);
@@ -290,6 +326,7 @@ window.generateAndUploadReceiptEvidence = async ({
     vendedorId = '',
     sellerData = null,
     tipo = 'Compra',
+    deliveryMode = '',
     plataforma = '',
     clienteNombre = '',
     clienteNumero = '',
@@ -351,6 +388,7 @@ window.generateAndUploadReceiptEvidence = async ({
 
     try {
         let effTipo = tipo;
+        let effDeliveryMode = deliveryMode;
         let effPlat = plataforma;
         let effNombre = clienteNombre;
         let effNumero = clienteNumero;
@@ -359,7 +397,7 @@ window.generateAndUploadReceiptEvidence = async ({
         let effCode = portalCode;
         let effFechaIso = fechaIso;
 
-        if (!effPlat || !effNombre || !effNumero || effPrecio === null || effPrecio === undefined || !effCode) {
+        if (!effPlat || !effNombre || !effNumero || effPrecio === null || effPrecio === undefined || (!effCode && !effDeliveryMode)) {
             try {
                 const pedSnap = await getDoc(doc(db, "pedidos", cleanPedidoId));
                 if (pedSnap.exists()) {
@@ -368,6 +406,7 @@ window.generateAndUploadReceiptEvidence = async ({
                         try { localStorage.setItem(`agc_ev_img_${evidenceId}`, '1'); } catch (_) { }
                         return p.evidenceImageUrl;
                     }
+                    effDeliveryMode = effDeliveryMode || p.deliveryMode || 'subscription';
                     effTipo = effTipo || (String(p.tipo || '').toLowerCase() === 'renovacion' ? 'Renovación' : 'Compra');
                     effPlat = effPlat || p.plataformasEntregadas || p.plataforma || 'Streaming';
                     effNombre = effNombre || p.clienteNombre || 'Cliente';
@@ -380,17 +419,27 @@ window.generateAndUploadReceiptEvidence = async ({
             } catch (_) { }
         }
 
+        const normMode = typeof window.normalizeProductDeliveryMode === 'function'
+            ? window.normalizeProductDeliveryMode(effDeliveryMode)
+            : String(effDeliveryMode || 'subscription');
         const isRenov = String(effTipo || '').toLowerCase().includes('renov');
-        const tipoLabel = isRenov ? 'Renovación' : 'Compra';
+        const isRechargeMode = !isRenov && (normMode === 'one_time_recharge' || String(effTipo || '').toLowerCase().includes('recarga'));
+        const isLicenseMode = !isRenov && !isRechargeMode && (normMode === 'license_perpetual' || normMode === 'license_temp' || String(effTipo || '').toLowerCase().includes('licencia'));
+        const isOneTimeNoExp = normMode === 'one_time_recharge' || normMode === 'license_perpetual';
+        const tipoLabel = isRenov ? 'Renovación' : (isRechargeMode ? 'Recarga' : (isLicenseMode ? 'Licencia' : 'Compra'));
+        const pillBannerText = isRenov
+            ? 'RENOVACIÓN VERIFICADA'
+            : (isRechargeMode ? 'RECARGA · ORDEN ENTREGADA' : (isLicenseMode ? 'LICENCIA · ORDEN ENTREGADA' : 'COMPRA VERIFICADA'));
+
         const rawPlat = String(effPlat || 'Streaming').trim() || 'Streaming';
         const basePlats = [...new Set(
             rawPlat.split(/[+,]/).map(p => p.replace(/\s*\(\d+\)\s*$/, '').trim()).filter(Boolean)
         )];
         const displayPlatform = basePlats.join(' + ') || rawPlat;
         const primaryPlatform = basePlats[0] || rawPlat;
-        const maskedName = maskVerifiedClientName(effNombre);
+        const publicDisplayName = formatEvidencePublicClientName(effNombre);
         const maskedPhone = maskVerifiedClientPhone(effNumero);
-        const maskedCode = maskVerifiedPortalCode(effCode);
+        const maskedCode = effCode ? maskVerifiedPortalCode(effCode) : '';
         const currSymbol = String(
             moneda
             || resolvedSeller.currency
@@ -398,7 +447,7 @@ window.generateAndUploadReceiptEvidence = async ({
             || 'S/'
         ).trim();
         const numericPrice = Number.isFinite(Number(effPrecio)) ? Number(effPrecio) : 0;
-        const dateMeta = formatEvidenceReceiptDateLabel(effVencimiento, effFechaIso);
+        const dateMeta = formatEvidenceReceiptDateLabel(isOneTimeNoExp ? '' : effVencimiento, effFechaIso, normMode);
 
         // Renderizar recibo en #ticketTemplate usando cola exclusiva para no interferir con downloadTicket
         const captureCanvasTask = async () => {
@@ -421,15 +470,20 @@ window.generateAndUploadReceiptEvidence = async ({
 
             if (brandEl) brandEl.innerText = resolvedSeller.name || 'Distribuidor A.G.C.';
             if (platEl) platEl.innerText = displayPlatform;
-            if (clientEl) clientEl.innerText = maskedName;
+            if (clientEl) clientEl.innerText = publicDisplayName;
             if (phoneEl) phoneEl.innerText = maskedPhone;
-            if (codeEl) codeEl.innerText = maskedCode;
-            if (codeRowEl) codeRowEl.style.display = effCode ? '' : 'none';
+            if (codeEl) codeEl.innerText = maskedCode || '—';
+            if (codeRowEl) codeRowEl.style.display = (!isOneTimeNoExp && effCode) ? '' : 'none';
             if (dateLabelEl) dateLabelEl.innerText = dateMeta.kicker;
             if (dateEl) dateEl.innerText = dateMeta.value;
             if (priceEl) priceEl.innerText = `${currSymbol}${numericPrice.toFixed(2)}`;
-            if (pillTextEl) pillTextEl.innerText = isRenov ? 'RENOVACIÓN VERIFICADA' : 'COMPRA VERIFICADA';
-            if (pillEl) pillEl.classList.toggle('is-renovacion', isRenov);
+            if (pillTextEl) pillTextEl.innerText = pillBannerText;
+            if (pillEl) {
+                pillEl.classList.remove('is-renovacion', 'is-recarga', 'is-licencia');
+                if (isRenov) pillEl.classList.add('is-renovacion');
+                else if (isRechargeMode) pillEl.classList.add('is-recarga');
+                else if (isLicenseMode) pillEl.classList.add('is-licencia');
+            }
             if (metaEl) metaEl.innerText = `#${cleanPedidoId.slice(-6).toUpperCase()}`;
 
             if (ticketLogo) {
@@ -484,6 +538,7 @@ window.generateAndUploadReceiptEvidence = async ({
             } finally {
                 ticketEl.style.left = '-9999px';
                 ticketEl.setAttribute('data-mode', 'download');
+                if (pillEl) pillEl.classList.remove('is-renovacion', 'is-recarga', 'is-licencia');
                 if (dateLabelEl) dateLabelEl.innerText = 'Válido hasta';
                 if (codeRowEl) codeRowEl.style.display = '';
             }
@@ -548,6 +603,7 @@ window.generateAndUploadReceiptEvidence = async ({
                     vendedorId: cleanSeller,
                     plataforma: displayPlatform,
                     tipo: tipoLabel,
+                    deliveryMode: normMode,
                     nombre: effNombre,
                     telefono: effNumero,
                     codigo: effCode,
@@ -584,8 +640,9 @@ window.generateAndUploadReceiptEvidence = async ({
             url: finalDownloadUrl,
             platform: primaryPlatform,
             platforms: basePlats.length > 0 ? basePlats : [primaryPlatform],
-            description: `${tipoLabel} verificada · ${maskedName} (${maskedPhone})`,
+            description: `${tipoLabel} verificada · ${publicDisplayName} (${maskedPhone})`,
             date: effFechaIso || new Date().toISOString(),
+            deliveryMode: normMode,
             isAutoEvidence: true
         };
 
@@ -5726,8 +5783,167 @@ window.checkNewNews = async () => {
 };
 
 /* ==========================================
-   MÓDULO: MI TIENDITA (EXCLUSIVO PLAN PRO)
+   MÓDULO: MI TIENDITA (CATÁLOGO, RECARGAS Y LICENCIAS)
 ========================================== */
+
+window.normalizeProductDeliveryMode = (rawMode) => {
+    const clean = String(rawMode || '').trim().toLowerCase();
+    if (['one_time_recharge', 'license_temp', 'license_perpetual', 'subscription'].includes(clean)) {
+        return clean;
+    }
+    return 'subscription';
+};
+
+window.normalizeProductMetricsBucket = (rawBucket, deliveryMode = 'subscription') => {
+    const clean = String(rawBucket || '').trim().toLowerCase();
+    if (['subscription', 'recharge_license', 'both'].includes(clean)) {
+        return clean;
+    }
+    return window.normalizeProductDeliveryMode(deliveryMode) === 'subscription'
+        ? 'subscription'
+        : 'recharge_license';
+};
+
+window.getDeliveryModeMeta = (rawMode) => {
+    const mode = window.normalizeProductDeliveryMode(rawMode);
+    if (mode === 'one_time_recharge') {
+        return {
+            mode,
+            label: 'Recarga de entrega única',
+            shortAdminLabel: '🎮 RECARGA ÚNICA',
+            icon: 'bx-joystick',
+            pdpBadgeClass: 'is-mode-recharge',
+            isOneTimeNonClient: true,
+            hidesValidUntil: true,
+            evidenceTag: 'RECARGA'
+        };
+    }
+    if (mode === 'license_perpetual') {
+        return {
+            mode,
+            label: 'Licencia permanente',
+            shortAdminLabel: '🛡️ LICENCIA PERPETUA',
+            icon: 'bx-shield-quarter',
+            pdpBadgeClass: 'is-mode-lic-perp',
+            isOneTimeNonClient: true,
+            hidesValidUntil: true,
+            evidenceTag: 'LICENCIA'
+        };
+    }
+    if (mode === 'license_temp') {
+        return {
+            mode,
+            label: 'Licencia temporal',
+            shortAdminLabel: '🔑 LICENCIA TEMPORAL',
+            icon: 'bx-key',
+            pdpBadgeClass: 'is-mode-lic-temp',
+            isOneTimeNonClient: false,
+            hidesValidUntil: false,
+            evidenceTag: 'LICENCIA'
+        };
+    }
+    return {
+        mode: 'subscription',
+        label: 'Suscripción renovable',
+        shortAdminLabel: '📺 SUSCRIPCIÓN',
+        icon: 'bx-tv',
+        pdpBadgeClass: 'is-mode-sub',
+        isOneTimeNonClient: false,
+        hidesValidUntil: false,
+        evidenceTag: 'SUSCRIPCIÓN'
+    };
+};
+
+window.togglePlayerIdFieldConfig = (formType = 'create') => {
+    const chkId = formType === 'edit' ? 'editProdRequiresPlayerId' : 'storeRequiresPlayerId';
+    const wrapId = formType === 'edit' ? 'editProdPlayerIdLabelWrap' : 'storePlayerIdLabelWrap';
+    const inputId = formType === 'edit' ? 'editProdPlayerIdLabel' : 'storePlayerIdLabel';
+    const chkEl = document.getElementById(chkId);
+    const wrapEl = document.getElementById(wrapId);
+    const inputEl = document.getElementById(inputId);
+    if (!wrapEl) return;
+    const isChecked = Boolean(chkEl?.checked);
+    wrapEl.style.display = isChecked ? 'block' : 'none';
+    if (isChecked && inputEl && !inputEl.value.trim()) {
+        inputEl.value = 'ID de jugador Free Fire';
+    }
+};
+
+window.onStoreDeliveryModeChange = (formType = 'create') => {
+    const modeEl = document.getElementById(formType === 'edit' ? 'editProdDeliveryMode' : 'storeDeliveryMode');
+    const bucketEl = document.getElementById(formType === 'edit' ? 'editProdMetricsBucket' : 'storeMetricsBucket');
+    const playerChkEl = document.getElementById(formType === 'edit' ? 'editProdRequiresPlayerId' : 'storeRequiresPlayerId');
+    if (!modeEl) return;
+    const mode = window.normalizeProductDeliveryMode(modeEl.value);
+    if (bucketEl && bucketEl.value !== 'both') {
+        bucketEl.value = mode === 'subscription' ? 'subscription' : 'recharge_license';
+    }
+    if (formType === 'create' && playerChkEl) {
+        if (mode === 'one_time_recharge') {
+            playerChkEl.checked = true;
+        } else if (mode === 'license_perpetual' || mode === 'license_temp') {
+            playerChkEl.checked = false;
+        }
+        window.togglePlayerIdFieldConfig('create');
+    }
+};
+
+window.applySellerOrderMetricsIncrement = async (precioTotal, rawMetricsBucket = 'subscription', rawDeliveryMode = 'subscription') => {
+    if (window.isDemoMode === true || !currentUser?.uid || !currentUserData) return;
+    const numericPrice = Number.isFinite(Number(precioTotal)) ? Number(precioTotal) : 0;
+    const bucket = window.normalizeProductMetricsBucket(rawMetricsBucket, rawDeliveryMode);
+    const patch = {};
+
+    if (bucket === 'subscription' || bucket === 'both') {
+        const nextSales = (Number(currentUserData.storeSalesCount) || 0) + 1;
+        const nextRev = (Number(currentUserData.storeRevenue) || 0) + numericPrice;
+        patch.storeSalesCount = nextSales;
+        patch.storeRevenue = nextRev;
+        currentUserData.storeSalesCount = nextSales;
+        currentUserData.storeRevenue = nextRev;
+    }
+    if (bucket === 'recharge_license' || bucket === 'both') {
+        const nextRlSales = (Number(currentUserData.rechargeLicenseSalesCount) || 0) + 1;
+        const nextRlRev = (Number(currentUserData.rechargeLicenseRevenue) || 0) + numericPrice;
+        patch.rechargeLicenseSalesCount = nextRlSales;
+        patch.rechargeLicenseRevenue = nextRlRev;
+        currentUserData.rechargeLicenseSalesCount = nextRlSales;
+        currentUserData.rechargeLicenseRevenue = nextRlRev;
+    }
+
+    if (Object.keys(patch).length > 0) {
+        try {
+            await updateDoc(doc(db, "users", currentUser.uid), patch);
+        } catch (errStats) {
+            console.error("Error actualizando métricas de tienda:", errStats);
+        }
+    }
+};
+
+window.populateReferencePlatformsSelect = (preselectedValue = '') => {
+    const selectPlat = document.getElementById('refPlatformSelect');
+    if (!selectPlat) return;
+    const currentVal = preselectedValue || selectPlat.value || '';
+    const pool = new Set();
+    (currentUserData?.storeCatalog || []).forEach(p => { if (p?.platform) pool.add(String(p.platform).trim()); });
+    (currentUserData?.customServices || []).forEach(s => {
+        const name = typeof s === 'string' ? s : s?.name;
+        if (name) pool.add(String(name).trim());
+    });
+    (clients || []).forEach(c => {
+        if (c?.platform) String(c.platform).split(',').forEach(p => { if (p.trim()) pool.add(p.trim()); });
+    });
+    (currentUserData?.storeReferences || []).forEach(r => { if (r?.platform) pool.add(String(r.platform).trim()); });
+
+    selectPlat.innerHTML = '<option value="">Selecciona Plataforma o Producto...</option>';
+    Array.from(pool).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es')).forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p;
+        opt.textContent = p;
+        if (currentVal && p.toLowerCase() === currentVal.toLowerCase()) opt.selected = true;
+        selectPlat.appendChild(opt);
+    });
+};
 
 window.openStoreModal = () => {
     const plan = (currentUserData.plan_actual || 'demo').toLowerCase();
@@ -5752,25 +5968,31 @@ window.openStoreModal = () => {
     const storeToggle = document.getElementById('storeActiveToggle');
     if (storeToggle) storeToggle.checked = currentUserData.storeActive !== false; // true por defecto
 
-    // 🔥 Renderizamos los productos y categorías directamente
+    // 🔥 Renderizamos productos, categorías y muro de referencias de inmediato
     window.renderStoreItems();
     window.syncStoreCategories();
     window.populateCouponTargets();
+    window.populateReferencePlatformsSelect();
+    if (typeof window.renderStoreReferences === 'function') {
+        window.renderStoreReferences();
+    }
 
-    // 🪄 MAGIA EXTRA: Resetea el modal a la primera pestaña (Catálogo) siempre que se abra
+    // 🪄 Resetea el modal a la primera pestaña (Catálogo) al abrirse
     const tabBtn = document.querySelector('#storeModal .chrome-tab');
     if (tabBtn) {
         window.switchStoreAdminTab('tabCatalogo', tabBtn);
     }
-    // --- NUEVO: MOSTRAR ESTADÍSTICAS AL DUEÑO ---
+    // --- MOSTRAR ESTADÍSTICAS AL DUEÑO (SUSCRIPCIONES + CONTADOR SEPARADO DE RECARGAS/LICENCIAS) ---
     const ownerStatsContainer = document.getElementById('ownerStoreStats');
     if (ownerStatsContainer) {
         const vistas = currentUserData.storeViews || 0;
         const ventas = currentUserData.storeSalesCount || 0;
-        const ingresos = currentUserData.storeRevenue || 0;
+        const ingresos = Number(currentUserData.storeRevenue || 0);
+        const ventasRecLic = Number(currentUserData.rechargeLicenseSalesCount || 0);
+        const ingresosRecLic = Number(currentUserData.rechargeLicenseRevenue || 0);
 
         ownerStatsContainer.innerHTML = `
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 20px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 20px; font-variant-numeric: tabular-nums;">
                 <div style="background: var(--mac-surface); padding: 15px; border-radius: 12px; border: 1px solid var(--mac-border); text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.05);">
                     <i class='bx bx-show' style="font-size: 24px; color: var(--mac-blue); margin-bottom: 5px;"></i>
                     <h4 style="margin: 0 0 5px 0; color: var(--mac-text-main); font-size: 20px;">${vistas}</h4>
@@ -5782,12 +6004,17 @@ window.openStoreModal = () => {
                 <div style="background: var(--mac-surface); padding: 15px; border-radius: 12px; border: 1px solid var(--mac-border); text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.05);">
                     <i class='bx bx-shopping-bag' style="font-size: 24px; color: var(--mac-green); margin-bottom: 5px;"></i>
                     <h4 style="margin: 0 0 5px 0; color: var(--mac-text-main); font-size: 20px;">${ventas}</h4>
-                    <span style="font-size: 10px; color: var(--mac-text-secondary); text-transform: uppercase; font-weight: bold;">Ventas Tiendita</span>
+                    <span style="font-size: 10px; color: var(--mac-text-secondary); text-transform: uppercase; font-weight: bold;">Ventas Suscripción</span>
                 </div>
                 <div style="background: var(--mac-surface); padding: 15px; border-radius: 12px; border: 1px solid var(--mac-border); text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.05);">
                     <i class='bx bx-money' style="font-size: 24px; color: var(--mac-orange); margin-bottom: 5px;"></i>
                     <h4 style="margin: 0 0 5px 0; color: var(--mac-text-main); font-size: 20px;">${globalCurrency}${ingresos.toFixed(2)}</h4>
-                    <span style="font-size: 10px; color: var(--mac-text-secondary); text-transform: uppercase; font-weight: bold;">Ingresos Tiendita</span>
+                    <span style="font-size: 10px; color: var(--mac-text-secondary); text-transform: uppercase; font-weight: bold;">Ingresos Suscripción</span>
+                </div>
+                <div style="background: var(--mac-surface); padding: 15px; border-radius: 12px; border: 1px solid var(--mac-border); text-align: center; box-shadow: 0 4px 10px rgba(0,0,0,0.05);">
+                    <i class='bx bx-joystick' style="font-size: 24px; color: #F59E0B; margin-bottom: 5px;"></i>
+                    <h4 style="margin: 0 0 5px 0; color: var(--mac-text-main); font-size: 20px;">${ventasRecLic} · ${globalCurrency}${ingresosRecLic.toFixed(2)}</h4>
+                    <span style="font-size: 10px; color: var(--mac-text-secondary); text-transform: uppercase; font-weight: bold;">Recargas / Licencias</span>
                 </div>
             </div>
         `;
@@ -5996,13 +6223,24 @@ window.addStoreItem = async () => {
             imgUrl = await getDownloadURL(snapshot.ref);
         }
         const autoDeliver = document.getElementById('storeAutoDeliver') ? document.getElementById('storeAutoDeliver').checked : false;
+        const deliveryMode = window.normalizeProductDeliveryMode(document.getElementById('storeDeliveryMode')?.value);
+        const metricsBucket = window.normalizeProductMetricsBucket(document.getElementById('storeMetricsBucket')?.value, deliveryMode);
+        const requiresPlayerId = Boolean(document.getElementById('storeRequiresPlayerId')?.checked);
+        const playerIdLabel = requiresPlayerId
+            ? (String(document.getElementById('storePlayerIdLabel')?.value || '').trim() || 'ID de jugador')
+            : '';
+
         let catalog = currentUserData.storeCatalog || [];
         catalog.push({
             id: 'item_' + Date.now(), platform: plat, price: p1P,
             storeTabs: storeTabs, pricingOptions: storeTabs[0].options, // Guardado Dual (Soporta Legacy)
             category: cat, desc: desc, imgUrl: imgUrl, type: type,
             autoStock: autoStock, stockPlatforms: stockPlatforms, requiresInvite: requiresInvite, badgeOption: badgeOption, status: 'disponible',
-            autoDeliver: autoDeliver
+            autoDeliver: autoDeliver,
+            deliveryMode: deliveryMode,
+            metricsBucket: metricsBucket,
+            requiresPlayerId: requiresPlayerId,
+            playerIdLabel: playerIdLabel
         });
 
         await updateDoc(doc(db, "users", currentUser.uid), { storeCatalog: catalog });
@@ -6017,6 +6255,11 @@ window.addStoreItem = async () => {
 
         document.getElementById('storeAutoStock').checked = false;
         if (document.getElementById('storeRequiresInvite')) document.getElementById('storeRequiresInvite').checked = false;
+        if (document.getElementById('storeDeliveryMode')) document.getElementById('storeDeliveryMode').value = 'subscription';
+        if (document.getElementById('storeMetricsBucket')) document.getElementById('storeMetricsBucket').value = 'subscription';
+        if (document.getElementById('storeRequiresPlayerId')) document.getElementById('storeRequiresPlayerId').checked = false;
+        if (document.getElementById('storePlayerIdLabel')) document.getElementById('storePlayerIdLabel').value = 'ID de jugador Free Fire';
+        window.togglePlayerIdFieldConfig('create');
 
         document.querySelectorAll('.store-toggle-card').forEach(label => {
             label.style.border = '1px solid var(--mac-border)'; label.style.background = 'var(--mac-surface)';
@@ -6046,6 +6289,13 @@ window.renderStoreItems = () => {
 
         const statusBadge = isAgotado ? `<span style="background:var(--mac-red); color:white; font-size:10px; padding:2px 6px; border-radius:10px; font-weight:bold;">AGOTADO</span>` : `<span style="background:var(--mac-green); color:white; font-size:10px; padding:2px 6px; border-radius:10px; font-weight:bold;">DISPONIBLE</span>`;
         const typeBadge = item.type === 'Combo' ? `<span style="background:var(--mac-orange); color:white; font-size:10px; padding:2px 6px; border-radius:10px; font-weight:bold; margin-right:5px;"><i class='bx bx-gift'></i> COMBO</span>` : '';
+        const modeMeta = window.getDeliveryModeMeta(item.deliveryMode);
+        const modeAdminBadge = modeMeta.mode !== 'subscription'
+            ? `<span style="background:rgba(0,102,255,0.12); color:var(--mac-blue); border:1px solid rgba(0,102,255,0.28); font-size:10px; padding:2px 7px; border-radius:10px; font-weight:800;">${modeMeta.shortAdminLabel}</span>`
+            : '';
+        const playerIdBadge = item.requiresPlayerId
+            ? `<span style="background:rgba(245,158,11,0.14); color:#F59E0B; border:1px solid rgba(245,158,11,0.32); font-size:10px; padding:2px 7px; border-radius:10px; font-weight:800;">🆔 ${escapeStoreUiHtml(item.playerIdLabel || 'ID Jugador')}</span>`
+            : '';
 
         const titleSafe = item.platform.replace(/'/g, "\\'").replace(/"/g, '&quot;');
         const descSafe = item.desc ? item.desc.replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/\n/g, '\\n').replace(/\r/g, '') : 'Sin detalles adicionales.';
@@ -6060,7 +6310,7 @@ window.renderStoreItems = () => {
                 <strong style="color:var(--mac-text-main); font-size:15px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${item.platform}</strong>
                 <span style="color:var(--mac-text-secondary); font-size:12px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; margin:4px 0;">${item.desc || ''}</span>
                 <span style="color:var(--mac-green); font-size:14px; font-weight:bold; display:block; margin-top:2px;">${globalCurrency}${window.formatStorePrice(item.price)}</span>
-                <div style="margin-top: 8px;">${statusBadge}</div>
+                <div style="margin-top: 8px; display:flex; flex-wrap:wrap; align-items:center; gap:5px;">${statusBadge}${modeAdminBadge}${playerIdBadge}</div>
             </div>
             <div style="display:flex; flex-direction:row; gap:8px; flex-shrink: 0; flex-wrap:wrap; justify-content:flex-end;">
                 <button class="action-btn" style="border: 1px solid var(--mac-border); color: var(--mac-text-main); font-size: 12px; padding: 8px 12px; border-radius:8px; background:var(--mac-bg); font-weight: bold;" onclick="window.toggleStoreItemStatus(${index})">🔄 Cambiar Estado</button>
@@ -6109,6 +6359,16 @@ window.editStoreItem = (index) => {
     document.getElementById('editProdDesc').value = item.desc || '';
     const editBadgeEl = document.getElementById('editProdBadge');
     if (editBadgeEl) editBadgeEl.value = item.badgeOption || '';
+    const editModeEl = document.getElementById('editProdDeliveryMode');
+    const normEditMode = window.normalizeProductDeliveryMode(item.deliveryMode);
+    if (editModeEl) editModeEl.value = normEditMode;
+    const editBucketEl = document.getElementById('editProdMetricsBucket');
+    if (editBucketEl) editBucketEl.value = window.normalizeProductMetricsBucket(item.metricsBucket, normEditMode);
+    const editPlayerChk = document.getElementById('editProdRequiresPlayerId');
+    const editPlayerLbl = document.getElementById('editProdPlayerIdLabel');
+    if (editPlayerChk) editPlayerChk.checked = Boolean(item.requiresPlayerId);
+    if (editPlayerLbl) editPlayerLbl.value = item.playerIdLabel || 'ID de jugador Free Fire';
+    window.togglePlayerIdFieldConfig('edit');
     document.getElementById('editProdImg').value = '';
 
     // Llenar el Builder de Pestañas
@@ -6172,6 +6432,13 @@ window.saveEditedProduct = async () => {
             newImgUrl = await getDownloadURL(snapshot.ref);
         }
 
+        const editDeliveryMode = window.normalizeProductDeliveryMode(document.getElementById('editProdDeliveryMode')?.value);
+        const editMetricsBucket = window.normalizeProductMetricsBucket(document.getElementById('editProdMetricsBucket')?.value, editDeliveryMode);
+        const editRequiresPlayerId = Boolean(document.getElementById('editProdRequiresPlayerId')?.checked);
+        const editPlayerIdLabel = editRequiresPlayerId
+            ? (String(document.getElementById('editProdPlayerIdLabel')?.value || '').trim() || 'ID de jugador')
+            : '';
+
         catalog[index].platform = plat;
         catalog[index].category = cat;
         catalog[index].requiresInvite = invite;
@@ -6180,6 +6447,10 @@ window.saveEditedProduct = async () => {
             catalog[index].autoStock = autoStock;
             catalog[index].stockPlatforms = stockPlatforms;
         }
+        catalog[index].deliveryMode = editDeliveryMode;
+        catalog[index].metricsBucket = editMetricsBucket;
+        catalog[index].requiresPlayerId = editRequiresPlayerId;
+        catalog[index].playerIdLabel = editPlayerIdLabel;
         catalog[index].desc = desc;
         catalog[index].badgeOption = editBadgeVal;
         catalog[index].storeTabs = storeTabs;
@@ -6272,6 +6543,12 @@ window.addToCartConDuracion = (itemId) => {
     const catalog = window.publicCatalogCache || [];
     const originalItem = catalog.find(i => i.id === itemId);
     if (!originalItem) return;
+
+    if (originalItem.requiresPlayerId && typeof window.openProductDetailView === 'function') {
+        window.openProductDetailView(itemId);
+        window.showNotification(`🎮 Ingresa tu ${originalItem.playerIdLabel || 'ID de jugador'} para continuar`);
+        return;
+    }
 
     // Leemos cuántos meses seleccionó el cliente
     const selectElement = document.getElementById('duracion_' + itemId);
@@ -6644,13 +6921,35 @@ window.openCheckoutFromCart = () => {
     let platforms = [];
     let requiresInvite = false;
     let isCombo = false;
+    let requiresPlayerId = false;
+    let playerIdLabel = '';
+    let prefilledPlayerData = null;
+    const modesInCart = [];
+    const bucketsInCart = [];
 
     window.storeCart.forEach(item => {
         totalPrice += Number(item.price || 0);
         platforms.push(item.platform);
         if (item.requiresInvite) requiresInvite = true;
         if (item.type === 'Combo') isCombo = true;
+        const itemMode = window.normalizeProductDeliveryMode(item.deliveryMode);
+        modesInCart.push(itemMode);
+        bucketsInCart.push(window.normalizeProductMetricsBucket(item.metricsBucket, itemMode));
+        if (item.requiresPlayerId) {
+            requiresPlayerId = true;
+            if (!playerIdLabel && item.playerIdLabel) playerIdLabel = item.playerIdLabel;
+        }
+        if (!prefilledPlayerData && item.playerData?.playerId) {
+            prefilledPlayerData = { ...item.playerData };
+        }
     });
+
+    const allNonRenewable = modesInCart.length > 0 && modesInCart.every(m => m === 'one_time_recharge' || m === 'license_perpetual');
+    const primaryDeliveryMode = allNonRenewable
+        ? (modesInCart.every(m => m === 'license_perpetual') ? 'license_perpetual' : 'one_time_recharge')
+        : (modesInCart[0] || 'subscription');
+    const uniqueBuckets = [...new Set(bucketsInCart)];
+    const primaryMetricsBucket = uniqueBuckets.length === 1 ? uniqueBuckets[0] : 'both';
 
     const joinedPlatforms = platforms.join(' + ');
     const finalType = window.storeCart.length > 1 || isCombo ? 'Paquete' : 'Servicio';
@@ -6666,6 +6965,11 @@ window.openCheckoutFromCart = () => {
         platform: joinedPlatforms,
         price: effectiveTotal,
         requiresInvite: requiresInvite,
+        requiresPlayerId: requiresPlayerId,
+        playerIdLabel: playerIdLabel || 'ID de jugador',
+        playerData: prefilledPlayerData,
+        deliveryMode: primaryDeliveryMode,
+        metricsBucket: primaryMetricsBucket,
         type: finalType,
         autoDeliver: autoDeliver
     };
@@ -6946,9 +7250,19 @@ let currentCheckoutItem = null;
 window.openCheckoutModal = (itemId) => {
     const data = window.publicStoreDataCache;
     const catalog = window.publicCatalogCache || [];
-    currentCheckoutItem = catalog.find(i => i.id === itemId);
+    const found = catalog.find(i => i.id === itemId);
 
-    if (!currentCheckoutItem) return;
+    if (!found) return;
+
+    const itemMode = window.normalizeProductDeliveryMode(found.deliveryMode);
+    const itemBucket = window.normalizeProductMetricsBucket(found.metricsBucket, itemMode);
+    currentCheckoutItem = {
+        ...found,
+        deliveryMode: itemMode,
+        metricsBucket: itemBucket,
+        requiresPlayerId: Boolean(found.requiresPlayerId),
+        playerIdLabel: String(found.playerIdLabel || '').trim()
+    };
 
     document.getElementById('checkoutItemName').innerText = currentCheckoutItem.platform;
     document.getElementById('checkoutItemPrice').innerText = window.formatStorePrice(currentCheckoutItem.price);
@@ -6966,6 +7280,9 @@ window.openCheckoutModal = (itemId) => {
         window.initCheckout2StepModal({
             data,
             requiresInvite: Boolean(currentCheckoutItem.requiresInvite),
+            requiresPlayerId: Boolean(currentCheckoutItem.requiresPlayerId),
+            playerIdLabel: currentCheckoutItem.playerIdLabel || '',
+            initialPlayerData: currentCheckoutItem.playerData || null,
             isRenewal: false
         });
     } else {
@@ -7346,6 +7663,8 @@ function resolveOrderItemDetail(item, rules) {
     const bp = ruleMatch ? ruleMatch.basePlatform : fallbackBasePlatform;
     const st = ruleMatch ? ruleMatch.saleType : fallbackSaleType;
     const mo = ruleMatch ? ruleMatch.months : fallbackMonths;
+    const itemMode = window.normalizeProductDeliveryMode(item.deliveryMode);
+    const itemBucket = window.normalizeProductMetricsBucket(item.metricsBucket, itemMode);
 
     return {
         productId,
@@ -7355,6 +7674,11 @@ function resolveOrderItemDetail(item, rules) {
         variantName,
         saleType: st,
         months: mo,
+        deliveryMode: itemMode,
+        metricsBucket: itemBucket,
+        requiresPlayerId: Boolean(item.requiresPlayerId),
+        playerIdLabel: item.playerIdLabel || '',
+        playerData: item.playerData || null,
         price: Number.isFinite(Number(item.price)) ? Number(item.price) : 0
     };
 }
@@ -7370,10 +7694,24 @@ function buildOrderStockPayload(checkoutItem, cartItems, rules) {
         .filter(Boolean);
 
     const first = itemsDetalle[0];
+    const modes = itemsDetalle.map(i => window.normalizeProductDeliveryMode(i.deliveryMode));
+    const allOneTime = modes.length > 0 && modes.every(m => m === 'one_time_recharge' || m === 'license_perpetual');
+    const resolvedDeliveryMode = isRenewal
+        ? 'subscription'
+        : (allOneTime
+            ? (modes.every(m => m === 'license_perpetual') ? 'license_perpetual' : 'one_time_recharge')
+            : window.normalizeProductDeliveryMode(checkoutItem?.deliveryMode || first?.deliveryMode));
+    const buckets = [...new Set(itemsDetalle.map(i => window.normalizeProductMetricsBucket(i.metricsBucket, i.deliveryMode)))];
+    const resolvedMetricsBucket = isRenewal
+        ? 'subscription'
+        : (buckets.length === 1 ? buckets[0] : (buckets.length > 1 ? 'both' : window.normalizeProductMetricsBucket(checkoutItem?.metricsBucket, resolvedDeliveryMode)));
+
     return {
         basePlatform: first ? first.basePlatform : (checkoutItem?.basePlatform || checkoutItem?.platform || ''),
         saleType: first ? first.saleType : normalizeSaleTypeValue(checkoutItem?.saleType),
         months: first ? first.months : (parseInt(checkoutItem?.months, 10) || 1),
+        deliveryMode: resolvedDeliveryMode,
+        metricsBucket: resolvedMetricsBucket,
         itemsDetalle
     };
 }
@@ -7424,6 +7762,21 @@ window.iniciarPagoAutomatico = async (metodo) => {
     } else if (!clienteCorreo && typeof window.getStoreCustomerProfile === 'function') {
         clienteCorreo = String(window.getStoreCustomerProfile(dataTiendaCheck)?.email || '').trim();
     }
+
+    let resolvedPlayerData = currentCheckoutItem?.playerData || null;
+    if (currentCheckoutItem?.requiresPlayerId) {
+        const pIdVal = (document.getElementById('checkoutPlayerIdInput')?.value || resolvedPlayerData?.playerId || '').trim();
+        const pSrvVal = (document.getElementById('checkoutPlayerServerInput')?.value || resolvedPlayerData?.server || '').trim();
+        if (!pIdVal) {
+            return window.showNotification(`⚠️ Ingresa tu ${currentCheckoutItem.playerIdLabel || 'ID de jugador'}.`);
+        }
+        resolvedPlayerData = {
+            playerId: pIdVal,
+            server: pSrvVal,
+            label: currentCheckoutItem.playerIdLabel || 'ID de jugador'
+        };
+        currentCheckoutItem.playerData = resolvedPlayerData;
+    }
     const { mpEnabled, binanceEnabled } = window.getGatewayAvailability(dataTiendaCheck);
     if (metodo === 'mercadopago' && !mpEnabled) {
         return window.showNotification("⚠️ Este vendedor no tiene habilitado Mercado Pago en este momento.");
@@ -7466,6 +7819,9 @@ window.iniciarPagoAutomatico = async (metodo) => {
                     ? currentCheckoutItem.platformsToRenew
                     : [{ clientId: currentCheckoutItem.clientId, platform: currentCheckoutItem.platform, price: Number(currentCheckoutItem.price || 0) }])
                 : null,
+            deliveryMode: stockPayload.deliveryMode,
+            metricsBucket: stockPayload.metricsBucket,
+            playerData: resolvedPlayerData || null,
             basePlatform: stockPayload.basePlatform,
             saleType: stockPayload.saleType,
             months: stockPayload.months,
@@ -7476,7 +7832,7 @@ window.iniciarPagoAutomatico = async (metodo) => {
             requiereInvitacion: currentCheckoutItem.requiresInvite || false,
             clienteCorreo: clienteCorreo,
             entregaAutomatica: currentCheckoutItem.autoDeliver || false, // Enviar instrucción al Bot
-            estado: 'esperando_pago', // El Webhook de la VPS lo cambiará a 'aprobado'
+            estado: 'esperando_pago', // El Webhook de la VPS lo cambiará a 'aprobado' (o 'pendiente' pagado si es recarga manual)
             fecha: new Date().toISOString()
         });
 
@@ -7485,6 +7841,8 @@ window.iniciarPagoAutomatico = async (metodo) => {
                 name,
                 phone,
                 email: clienteCorreo || undefined,
+                playerId: resolvedPlayerData?.playerId || undefined,
+                playerServer: resolvedPlayerData?.server !== undefined ? resolvedPlayerData.server : undefined,
                 lastOrderId: pedidoId,
                 lastOrderAt: Date.now()
             });
@@ -8377,6 +8735,21 @@ window.submitCheckout = async () => {
         clienteCorreo = String(window.getStoreCustomerProfile(dataForProfile)?.email || '').trim();
     }
 
+    let resolvedPlayerData = currentCheckoutItem?.playerData || null;
+    if (currentCheckoutItem?.requiresPlayerId) {
+        const pIdVal = (document.getElementById('checkoutPlayerIdInput')?.value || resolvedPlayerData?.playerId || '').trim();
+        const pSrvVal = (document.getElementById('checkoutPlayerServerInput')?.value || resolvedPlayerData?.server || '').trim();
+        if (!pIdVal) {
+            return window.showNotification(`⚠️ Ingresa tu ${currentCheckoutItem.playerIdLabel || 'ID de jugador'}.`);
+        }
+        resolvedPlayerData = {
+            playerId: pIdVal,
+            server: pSrvVal,
+            label: currentCheckoutItem.playerIdLabel || 'ID de jugador'
+        };
+        currentCheckoutItem.playerData = resolvedPlayerData;
+    }
+
     const btn = document.getElementById('btnSubmitCheckout');
     const origText = btn.innerHTML;
 
@@ -8434,6 +8807,8 @@ window.submitCheckout = async () => {
         const isRenewal = Boolean(currentCheckoutItem.isRenewal);
         const requiereInvitacion = Boolean(currentCheckoutItem.requiresInvite);
 
+        const isOneTimeNonClientOrder = stockPayload.deliveryMode === 'one_time_recharge' || stockPayload.deliveryMode === 'license_perpetual';
+
         const pedidoDocData = {
             vendedorId: vendedorId,
             clienteId: isRenewal ? currentCheckoutItem.clientId : null,
@@ -8447,6 +8822,9 @@ window.submitCheckout = async () => {
                     : [{ clientId: currentCheckoutItem.clientId, platform: currentCheckoutItem.platform, price: Number(currentCheckoutItem.price || 0) }])
                 : null,
             renewType: currentCheckoutItem.renewType || 'mes',
+            deliveryMode: stockPayload.deliveryMode,
+            metricsBucket: stockPayload.metricsBucket,
+            playerData: resolvedPlayerData || null,
             basePlatform: stockPayload.basePlatform,
             saleType: stockPayload.saleType,
             months: stockPayload.months,
@@ -8470,6 +8848,8 @@ window.submitCheckout = async () => {
                 name,
                 phone,
                 email: clienteCorreo || undefined,
+                playerId: resolvedPlayerData?.playerId || undefined,
+                playerServer: resolvedPlayerData?.server !== undefined ? resolvedPlayerData.server : undefined,
                 lastOrderId: pedidoId,
                 lastOrderAt: Date.now()
             });
@@ -8478,8 +8858,8 @@ window.submitCheckout = async () => {
         let ocrAutoApproved = false;
         let ocrAutoMeta = null;
 
-        // 2. Si el OCR dio VERDE, delegar la auto-renovación o auto-venta al servidor seguro (firebase-admin)
-        if (isOcrVerde && (isRenewal || !requiereInvitacion)) {
+        // 2. Si el OCR dio VERDE y NO es entrega única sin ficha en clients (recarga / licencia perpetua), delegar auto-despacho al servidor
+        if (isOcrVerde && !isOneTimeNonClientOrder && (isRenewal || !requiereInvitacion)) {
             try {
                 const resOcrAuto = await fetch('https://bot.panelagc.com/api/procesar-pedido-ocr-auto', {
                     method: 'POST',
@@ -9295,16 +9675,80 @@ window.openPedidosModal = async () => {
             const pedido = docSnap.data();
             const pId = docSnap.id;
             const nombreCli = pedido.clienteNombre || "Cliente Nuevo";
+            const orderDeliveryMode = window.normalizeProductDeliveryMode(pedido.deliveryMode || pedido.itemsDetalle?.[0]?.deliveryMode);
+            const orderModeMeta = window.getDeliveryModeMeta(orderDeliveryMode);
+            const isOneTimeNonClient = orderModeMeta.isOneTimeNonClient && pedido.tipo !== 'renovacion';
+            const isRechargeOrder = orderDeliveryMode === 'one_time_recharge';
 
-            // HTML Dinámico (Invitación vs Normal)
+            const pDataObj = pedido.playerData || pedido.itemsDetalle?.find(it => it?.playerData?.playerId)?.playerData || null;
+            let playerDataInfoHtml = '';
+            if (pDataObj && pDataObj.playerId) {
+                const safePidCopy = String(pDataObj.playerId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                const srvPart = pDataObj.server ? ` <span style="color:var(--mac-text-secondary); font-weight:600;">· Servidor: ${escapeDispatchHtml(pDataObj.server)}</span>` : '';
+                playerDataInfoHtml = `
+                    <div class="pedido-player-pill">
+                        <span><i class='bx bx-joystick' style="color:var(--mac-blue);"></i> <b>${escapeDispatchHtml(pDataObj.label || 'ID de jugador')}:</b> <span class="pedido-player-val">${escapeDispatchHtml(pDataObj.playerId)}</span>${srvPart}</span>
+                        <button type="button" class="action-btn" style="width:auto; margin:0; padding:4px 10px; border-radius:7px; background:rgba(0,102,255,0.12); color:var(--mac-blue); border:1px solid rgba(0,102,255,0.3); font-size:11.5px; font-weight:800;" onclick="window.copyToClipboard('${safePidCopy}', 'ID de jugador')">
+                            <i class='bx bx-copy'></i> Copiar ID
+                        </button>
+                    </div>
+                `;
+            }
+
+            // HTML Dinámico (Recarga/Licencia Única vs Invitación vs Normal)
             let dynamicControls = '';
             let btnAction = '';
 
             if (pedido.ocrAutoApproved === true) {
-                dynamicControls = '';
+                dynamicControls = playerDataInfoHtml;
                 btnAction = `<button class="btn-primary" style="width:100%; background:var(--mac-green); border:none; padding:14px; font-size:14px; font-weight:bold;" onclick="window.confirmarRevisionPagoAuto('${pId}')">
                     <i class='bx bx-check-double'></i> Confirmar Pago Recibido (Quitar de Pendientes)
                 </button>`;
+            } else if (isOneTimeNonClient) {
+                const itemKindLower = isRechargeOrder ? 'recarga' : 'licencia';
+                const itemKindTitle = isRechargeOrder ? 'RECARGA DE ENTREGA ÚNICA' : 'LICENCIA PERMANENTE / ÚNICA';
+                const isAlreadySentStage = pedido.subEstadoEntrega === 'enviada';
+                const gatewayPaidNotice = pedido.pagoPasarelaConfirmado
+                    ? `<div style="font-size:12px; font-weight:800; color:var(--mac-green); background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); padding:7px 10px; border-radius:8px;"><i class='bx bxs-check-shield'></i> Pago automático confirmado (${escapeDispatchHtml(pedido.metodoPago || 'Pasarela')}) · Listo para enviar ${itemKindLower}.</div>`
+                    : '';
+                const sentStageNotice = isAlreadySentStage
+                    ? `<div style="font-size:12px; font-weight:700; color:#F59E0B; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); padding:7px 10px; border-radius:8px;"><i class='bx bx-time-five'></i> Ya marcaste "${isRechargeOrder ? 'Recarga' : 'Licencia'} enviada". Pulsa abajo cuando esté completada.</div>`
+                    : '';
+                const notePlaceholder = isRechargeOrder
+                    ? 'Referencia o nota opcional para el cliente (Ej: +520 diamantes acreditados)'
+                    : 'Clave / Serial de activación o enlace para enviar por WhatsApp (opcional)';
+
+                dynamicControls = `
+                    <div class="pedido-onetime-box">
+                        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                            <span style="font-size:12px; font-weight:800; color:var(--mac-blue);"><i class='bx ${orderModeMeta.icon}'></i> ${itemKindTitle}</span>
+                            <span style="font-size:11px; color:var(--mac-text-secondary); font-weight:600;">No crea ficha renovable en Mis Clientes</span>
+                        </div>
+                        ${gatewayPaidNotice}
+                        ${playerDataInfoHtml}
+                        ${pedido.clienteCorreo ? `<div style="font-size:12px; color:var(--mac-text-main);"><i class='bx bx-envelope' style="color:var(--mac-orange);"></i> <b>Correo:</b> ${escapeDispatchHtml(pedido.clienteCorreo)}</div>` : ''}
+                        ${sentStageNotice}
+                        <div>
+                            <label style="font-size:11px; font-weight:700; color:var(--mac-text-secondary); display:block; margin-bottom:4px;">${isRechargeOrder ? 'Detalle / Nota de entrega (opcional):' : 'Clave / Licencia a enviar por WhatsApp (opcional):'}</label>
+                            <input type="text" id="nota_entrega_unica_${pId}" value="${escapeDispatchHtml(pedido.notaEntregaUnica || '')}" placeholder="${escapeDispatchHtml(notePlaceholder)}" style="width:100%; padding:9px 12px; border-radius:8px; background:var(--mac-surface); border:1px solid var(--mac-border); color:var(--mac-text-main); font-size:12.5px; box-sizing:border-box;">
+                        </div>
+                    </div>
+                `;
+
+                btnAction = isAlreadySentStage
+                    ? `<div class="pedido-onetime-actions">
+                            <button type="button" class="btn-primary" style="flex:1; min-width:210px; background:var(--mac-green); border:none; padding:13px 16px; font-size:13.5px; font-weight:800;" onclick="window.completarOrdenUnicaEntregada('${pId}')">
+                                <i class='bx bx-check-double'></i> Confirmar Orden Entregada
+                            </button>
+                       </div>`
+                    : `<div class="pedido-onetime-actions">
+                            <button type="button" class="btn-primary" style="flex:1; min-width:210px; background:var(--mac-blue); border:none; padding:13px 16px; font-size:13.5px; font-weight:800;" onclick="window.marcarOrdenUnicaEnviada('${pId}')">
+                                <i class='bx bx-send'></i> Marcar ${itemKindLower} enviada
+                            </button>
+                            <button type="button" class="btn-primary" style="flex:1; min-width:190px; background:var(--mac-green); border:none; padding:13px 16px; font-size:13.5px; font-weight:800;" onclick="window.completarOrdenUnicaEntregada('${pId}')">
+                                <i class='bx bx-check-shield'></i> Orden entregada
+                            </button>
+                       </div>`;
             } else if (pedido.tipo === 'renovacion') {
                 const renewList = Array.isArray(pedido.platformsToRenew) && pedido.platformsToRenew.length > 0
                     ? pedido.platformsToRenew
@@ -9399,6 +9843,7 @@ window.openPedidosModal = async () => {
                     });
 
                     dynamicControls = `
+                        ${playerDataInfoHtml}
                         <label style="font-size: 11px; font-weight:bold; color:var(--mac-text-secondary);">
                             ${isComboOrder ? `Despacho del Combo (${dispatchItems.length} cuentas):` : 'Cuenta asignada según regla de stock:'}
                         </label>
@@ -9512,6 +9957,189 @@ window.addSelectToPedido = (pId) => {
         </button>
     `;
     container.appendChild(wrapper);
+};
+
+// Acciones rápidas para productos de entrega única (Recargas de juegos y Licencias perpetuas) SIN crear ficha en `clients`
+window.marcarOrdenUnicaEnviada = async (pedidoId) => {
+    if (!pedidoId || !currentUser?.uid) return;
+    try {
+        const pedRef = doc(db, "pedidos", pedidoId);
+        const pedSnap = await getDoc(pedRef);
+        if (!pedSnap.exists()) return window.showNotification("Pedido no encontrado.");
+        const pedido = pedSnap.data() || {};
+        const mode = window.normalizeProductDeliveryMode(pedido.deliveryMode || pedido.itemsDetalle?.[0]?.deliveryMode);
+        const isRecharge = mode === 'one_time_recharge';
+        const kindLabel = isRecharge ? 'Recarga' : 'Licencia';
+        const notaVal = (document.getElementById(`nota_entrega_unica_${pedidoId}`)?.value || pedido.notaEntregaUnica || '').trim();
+        const nowIso = new Date().toISOString();
+
+        await updateDoc(pedRef, {
+            subEstadoEntrega: 'enviada',
+            enviadaAt: nowIso,
+            notaEntregaUnica: notaVal
+        });
+
+        const numeroLimpio = String(pedido.clienteNumero || '').replace(/[^\d]/g, '');
+        const orderUrl = window.getOrderTrackingUrl(currentUserData, currentUser.uid, pedidoId);
+        const pData = pedido.playerData || pedido.itemsDetalle?.find(it => it?.playerData?.playerId)?.playerData || null;
+        const playerLine = pData?.playerId ? `\n🎮 *${pData.label || 'ID'}:* ${pData.playerId}${pData.server ? ` (${pData.server})` : ''}` : '';
+        const fallbackText = `⏳ *${kindLabel} enviada, te confirmaremos al completar.*\n\nHola *${pedido.clienteNombre || 'Cliente'}*, ya enviamos tu solicitud de *${pedido.plataforma || kindLabel}*.${playerLine}\n🔎 *Sigue tu orden en vivo:* ${orderUrl}`;
+
+        const plan = String(currentUserData?.plan_actual || 'demo').toLowerCase();
+        let sentViaBot = false;
+        if (['pro', 'vip', 'elite'].includes(plan) && numeroLimpio) {
+            try {
+                const resp = await fetch('https://bot.panelagc.com/api/notificar-orden-unica', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        distribuidorId: currentUser.uid,
+                        pedidoId,
+                        etapa: 'enviada',
+                        deliveryMode: mode,
+                        numeroCliente: pedido.clienteNumero || '',
+                        nombreCliente: pedido.clienteNombre || 'Cliente',
+                        plataforma: pedido.plataforma || kindLabel,
+                        playerData: pData,
+                        notaEntrega: notaVal
+                    })
+                });
+                if (resp.ok) sentViaBot = true;
+            } catch (_) { }
+        }
+
+        if (!sentViaBot && numeroLimpio) {
+            window.open(`https://wa.me/${numeroLimpio}?text=${encodeURIComponent(fallbackText)}`, '_blank');
+        }
+
+        window.showNotification(`⚡ ${kindLabel} marcada como enviada. Confirma "Orden entregada" al finalizar.`);
+        await window.openPedidosModal();
+    } catch (e) {
+        window.showNotification("Error: " + e.message);
+    }
+};
+
+window.completarOrdenUnicaEntregada = async (pedidoId) => {
+    if (!pedidoId || !currentUser?.uid) return;
+    try {
+        const pedRef = doc(db, "pedidos", pedidoId);
+        const pedSnap = await getDoc(pedRef);
+        if (!pedSnap.exists()) return window.showNotification("Pedido no encontrado.");
+        const pedido = pedSnap.data() || {};
+        const mode = window.normalizeProductDeliveryMode(pedido.deliveryMode || pedido.itemsDetalle?.[0]?.deliveryMode);
+        const isRecharge = mode === 'one_time_recharge';
+        const kindLabel = isRecharge ? 'Recarga' : 'Licencia';
+        const precioFinal = parseFloat(document.getElementById(`precio_venta_${pedidoId}`)?.value) || Number(pedido.precio || 0);
+        const notaVal = (document.getElementById(`nota_entrega_unica_${pedidoId}`)?.value || pedido.notaEntregaUnica || '').trim();
+        const entregadoIso = new Date().toISOString();
+        const nombreCli = String(pedido.clienteNombre || 'Cliente').trim() || 'Cliente';
+        const numeroRaw = String(pedido.clienteNumero || '').trim();
+        const numeroLimpio = numeroRaw.replace(/[^\d]/g, '');
+        const numeroBonito = numeroLimpio ? `+${numeroLimpio}` : numeroRaw;
+        const alreadyCountedRevenue = pedido.revenueRecorded === true;
+
+        // Marcar pedido como entregado SIN crear ficha renovable en `clients`
+        await updateDoc(pedRef, {
+            estado: 'aprobado',
+            subEstadoEntrega: 'entregada',
+            plataformasEntregadas: pedido.plataforma || kindLabel,
+            notaEntregaUnica: notaVal,
+            precio: precioFinal,
+            entregadoAt: entregadoIso,
+            revenueRecorded: true
+        });
+
+        if (!alreadyCountedRevenue) {
+            await window.applySellerOrderMetricsIncrement(
+                precioFinal,
+                pedido.metricsBucket || 'recharge_license',
+                mode
+            );
+        }
+
+        // Registrar contacto en lista de WhatsApp (contactLists.clientes), nunca en colección renovable `clients`
+        await window.upsertSellerContactListEntry(currentUser.uid, 'clientes', {
+            jid: numeroLimpio ? `${numeroLimpio}@s.whatsapp.net` : '',
+            phone: numeroBonito,
+            name: nombreCli,
+            source: isRecharge ? 'recarga_entregada' : 'licencia_entregada'
+        });
+
+        // Registrar evidencia verificada y recibo gráfico con etiqueta RECARGA / LICENCIA (sin VÁLIDO HASTA)
+        await window.recordVerifiedDelivery({
+            pedidoId,
+            vendedorId: currentUser.uid,
+            plataforma: pedido.plataforma || kindLabel,
+            tipo: kindLabel,
+            deliveryMode: mode,
+            nombre: nombreCli,
+            telefono: numeroBonito,
+            codigo: '',
+            fecha: entregadoIso
+        });
+
+        if (typeof window.generateAndUploadReceiptEvidence === 'function') {
+            window.generateAndUploadReceiptEvidence({
+                pedidoId,
+                vendedorId: currentUser.uid,
+                sellerData: currentUserData,
+                tipo: kindLabel,
+                deliveryMode: mode,
+                plataforma: pedido.plataforma || kindLabel,
+                clienteNombre: nombreCli,
+                clienteNumero: numeroBonito,
+                precio: precioFinal,
+                moneda: currentUserData.currency || globalCurrency || 'S/',
+                fechaVencimiento: '',
+                portalCode: '',
+                fechaIso: entregadoIso
+            }).catch(() => { });
+        }
+
+        const pData = pedido.playerData || pedido.itemsDetalle?.find(it => it?.playerData?.playerId)?.playerData || null;
+        const orderUrl = window.getOrderTrackingUrl(currentUserData, currentUser.uid, pedidoId);
+        const playerLine = pData?.playerId ? `\n🎮 *${pData.label || 'ID'}:* ${pData.playerId}${pData.server ? ` (${pData.server})` : ''}` : '';
+        const noteLine = notaVal ? `\n🔑 *Detalle / Clave:* ${notaVal}` : '';
+        const fallbackDoneText = `✅ *¡Orden entregada!*\n\nHola *${nombreCli}*, tu *${pedido.plataforma || kindLabel}* ha sido completada con éxito.${playerLine}${noteLine}\n\n🔎 *Comprobante de tu orden:* ${orderUrl}\n¡Gracias por tu compra! 🚀`;
+
+        const plan = String(currentUserData?.plan_actual || 'demo').toLowerCase();
+        let sentViaBot = false;
+        if (['pro', 'vip', 'elite'].includes(plan) && numeroLimpio) {
+            try {
+                const resp = await fetch('https://bot.panelagc.com/api/notificar-orden-unica', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        distribuidorId: currentUser.uid,
+                        pedidoId,
+                        etapa: 'entregada',
+                        deliveryMode: mode,
+                        numeroCliente: numeroBonito,
+                        nombreCliente: nombreCli,
+                        plataforma: pedido.plataforma || kindLabel,
+                        playerData: pData,
+                        notaEntrega: notaVal,
+                        precio: precioFinal.toFixed(2),
+                        moneda: currentUserData.currency || globalCurrency || 'S/'
+                    })
+                });
+                if (resp.ok) sentViaBot = true;
+            } catch (_) { }
+        }
+
+        if (!sentViaBot && numeroLimpio) {
+            window.open(`https://wa.me/${numeroLimpio}?text=${encodeURIComponent(fallbackDoneText)}`, '_blank');
+        }
+
+        window.playAgcSound('sale');
+        window.showNotification(`✅ ¡Orden de ${kindLabel.toLowerCase()} entregada y evidencia generada!`);
+        if (typeof window.updatePendingOrdersBellBadge === 'function') {
+            window.updatePendingOrdersBellBadge();
+        }
+        await window.openPedidosModal();
+    } catch (e) {
+        window.showNotification("Error: " + e.message);
+    }
 };
 
 // 2. Confirmar pago revisado de pedido auto-aprobado por OCR (quitar de pendientes)
@@ -10062,16 +10690,19 @@ window.aprobarVenta = async (pedidoId, numeroCliente, requiereInvitacion, client
         if (typeof window.updatePendingOrdersBellBadge === 'function') {
             window.updatePendingOrdersBellBadge();
         }
-        // --- NUEVO: ACTUALIZAR ESTADÍSTICAS DE LA TIENDA TRAS LA VENTA ---
+        // --- ACTUALIZAR ESTADÍSTICAS DE LA TIENDA SEGÚN metricsBucket DEL PEDIDO ---
         try {
-            const newSalesCount = (currentUserData.storeSalesCount || 0) + 1;
-            const newRevenue = (currentUserData.storeRevenue || 0) + precioTotal;
-            await updateDoc(doc(db, "users", currentUser.uid), {
-                storeSalesCount: newSalesCount,
-                storeRevenue: newRevenue
-            });
-            currentUserData.storeSalesCount = newSalesCount;
-            currentUserData.storeRevenue = newRevenue;
+            let pedBucket = 'subscription';
+            let pedDelivMode = 'subscription';
+            try {
+                const pedSnapStats = await getDoc(doc(db, "pedidos", pedidoId));
+                if (pedSnapStats.exists()) {
+                    const pStats = pedSnapStats.data() || {};
+                    pedDelivMode = window.normalizeProductDeliveryMode(pStats.deliveryMode);
+                    pedBucket = window.normalizeProductMetricsBucket(pStats.metricsBucket, pedDelivMode);
+                }
+            } catch (_) { }
+            await window.applySellerOrderMetricsIncrement(precioTotal, pedBucket, pedDelivMode);
         } catch (errStoreStats) {
             console.error("Error actualizando stats de la tienda:", errStoreStats);
         }
@@ -13740,13 +14371,20 @@ window.switchStoreAdminTab = (tabId, element) => {
     document.querySelectorAll('#storeModal .chrome-tab').forEach(tab => tab.classList.remove('active'));
     element.classList.add('active');
 
-    // Si entra a ajustes, cargar datos
+    // Si entra a ajustes o galería de referencias, cargar datos de inmediato
     if (tabId === 'tabDescuentos') {
         const d = currentUserData.storeDiscounts || { qty2: 0, qty3: 0, qty4: 0 };
         document.getElementById('descCombo2').value = d.qty2 || '';
         document.getElementById('descCombo3').value = d.qty3 || '';
         document.getElementById('descCombo4').value = d.qty4 || '';
         window.renderStoreCoupons();
+    } else if (tabId === 'tabGaleriaRef') {
+        if (typeof window.populateReferencePlatformsSelect === 'function') {
+            window.populateReferencePlatformsSelect();
+        }
+        if (typeof window.renderStoreReferences === 'function') {
+            window.renderStoreReferences();
+        }
     }
 };
 
@@ -14632,6 +15270,12 @@ window.addToCartWithOptions = (itemId) => {
     const catalog = window.publicCatalogCache || [];
     const originalItem = catalog.find(i => i.id === itemId);
     if (!originalItem) return;
+
+    if (originalItem.requiresPlayerId && typeof window.openProductDetailView === 'function') {
+        window.openProductDetailView(itemId);
+        window.showNotification(`🎮 Ingresa tu ${originalItem.playerIdLabel || 'ID de jugador'} para continuar`);
+        return;
+    }
 
     // Recupera la opción seleccionada por la función de Pestañas
     const selectedOpt = window.storeSelectedOptions[itemId] || { price: originalItem.price, label: '' };
@@ -16198,6 +16842,8 @@ window.buildCartGroupKey = (item) => {
         item.productId || item.id || item.platform || '',
         item.tabName || '',
         item.variantName || '',
+        item.playerData?.playerId || '',
+        item.playerData?.server || '',
         Number(item.price || 0).toFixed(4)
     ].join('::');
 };
@@ -16327,11 +16973,16 @@ window.renderCartItems = () => {
             ? `${window.formatStorePrice(group.lineTotal)} <span style="font-size:11.5px; font-weight:600; color:var(--mac-text-secondary);">(${group.count} × ${window.formatStorePrice(item.price)})</span>`
             : `${window.formatStorePrice(item.price)}`;
 
+        const playerMetaLine = item.playerData?.playerId
+            ? `<div style="font-size:11px; color:var(--mac-blue); font-family:var(--font-mono); margin-top:2px;">🎮 ${escapeStoreUiHtml(item.playerData.playerId)}${item.playerData.server ? ` · ${escapeStoreUiHtml(item.playerData.server)}` : ''}</div>`
+            : '';
+
         container.innerHTML += `
             <div class="cart-item">
                 ${imgHTML}
                 <div class="cart-item-info" style="min-width: 0; flex: 1;">
                     <div class="cart-item-title">${escapeStoreUiHtml(item.platform)}</div>
+                    ${playerMetaLine}
                     <div class="cart-item-price">${priceDetailText}</div>
                     <div class="cart-item-controls-row">
                         <div class="cart-qty-stepper">
@@ -16508,6 +17159,8 @@ window.saveStoreCustomerProfile = (storeData, patch = {}) => {
             name: patch.name !== undefined ? String(patch.name || '').trim() : (prev.name || ''),
             phone: patch.phone !== undefined ? String(patch.phone || '').trim() : (prev.phone || ''),
             email: patch.email !== undefined ? String(patch.email || '').trim() : (prev.email || ''),
+            playerId: patch.playerId !== undefined ? String(patch.playerId || '').trim() : (prev.playerId || ''),
+            playerServer: patch.playerServer !== undefined ? String(patch.playerServer || '').trim() : (prev.playerServer || ''),
             lastOrderId: patch.lastOrderId !== undefined ? String(patch.lastOrderId || '').trim() : (prev.lastOrderId || ''),
             lastOrderAt: patch.lastOrderAt !== undefined ? patch.lastOrderAt : (prev.lastOrderAt || null),
             dismissedOrderId: patch.dismissedOrderId !== undefined ? patch.dismissedOrderId : (prev.dismissedOrderId || ''),
@@ -16531,6 +17184,8 @@ window.clearSavedStoreCustomerProfile = () => {
                 name: '',
                 phone: '',
                 email: '',
+                playerId: '',
+                playerServer: '',
                 lastOrderId: prev.lastOrderId,
                 lastOrderAt: prev.lastOrderAt || null,
                 updatedAt: Date.now()
@@ -16541,11 +17196,15 @@ window.clearSavedStoreCustomerProfile = () => {
     const nameEl = document.getElementById('checkoutClientName');
     const phoneEl = document.getElementById('checkoutPhone');
     const emailEl = document.getElementById('checkoutClientEmail');
+    const pIdEl = document.getElementById('checkoutPlayerIdInput');
+    const pSrvEl = document.getElementById('checkoutPlayerServerInput');
     const savedBar = document.getElementById('checkoutSavedProfileBar');
 
     if (nameEl) { nameEl.value = ''; nameEl.focus(); }
     if (phoneEl) phoneEl.value = '+51';
     if (emailEl) emailEl.value = '';
+    if (pIdEl) pIdEl.value = '';
+    if (pSrvEl) pSrvEl.value = '';
     if (savedBar) savedBar.style.display = 'none';
 };
 
@@ -16557,11 +17216,18 @@ window.initCheckout2StepModal = ({ data, requiresInvite = false, isRenewal = fal
     const savedName = (prefillClient?.name || saved?.name || '').trim();
     const savedPhone = (prefillClient?.phone || saved?.phone || '').trim();
     const savedEmail = (saved?.email || '').trim();
+    const needsPlayerId = !isRenewal && Boolean(currentCheckoutItem?.requiresPlayerId);
+    const savedPlayerId = (currentCheckoutItem?.playerData?.playerId || saved?.playerId || '').trim();
+    const savedPlayerServer = (currentCheckoutItem?.playerData?.server || saved?.playerServer || '').trim();
 
     const nameEl = document.getElementById('checkoutClientName');
     const phoneEl = document.getElementById('checkoutPhone');
     const emailEl = document.getElementById('checkoutClientEmail');
     const emailBox = document.getElementById('checkoutEmailContainer');
+    const playerBox = document.getElementById('checkoutPlayerDataContainer');
+    const playerLbl = document.getElementById('checkoutPlayerIdLabelText');
+    const playerIdEl = document.getElementById('checkoutPlayerIdInput');
+    const playerSrvEl = document.getElementById('checkoutPlayerServerInput');
     const receiptEl = document.getElementById('checkoutReceipt');
     const savedBar = document.getElementById('checkoutSavedProfileBar');
     const savedNameSpan = document.getElementById('checkoutSavedProfileName');
@@ -16570,6 +17236,10 @@ window.initCheckout2StepModal = ({ data, requiresInvite = false, isRenewal = fal
     if (phoneEl) phoneEl.value = savedPhone || '+51';
     if (emailBox) emailBox.style.display = requiresInvite ? 'flex' : 'none';
     if (emailEl) emailEl.value = requiresInvite ? savedEmail : '';
+    if (playerBox) playerBox.style.display = needsPlayerId ? 'flex' : 'none';
+    if (playerLbl) playerLbl.textContent = currentCheckoutItem?.playerIdLabel || 'ID de jugador';
+    if (playerIdEl) playerIdEl.value = needsPlayerId ? savedPlayerId : '';
+    if (playerSrvEl) playerSrvEl.value = needsPlayerId ? savedPlayerServer : '';
     if (receiptEl) receiptEl.value = '';
 
     if (savedBar) {
@@ -16612,6 +17282,28 @@ window.goToCheckoutStep = (step, opts = {}) => {
             }
         }
 
+        let playerId = '';
+        let playerServer = '';
+        if (!currentCheckoutItem?.isRenewal && currentCheckoutItem?.requiresPlayerId) {
+            playerId = (document.getElementById('checkoutPlayerIdInput')?.value || '').trim();
+            playerServer = (document.getElementById('checkoutPlayerServerInput')?.value || '').trim();
+            if (!playerId) {
+                return window.showNotification(`⚠️ Ingresa tu ${currentCheckoutItem.playerIdLabel || 'ID de jugador'}.`);
+            }
+            currentCheckoutItem.playerData = {
+                playerId,
+                server: playerServer,
+                label: currentCheckoutItem.playerIdLabel || 'ID de jugador'
+            };
+            if (Array.isArray(window.storeCart)) {
+                window.storeCart.forEach(it => {
+                    if (it && it.requiresPlayerId) {
+                        it.playerData = { ...currentCheckoutItem.playerData };
+                    }
+                });
+            }
+        }
+
         let email = '';
         if (currentCheckoutItem?.requiresInvite) {
             email = (document.getElementById('checkoutClientEmail')?.value || '').trim();
@@ -16624,13 +17316,18 @@ window.goToCheckoutStep = (step, opts = {}) => {
         window.saveStoreCustomerProfile(storeData, {
             name,
             phone,
-            email: currentCheckoutItem?.requiresInvite ? email : undefined
+            email: currentCheckoutItem?.requiresInvite ? email : undefined,
+            playerId: currentCheckoutItem?.requiresPlayerId ? playerId : undefined,
+            playerServer: currentCheckoutItem?.requiresPlayerId ? playerServer : undefined
         });
 
         const recapEl = document.getElementById('checkoutStep2CustomerSummary');
         if (recapEl) {
             const emailPart = (currentCheckoutItem?.requiresInvite && email) ? ` · 📧 ${escapeStoreUiHtml(email)}` : '';
-            recapEl.innerHTML = `<i class='bx bx-user-check' style="color:var(--mac-green);"></i> <b>${escapeStoreUiHtml(name)}</b> · <span style="color:var(--mac-blue);">${escapeStoreUiHtml(phone)}</span>${emailPart}`;
+            const playerPart = (currentCheckoutItem?.requiresPlayerId && playerId)
+                ? ` · 🎮 ${escapeStoreUiHtml(playerId)}${playerServer ? ` (${escapeStoreUiHtml(playerServer)})` : ''}`
+                : '';
+            recapEl.innerHTML = `<i class='bx bx-user-check' style="color:var(--mac-green);"></i> <b>${escapeStoreUiHtml(name)}</b> · <span style="color:var(--mac-blue);">${escapeStoreUiHtml(phone)}</span>${playerPart}${emailPart}`;
         }
 
         step1Pane.style.display = 'none';
@@ -16795,11 +17492,14 @@ window.openProductDetailView = (itemId) => {
         }
     }
 
+    const savedCustomer = window.getStoreCustomerProfile(window.publicStoreDataCache);
     window._currentPdpState = {
         itemId: item.id,
         tabIndex: initTabIdx,
         optIndex: initOptIdx,
-        qty: 1
+        qty: 1,
+        playerId: savedCustomer?.playerId || '',
+        playerServer: savedCustomer?.playerServer || ''
     };
 
     setPublicStoreSubView('pdp');
@@ -16807,6 +17507,19 @@ window.openProductDetailView = (itemId) => {
     try {
         document.getElementById('publicProductDetailView')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (_) { }
+};
+
+window.onPdpPlayerFieldInput = () => {
+    if (!window._currentPdpState) return;
+    const pIdInput = document.getElementById('pdpPlayerIdInput');
+    const pSrvInput = document.getElementById('pdpPlayerServerInput');
+    if (pIdInput) {
+        window._currentPdpState.playerId = pIdInput.value;
+        if (pIdInput.value.trim()) pIdInput.classList.remove('is-missing');
+    }
+    if (pSrvInput) {
+        window._currentPdpState.playerServer = pSrvInput.value;
+    }
 };
 
 window.closeProductDetailView = () => {
@@ -16854,6 +17567,33 @@ function buildPdpCartItemsList() {
     const item = (window.publicCatalogCache || []).find(i => i.id === state.itemId);
     if (!item) return [];
 
+    window.onPdpPlayerFieldInput();
+    let playerDataObj = null;
+    if (item.requiresPlayerId) {
+        const cleanPid = String(state.playerId || '').trim();
+        const cleanSrv = String(state.playerServer || '').trim();
+        if (!cleanPid) {
+            const pInput = document.getElementById('pdpPlayerIdInput');
+            if (pInput) {
+                pInput.classList.add('is-missing');
+                pInput.focus();
+            }
+            window.showNotification(`⚠️ Ingresa tu ${item.playerIdLabel || 'ID de jugador'} antes de continuar.`);
+            return [];
+        }
+        playerDataObj = {
+            playerId: cleanPid,
+            server: cleanSrv,
+            label: item.playerIdLabel || 'ID de jugador'
+        };
+        if (typeof window.saveStoreCustomerProfile === 'function') {
+            window.saveStoreCustomerProfile(window.publicStoreDataCache, {
+                playerId: cleanPid,
+                playerServer: cleanSrv
+            });
+        }
+    }
+
     const tabs = buildProductTabsForPdp(item);
     const activeTab = tabs[state.tabIndex] || tabs[0];
     const activeOpt = activeTab.options[state.optIndex] || activeTab.options[0];
@@ -16889,6 +17629,11 @@ function buildPdpCartItemsList() {
         cartItem.basePlatform = resolved ? resolved.basePlatform : item.platform;
         cartItem.saleType = resolved ? resolved.saleType : normalizeSaleTypeValue(cartItem.type || activeOpt.label);
         cartItem.months = resolved ? resolved.months : parseMonthsFromText(activeTab.name, activeOpt.label, fullLabel);
+        cartItem.deliveryMode = window.normalizeProductDeliveryMode(item.deliveryMode);
+        cartItem.metricsBucket = window.normalizeProductMetricsBucket(item.metricsBucket, cartItem.deliveryMode);
+        cartItem.requiresPlayerId = Boolean(item.requiresPlayerId);
+        cartItem.playerIdLabel = item.playerIdLabel || '';
+        cartItem.playerData = playerDataObj ? { ...playerDataObj } : null;
         if (fullLabel && fullLabel !== '1 Mes') {
             cartItem.platform = `${item.platform} (${fullLabel})`;
         }
@@ -16960,16 +17705,19 @@ window.renderPdpViewContent = () => {
 
     const showTabs = tabs.length > 1 || (tabs.length === 1 && tabs[0].name !== 'General' && tabs[0].name !== 'Opciones' && tabs[0].name !== '');
 
-    // Badge de modalidad de entrega
+    // Badge de modo de producto + automatización
+    const modeMeta = window.getDeliveryModeMeta(item.deliveryMode);
+    const productModeBadgeHtml = `<span class="pdp-delivery-badge ${modeMeta.pdpBadgeClass}"><i class='bx ${modeMeta.icon}'></i> ${escapeStoreUiHtml(modeMeta.label)}</span>`;
+
     let deliveryBadgeHtml = '';
     if (item.requiresInvite) {
         deliveryBadgeHtml = `<span class="pdp-delivery-badge is-invite"><i class='bx bx-envelope'></i> Invitación a tu correo</span>`;
     } else if (item.badgeOption === 'a_pedido') {
         deliveryBadgeHtml = `<span class="pdp-delivery-badge is-manual"><i class='bx bx-package'></i> Disponible a pedido</span>`;
-    } else if (item.autoDeliver && !isAgotado) {
+    } else if (item.autoDeliver && !isAgotado && !modeMeta.isOneTimeNonClient) {
         deliveryBadgeHtml = `<span class="pdp-delivery-badge is-auto"><i class='bx bxs-bolt'></i> Entrega automática 24/7</span>`;
     } else {
-        deliveryBadgeHtml = `<span class="pdp-delivery-badge is-manual"><i class='bx bx-time-five'></i> A pedido · Entrega asistida</span>`;
+        deliveryBadgeHtml = `<span class="pdp-delivery-badge is-manual"><i class='bx bx-time-five'></i> ${modeMeta.mode === 'one_time_recharge' ? 'Recarga rápida verificada' : 'Entrega asistida'}</span>`;
     }
 
     let liveStockBadgeHtml = '';
@@ -16983,13 +17731,46 @@ window.renderPdpViewContent = () => {
         : `<div class="img-fallback-box"><i class='bx bx-play-circle'></i><span>${escapeStoreUiHtml(item.platform)}</span></div>`;
 
     const rulesDB = data.platformRules || {};
-    const usageRuleText = (typeof getPlatformUsageRule === 'function')
-        ? getPlatformUsageRule(rulesDB, item.platform, 'Uso personal en el perfil o cuenta asignada. Prohibido modificar correo, contraseña o configuración de seguridad para conservar tu garantía activa.')
-        : (rulesDB[item.platform] || 'Uso personal en el perfil o cuenta asignada. No modificar datos de acceso.');
+    const defaultRuleForMode = modeMeta.mode === 'one_time_recharge'
+        ? 'Verifica que tu ID de jugador y servidor sean exactos antes de confirmar. Las recargas acreditadas son de entrega única y definitiva.'
+        : (modeMeta.mode === 'license_perpetual'
+            ? 'Licencia digital de activación única sin cobros ni vencimientos mensuales. Incluye soporte de activación por WhatsApp.'
+            : 'Uso personal en el perfil o cuenta asignada. Prohibido modificar correo, contraseña o configuración de seguridad para conservar tu garantía activa.');
+    const rawUsageRuleText = (typeof getPlatformUsageRule === 'function')
+        ? getPlatformUsageRule(rulesDB, item.platform, defaultRuleForMode)
+        : (rulesDB[item.platform] || defaultRuleForMode);
+    const usageRuleText = modeMeta.hidesValidUntil
+        ? String(rawUsageRuleText).replace(/v[aá]lido\s+hasta[^\n.]*[.]?/gi, '').trim() || defaultRuleForMode
+        : rawUsageRuleText;
 
     const descText = (item.desc && String(item.desc).trim())
         ? String(item.desc).trim()
-        : `Disfruta de ${item.platform} con activación segura, soporte directo por WhatsApp y acceso desde tu Portal de Clientes.`;
+        : (modeMeta.mode === 'one_time_recharge'
+            ? `Recarga directa de ${item.platform} usando únicamente tu ID de jugador, con seguimiento de orden en tiempo real.`
+            : (modeMeta.mode === 'license_perpetual'
+                ? `Licencia original de ${item.platform} de pago único, entrega rápida y acompañamiento por WhatsApp.`
+                : `Disfruta de ${item.platform} con activación segura, soporte directo por WhatsApp y acceso desde tu Portal de Clientes.`));
+
+    const warrantyChipsHtml = modeMeta.hidesValidUntil
+        ? `<span class="pdp-warranty-chip"><i class='bx bx-check-shield'></i> ${modeMeta.mode === 'one_time_recharge' ? 'Recarga 100% segura y directa a tu ID' : 'Activación única sin vencimiento'}</span>
+           <span class="pdp-warranty-chip"><i class='bx bxl-whatsapp'></i> Seguimiento en vivo y soporte directo</span>`
+        : `<span class="pdp-warranty-chip"><i class='bx bx-check-shield'></i> Garantía durante todo tu periodo</span>
+           <span class="pdp-warranty-chip"><i class='bx bx-globe'></i> Acceso a Portal de Clientes y Códigos</span>`;
+
+    const dynamicPlayerFieldsHtml = item.requiresPlayerId ? `
+        <div class="pdp-player-fields-box">
+            <div class="pdp-player-fields-grid">
+                <div class="pdp-player-field-col">
+                    <label for="pdpPlayerIdInput"><i class='bx bx-joystick' style="color:var(--mac-blue);"></i> ${escapeStoreUiHtml(item.playerIdLabel || 'ID de jugador')} *</label>
+                    <input type="text" id="pdpPlayerIdInput" value="${escapeStoreUiHtml(state.playerId || '')}" placeholder="Ej: 123456789" autocomplete="off" oninput="window.onPdpPlayerFieldInput()">
+                </div>
+                <div class="pdp-player-field-col">
+                    <label for="pdpPlayerServerInput"><i class='bx bx-world' style="color:var(--mac-text-secondary);"></i> Servidor / Región (opcional)</label>
+                    <input type="text" id="pdpPlayerServerInput" value="${escapeStoreUiHtml(state.playerServer || '')}" placeholder="Ej: LATAM / EEUU" autocomplete="off" oninput="window.onPdpPlayerFieldInput()">
+                </div>
+            </div>
+        </div>
+    ` : '';
 
     const tabsHtml = showTabs ? `
         <div class="pdp-selector-group">
@@ -17067,36 +17848,18 @@ window.renderPdpViewContent = () => {
         </div>
 
         <div class="pdp-grid">
-            <!-- COLUMNA IZQUIERDA: Imagen, Descripción, Reglas/Garantía y Reseñas (sin recuadros contenedores) -->
-            <div class="pdp-left-col">
+            <!-- ÁREA 1: Imagen del Producto -->
+            <div class="pdp-media-area">
                 <div class="pdp-visual-wrap">
                     ${imgHtml}
                 </div>
-
-                <div class="pdp-info-block">
-                    <h3 class="pdp-section-title"><i class='bx bx-detail' style="color:var(--mac-blue);"></i> Descripción del Servicio</h3>
-                    <p class="pdp-desc-text">${escapeStoreUiHtml(descText)}</p>
-                </div>
-
-                <div class="pdp-info-block">
-                    <h3 class="pdp-section-title"><i class='bx bx-shield-quarter' style="color:var(--mac-green);"></i> Reglas de Uso y Garantía</h3>
-                    <p class="pdp-rules-list">${escapeStoreUiHtml(usageRuleText)}</p>
-                    <div class="pdp-warranty-strip">
-                        <span class="pdp-warranty-chip"><i class='bx bx-check-shield'></i> Garantía durante todo tu periodo</span>
-                        <span class="pdp-warranty-chip"><i class='bx bx-globe'></i> Acceso a Portal de Clientes y Códigos</span>
-                    </div>
-                </div>
-
-                <div class="pdp-info-block">
-                    <h3 class="pdp-section-title"><i class='bx bxs-star' style="color:#FFD700;"></i> Reseñas de Clientes</h3>
-                    ${renderFormattedReviewsHtml(item.platform)}
-                </div>
             </div>
 
-            <!-- COLUMNA DERECHA: Panel de Compra (Sticky en PC) -->
-            <div class="pdp-right-col">
+            <!-- ÁREA 2: Panel de Compra (Derecha sticky en PC / Inmediatamente debajo de imagen en celular) -->
+            <div class="pdp-purchase-area">
                 <div>
                     <div class="pdp-meta-badges" style="margin-bottom: 10px;">
+                        ${productModeBadgeHtml}
                         ${deliveryBadgeHtml}
                         ${liveStockBadgeHtml}
                     </div>
@@ -17120,7 +17883,29 @@ window.renderPdpViewContent = () => {
                     </div>
                 </div>
 
+                ${dynamicPlayerFieldsHtml}
                 ${ctaDesktopHtml}
+            </div>
+
+            <!-- ÁREA 3: Debajo (Descripción, Reglas/Garantía y Reseñas) -->
+            <div class="pdp-details-area">
+                <div class="pdp-info-block">
+                    <h3 class="pdp-section-title"><i class='bx bx-detail' style="color:var(--mac-blue);"></i> Descripción del Producto</h3>
+                    <p class="pdp-desc-text">${escapeStoreUiHtml(descText)}</p>
+                </div>
+
+                <div class="pdp-info-block">
+                    <h3 class="pdp-section-title"><i class='bx bx-shield-quarter' style="color:var(--mac-green);"></i> Reglas de Uso y Garantía</h3>
+                    <p class="pdp-rules-list">${escapeStoreUiHtml(usageRuleText)}</p>
+                    <div class="pdp-warranty-strip">
+                        ${warrantyChipsHtml}
+                    </div>
+                </div>
+
+                <div class="pdp-info-block">
+                    <h3 class="pdp-section-title"><i class='bx bxs-star' style="color:#FFD700;"></i> Reseñas de Clientes</h3>
+                    ${renderFormattedReviewsHtml(item.platform)}
+                </div>
             </div>
         </div>
 
@@ -17251,20 +18036,26 @@ window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
     const isDelivered = pedido.estado === 'aprobado' || pedido.estado === 'entregado' || pedido.ocrAutoApproved === true;
     const isRejected = pedido.estado === 'rechazado';
     const isWaitingPayment = pedido.estado === 'esperando_pago';
+    const trackDeliveryMode = window.normalizeProductDeliveryMode(pedido.deliveryMode || pedido.itemsDetalle?.[0]?.deliveryMode);
+    const isOneTimeTrack = (trackDeliveryMode === 'one_time_recharge' || trackDeliveryMode === 'license_perpetual') && pedido.tipo !== 'renovacion';
+    const trackPlayerObj = pedido.playerData || pedido.itemsDetalle?.find(it => it?.playerData?.playerId)?.playerData || null;
 
     if (isDelivered && pedidoId && !pedido.evidenceImageUrl && typeof window.generateAndUploadReceiptEvidence === 'function') {
         window.generateAndUploadReceiptEvidence({
             pedidoId,
             vendedorId: data.uid,
             sellerData: data,
-            tipo: String(pedido.tipo || '').toLowerCase() === 'renovacion' ? 'Renovación' : 'Compra',
+            tipo: String(pedido.tipo || '').toLowerCase() === 'renovacion'
+                ? 'Renovación'
+                : (trackDeliveryMode === 'one_time_recharge' ? 'Recarga' : (trackDeliveryMode.startsWith('license_') ? 'Licencia' : 'Compra')),
+            deliveryMode: trackDeliveryMode,
             plataforma: pedido.plataformasEntregadas || pedido.plataforma || 'Streaming',
             clienteNombre: pedido.clienteNombre || 'Cliente',
             clienteNumero: pedido.clienteNumero || '',
             precio: Number(pedido.precio || 0),
             moneda: data.currency || 'S/',
-            fechaVencimiento: pedido.fechaVencimiento || '',
-            portalCode: pedido.portalCode || '',
+            fechaVencimiento: isOneTimeTrack ? '' : (pedido.fechaVencimiento || ''),
+            portalCode: isOneTimeTrack ? '' : (pedido.portalCode || ''),
             fechaIso: pedido.entregadoAt || pedido.fecha || ''
         }).catch(() => { });
     }
@@ -17320,51 +18111,81 @@ window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
                </a>`
             : '';
 
-        statusBodyHtml = `
-            <div class="order-portal-access-box">
-                <div style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; background:rgba(16,185,129,0.16); color:var(--mac-green); font-size:12px; font-weight:800; margin-bottom:8px;">
-                    <i class='bx bxs-check-shield'></i> ¡PEDIDO ENTREGADO!
-                </div>
-                <h3 style="margin:0 0 6px 0; font-size:20px; color:var(--mac-text-main);">Tus accesos ya están activos en tu Portal Web</h3>
-                <p style="margin:0 0 12px 0; font-size:13px; color:var(--mac-text-secondary);">
-                    WhatsApp registrado: <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNumero || '-')}</strong>
-                </p>
-
-                ${portalCodeVal ? `
-                    <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.6px; color:var(--mac-text-secondary);">Tu Código Portal Web</div>
-                    <div class="order-portal-code-pill">
-                        <span class="order-portal-code-text">${escapeStoreUiHtml(portalCodeVal)}</span>
-                        <button type="button" class="action-btn" onclick="window.copyToClipboard('${safeCodeCopy}', 'Código del Portal')"
-                            style="width:auto; margin:0; padding:6px 12px; border-radius:9px; background:var(--mac-blue); color:#fff; border:none; font-size:12px; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
-                            <i class='bx bx-copy'></i> Copiar
-                        </button>
+        if (isOneTimeTrack) {
+            const kindDoneTitle = trackDeliveryMode === 'one_time_recharge' ? '¡RECARGA COMPLETADA!' : '¡LICENCIA ENTREGADA!';
+            const kindDoneSub = trackDeliveryMode === 'one_time_recharge'
+                ? 'Tu recarga fue acreditada exitosamente.'
+                : 'Tu licencia fue procesada y enviada a tu WhatsApp registrado.';
+            statusBodyHtml = `
+                <div class="order-portal-access-box">
+                    <div style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; background:rgba(16,185,129,0.16); color:var(--mac-green); font-size:12px; font-weight:800; margin-bottom:8px;">
+                        <i class='bx bxs-check-shield'></i> ${kindDoneTitle}
                     </div>
-                ` : `
-                    <p style="font-size:12.5px; color:var(--mac-text-secondary); margin:8px 0 14px 0;">Ingresa a tu Portal Web con tu WhatsApp y el código enviado a tu chat.</p>
-                `}
-
-                <div style="margin-top: 6px;">
-                    <a href="${directPortalUrl}" class="btn-primary"
-                        style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; max-width:360px; padding:14px 20px; border-radius:14px; background:linear-gradient(135deg, #007AFF 0%, #5856D6 100%); color:#fff; text-decoration:none; font-size:15px; font-weight:800; box-shadow:0 8px 20px rgba(0,122,255,0.28); box-sizing:border-box;">
-                        <i class='bx bx-globe' style="font-size:19px;"></i> Ir a mi Portal Web
-                    </a>
+                    <h3 style="margin:0 0 6px 0; font-size:20px; color:var(--mac-text-main);">¡Orden entregada con éxito!</h3>
+                    <p style="margin:0 0 12px 0; font-size:13.5px; color:var(--mac-text-secondary); line-height:1.5;">
+                        ${escapeStoreUiHtml(kindDoneSub)}<br>
+                        WhatsApp registrado: <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNumero || '-')}</strong>
+                    </p>
+                    ${sellerPhoneClean ? `
+                        <a href="${waFollowupUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary"
+                            style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:auto; padding:11px 20px; border-radius:12px; background:#25D366; color:#fff; border:none; text-decoration:none; font-size:13.5px; font-weight:800;">
+                            <i class='bx bxl-whatsapp' style="font-size:19px;"></i> Contactar por WhatsApp
+                        </a>
+                    ` : ''}
                 </div>
-
-                ${(openPlatformButtonsHtml || codesShortcutHtml) ? `
-                    <div class="platform-direct-links-row">
-                        ${openPlatformButtonsHtml}
-                        ${codesShortcutHtml}
+            `;
+        } else {
+            statusBodyHtml = `
+                <div class="order-portal-access-box">
+                    <div style="display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; background:rgba(16,185,129,0.16); color:var(--mac-green); font-size:12px; font-weight:800; margin-bottom:8px;">
+                        <i class='bx bxs-check-shield'></i> ¡PEDIDO ENTREGADO!
                     </div>
-                ` : ''}
-            </div>
-        `;
+                    <h3 style="margin:0 0 6px 0; font-size:20px; color:var(--mac-text-main);">Tus accesos ya están activos en tu Portal Web</h3>
+                    <p style="margin:0 0 12px 0; font-size:13px; color:var(--mac-text-secondary);">
+                        WhatsApp registrado: <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNumero || '-')}</strong>
+                    </p>
+
+                    ${portalCodeVal ? `
+                        <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.6px; color:var(--mac-text-secondary);">Tu Código Portal Web</div>
+                        <div class="order-portal-code-pill">
+                            <span class="order-portal-code-text">${escapeStoreUiHtml(portalCodeVal)}</span>
+                            <button type="button" class="action-btn" onclick="window.copyToClipboard('${safeCodeCopy}', 'Código del Portal')"
+                                style="width:auto; margin:0; padding:6px 12px; border-radius:9px; background:var(--mac-blue); color:#fff; border:none; font-size:12px; font-weight:800; cursor:pointer; display:inline-flex; align-items:center; gap:4px;">
+                                <i class='bx bx-copy'></i> Copiar
+                            </button>
+                        </div>
+                    ` : `
+                        <p style="font-size:12.5px; color:var(--mac-text-secondary); margin:8px 0 14px 0;">Ingresa a tu Portal Web con tu WhatsApp y el código enviado a tu chat.</p>
+                    `}
+
+                    <div style="margin-top: 6px;">
+                        <a href="${directPortalUrl}" class="btn-primary"
+                            style="display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; max-width:360px; padding:14px 20px; border-radius:14px; background:linear-gradient(135deg, #007AFF 0%, #5856D6 100%); color:#fff; text-decoration:none; font-size:15px; font-weight:800; box-shadow:0 8px 20px rgba(0,122,255,0.28); box-sizing:border-box;">
+                            <i class='bx bx-globe' style="font-size:19px;"></i> Ir a mi Portal Web
+                        </a>
+                    </div>
+
+                    ${(openPlatformButtonsHtml || codesShortcutHtml) ? `
+                        <div class="platform-direct-links-row">
+                            ${openPlatformButtonsHtml}
+                            ${codesShortcutHtml}
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+        }
     } else {
-        const waitingHeadline = isWaitingPayment
-            ? 'Esperando confirmación de la pasarela de pago...'
-            : 'Pago recibido · En revisión por el vendedor';
-        const waitingDesc = isWaitingPayment
-            ? 'Apenas se confirme la transacción, esta pantalla se actualizará automáticamente sin recargar.'
-            : 'Estamos validando tu pago para activar tu servicio. Esta pantalla se actualizará en vivo apenas se entregue.';
+        const isOneTimeSentStage = isOneTimeTrack && pedido.subEstadoEntrega === 'enviada';
+        const waitingHeadline = isOneTimeSentStage
+            ? `${trackDeliveryMode === 'one_time_recharge' ? 'Recarga' : 'Licencia'} enviada · Te confirmaremos al completar`
+            : (isWaitingPayment
+                ? 'Esperando confirmación de la pasarela de pago...'
+                : 'Pago recibido · En revisión por el vendedor');
+        const waitingDesc = isOneTimeSentStage
+            ? 'El vendedor ya envió tu solicitud y en breve cambiará a Orden Entregada automáticamente en esta pantalla.'
+            : (isWaitingPayment
+                ? 'Apenas se confirme la transacción, esta pantalla se actualizará automáticamente sin recargar.'
+                : 'Estamos validando tu pago para activar tu pedido. Esta pantalla se actualizará en vivo apenas se entregue.');
 
         statusBodyHtml = `
             <div style="background:rgba(0,122,255,0.08); border:1px solid rgba(0,122,255,0.26); border-radius:16px; padding:18px; text-align:center; margin-bottom:18px;">
@@ -17442,6 +18263,12 @@ window.renderOrderTrackingSnapshot = (pedidoId, pedido) => {
                     <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">WHATSAPP</span>
                     <strong style="color:var(--mac-text-main);">${escapeStoreUiHtml(pedido.clienteNumero || '-')}</strong>
                 </div>
+                ${trackPlayerObj?.playerId ? `
+                <div>
+                    <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">${escapeStoreUiHtml((trackPlayerObj.label || 'ID JUGADOR').toUpperCase())}</span>
+                    <strong style="color:var(--mac-blue); font-family:var(--font-mono);">${escapeStoreUiHtml(trackPlayerObj.playerId)}${trackPlayerObj.server ? ` · ${escapeStoreUiHtml(trackPlayerObj.server)}` : ''}</strong>
+                </div>
+                ` : ''}
                 <div>
                     <span style="display:block; font-size:11px; color:var(--mac-text-secondary); font-weight:700;">TOTAL</span>
                     <strong style="color:var(--mac-green);">${window.formatStorePrice(Number(pedido.precio || 0))}</strong>
@@ -18064,8 +18891,9 @@ window.uploadStoreReference = async () => {
                 await uploadBytes(storageRefObj, blob);
                 const downloadUrl = await getDownloadURL(storageRefObj);
 
-                const refs = currentUserData.storeReferences || [];
-                refs.push({
+                const refs = Array.isArray(currentUserData.storeReferences) ? [...currentUserData.storeReferences] : [];
+                refs.unshift({
+                    id: `ref_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                     url: downloadUrl,
                     platform: platform,
                     description: desc,
@@ -18104,50 +18932,157 @@ window.uploadStoreReference = async () => {
     img.src = objectUrl;
 };
 
+function getReferenceTimestampMs(item) {
+    if (!item || typeof item !== 'object') return 0;
+    const raw = item.date || item.fecha || item.updatedAt || item.createdAt || '';
+    if (!raw) return 0;
+    const parsed = typeof raw === 'number' ? raw : Date.parse(String(raw));
+    return Number.isFinite(parsed) ? parsed : 0;
+}
+
 window.renderStoreReferences = () => {
     const list = document.getElementById('storeReferencesList');
     if (!list) return;
 
-    const refs = currentUserData.storeReferences || [];
+    if (typeof window.populateReferencePlatformsSelect === 'function') {
+        const selectPlat = document.getElementById('refPlatformSelect');
+        if (selectPlat && selectPlat.options.length <= 1) {
+            window.populateReferencePlatformsSelect();
+        }
+    }
+
+    const refs = Array.isArray(currentUserData?.storeReferences) ? currentUserData.storeReferences : [];
     if (refs.length === 0) {
         list.innerHTML = '<p style="color: var(--mac-text-secondary); grid-column: 1 / -1;">No has subido referencias aún.</p>';
         return;
     }
 
-    // Llenar select si está vacío en este momento (al abrir tab manualmente)
-    const selectPlat = document.getElementById('refPlatformSelect');
-    if (selectPlat && selectPlat.options.length <= 1) {
-        const uniquePlats = [...new Set(clients.map(c => c.platform.split(',')[0].trim()).filter(Boolean))];
-        uniquePlats.forEach(p => {
-            selectPlat.innerHTML += `<option value="${p}">${p}</option>`;
-        });
-    }
+    // Ordenar por timestamp descendente (lo más reciente primero) conservando origIndex para editar/eliminar con exactitud
+    const sortedRefs = refs
+        .map((r, origIndex) => ({ r, origIndex, ts: getReferenceTimestampMs(r) }))
+        .filter(entry => entry.r && entry.r.url)
+        .sort((a, b) => (b.ts - a.ts) || (b.origIndex - a.origIndex));
+
+    const escRef = (s) => String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 
     list.innerHTML = '';
-    refs.forEach((r, index) => {
+    sortedRefs.forEach(({ r, origIndex }) => {
         const isAutoRec = Boolean(r?.isAutoEvidence || r?.evidenceId || /\/ev_ped_|%2Fev_ped_/i.test(String(r?.url || '')));
         const imgFitStyle = isAutoRec
-            ? 'width: 100%; height: 185px; object-fit: contain; background: #0D0F14; padding: 4px; box-sizing: border-box;'
-            : 'width: 100%; height: 150px; object-fit: cover;';
+            ? 'width: 100%; height: 185px; object-fit: contain; background: #0D0F14; padding: 4px; box-sizing: border-box; cursor: pointer;'
+            : 'width: 100%; height: 150px; object-fit: cover; cursor: pointer;';
+        const dateHint = r.date ? formatVerifiedDeliveryDateTime(r.date) : '';
+        const safeUrlJs = String(r.url || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         list.innerHTML += `
-            <div style="background: var(--mac-surface); border-radius: 12px; border: 1px solid var(--mac-border); overflow: hidden; position: relative;">
-                <img src="${r.url}" loading="lazy" decoding="async" onerror="window.handleStoreImageError(this, 'ref')" style="${imgFitStyle}">
-                <div style="padding: 10px;">
-                    <p style="margin: 0; font-weight: bold; font-size: 13px; color: var(--mac-blue);">${r.platform}</p>
-                    <p style="margin: 5px 0 0 0; font-size: 11px; color: var(--mac-text-secondary);">${r.description || ''}</p>
+            <div style="background: var(--mac-surface); border-radius: 12px; border: 1px solid var(--mac-border); overflow: hidden; position: relative; display: flex; flex-direction: column;">
+                <img src="${escRef(r.url)}" loading="lazy" decoding="async" onclick="window.viewFullReference('${safeUrlJs}')" onerror="window.handleStoreImageError(this, 'ref')" style="${imgFitStyle}">
+                <div style="padding: 10px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 4px;">
+                    <div>
+                        <p style="margin: 0; font-weight: bold; font-size: 13px; color: var(--mac-blue);">${escRef(r.platform || 'Referencia')}</p>
+                        <p style="margin: 4px 0 0 0; font-size: 11px; color: var(--mac-text-secondary); line-height: 1.35;">${escRef(r.description || '')}</p>
+                    </div>
+                    ${dateHint ? `<span style="font-size: 10px; color: var(--mac-text-secondary); opacity: 0.78; font-variant-numeric: tabular-nums;">${escRef(dateHint)}</span>` : ''}
                 </div>
-                <button onclick="window.deleteStoreReference(${index})" style="position: absolute; top: 5px; right: 5px; background: rgba(255,0,0,0.8); color: white; border: none; border-radius: 50%; width: 25px; height: 25px; cursor: pointer; display: flex; align-items: center; justify-content: center;"><i class='bx bx-trash'></i></button>
+                <div class="ref-admin-actions">
+                    <button type="button" class="ref-admin-icon-btn is-edit" onclick="window.editStoreReference(${origIndex})" title="Editar referencia"><i class='bx bx-edit-alt'></i></button>
+                    <button type="button" class="ref-admin-icon-btn is-del" onclick="window.deleteStoreReference(${origIndex})" title="Eliminar referencia"><i class='bx bx-trash'></i></button>
+                </div>
             </div>
         `;
     });
 };
 
+window.editStoreReference = async (origIndex) => {
+    const refs = Array.isArray(currentUserData?.storeReferences) ? [...currentUserData.storeReferences] : [];
+    const target = refs[origIndex];
+    if (!target) return window.showNotification("Referencia no encontrada.");
+
+    const escSwal = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const { value: formValues } = await Swal.fire({
+        title: 'Editar Referencia',
+        html: `
+            <div style="text-align:left; display:flex; flex-direction:column; gap:12px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700; color:var(--mac-text-secondary); display:block; margin-bottom:4px;">Plataforma / Producto:</label>
+                    <input id="swalEditRefPlat" type="text" value="${escSwal(target.platform || '')}" placeholder="Ej: Free Fire / Netflix" style="width:100%; padding:10px 12px; border-radius:8px; background:var(--mac-surface); border:1px solid var(--mac-border); color:var(--mac-text-main); box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700; color:var(--mac-text-secondary); display:block; margin-bottom:4px;">Descripción:</label>
+                    <input id="swalEditRefDesc" type="text" value="${escSwal(target.description || '')}" placeholder="Ej: Recarga entregada · Pancho" style="width:100%; padding:10px 12px; border-radius:8px; background:var(--mac-surface); border:1px solid var(--mac-border); color:var(--mac-text-main); box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700; color:var(--mac-text-secondary); display:block; margin-bottom:4px;">Reemplazar imagen (opcional):</label>
+                    <input id="swalEditRefFile" type="file" accept="image/*" style="width:100%; font-size:12px; color:var(--mac-text-main);">
+                </div>
+            </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: 'Guardar cambios',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#007AFF',
+        background: document.body.classList.contains('dark-mode') ? '#1c1c1e' : '#ffffff',
+        color: document.body.classList.contains('dark-mode') ? '#ffffff' : '#000000',
+        preConfirm: () => {
+            const plat = (document.getElementById('swalEditRefPlat')?.value || '').trim();
+            const desc = (document.getElementById('swalEditRefDesc')?.value || '').trim();
+            const file = document.getElementById('swalEditRefFile')?.files?.[0] || null;
+            if (!plat) {
+                Swal.showValidationMessage('Ingresa la plataforma o nombre del producto.');
+                return false;
+            }
+            return { plat, desc, file };
+        }
+    });
+
+    if (!formValues) return;
+
+    try {
+        let nextUrl = target.url;
+        if (formValues.file) {
+            window.showNotification("⏳ Actualizando imagen...");
+            const compressed = await compressImageFile(formValues.file, { maxWidth: 900, quality: 0.78 });
+            const ext = compressed.type === 'image/webp' ? 'webp' : 'jpg';
+            const stRef = ref(storage, `references/${currentUser.uid}_${Date.now()}.${ext}`);
+            await uploadBytes(stRef, compressed, { contentType: compressed.type });
+            nextUrl = await getDownloadURL(stRef);
+        }
+
+        refs[origIndex] = {
+            ...target,
+            platform: formValues.plat,
+            description: formValues.desc,
+            url: nextUrl,
+            updatedAt: new Date().toISOString()
+        };
+
+        await updateDoc(doc(db, "users", currentUser.uid), { storeReferences: refs });
+        currentUserData.storeReferences = refs;
+        if (window.publicStoreDataCache && window.publicStoreDataCache.uid === currentUser.uid) {
+            window.publicStoreDataCache.storeReferences = refs;
+        }
+        window.populateReferencePlatformsSelect();
+        window.renderStoreReferences();
+        window.showNotification("✅ Referencia actualizada");
+    } catch (err) {
+        window.showNotification("Error al editar referencia: " + err.message);
+    }
+};
+
 window.deleteStoreReference = async (index) => {
     if (!confirm("¿Eliminar esta referencia?")) return;
-    const refs = currentUserData.storeReferences || [];
+    const refs = Array.isArray(currentUserData?.storeReferences) ? [...currentUserData.storeReferences] : [];
+    if (index < 0 || index >= refs.length) return;
     refs.splice(index, 1);
     await updateDoc(doc(db, "users", currentUser.uid), { storeReferences: refs });
     currentUserData.storeReferences = refs;
+    if (window.publicStoreDataCache && window.publicStoreDataCache.uid === currentUser.uid) {
+        window.publicStoreDataCache.storeReferences = refs;
+    }
     window.renderStoreReferences();
 };
 
@@ -18161,7 +19096,7 @@ function getMergedPublicVerifiedDeliveries() {
         const key = ev.id || `ev_idx_${idx}_${ev.fecha || ''}`;
         mapById.set(key, ev);
     });
-    return Array.from(mapById.values()).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+    return Array.from(mapById.values()).sort((a, b) => getReferenceTimestampMs(b) - getReferenceTimestampMs(a));
 }
 
 function formatVerifiedDeliveryDateTime(isoStr) {
@@ -18262,16 +19197,23 @@ window.filterPublicReferences = (platform) => {
         else if (r.pedidoId) graphicEvidenceIds.add(`ev_${String(r.pedidoId).replace(/[^A-Za-z0-9_-]/g, '')}`);
     });
 
-    const filteredRefs = refs.filter(r => matchRefPlat(r, platform));
-    const filteredVerified = verified.filter(ev => matchVerifiedPlat(ev, platform) && !graphicEvidenceIds.has(String(ev?.id || '')));
+    const filteredRefs = refs
+        .map((r, origIdx) => ({ r, origIdx, ts: getReferenceTimestampMs(r) }))
+        .filter(({ r }) => r && r.url && matchRefPlat(r, platform))
+        .sort((a, b) => (b.ts - a.ts) || (b.origIdx - a.origIdx))
+        .map(entry => entry.r);
+    const filteredVerified = verified
+        .filter(ev => matchVerifiedPlat(ev, platform) && !graphicEvidenceIds.has(String(ev?.id || '')))
+        .sort((a, b) => getReferenceTimestampMs(b) - getReferenceTimestampMs(a));
     const totalEvidences = filteredRefs.length + filteredVerified.length;
 
+    const totalAllStoreSales = (Number(storeData.storeSalesCount) || 0) + (Number(storeData.rechargeLicenseSalesCount) || 0);
     const pElement = document.querySelector('#publicReferencesSection p');
     if (pElement) {
         if (platform === 'all') {
-            pElement.innerHTML = `Total: <b style="color: var(--mac-orange); font-variant-numeric: tabular-nums;">${totalEvidences}</b> evidencias verificadas respaldadas por <b style="color: var(--mac-green); font-variant-numeric: tabular-nums;">${totalSales}</b> ventas totales.`;
+            pElement.innerHTML = `Total: <b style="color: var(--mac-orange); font-variant-numeric: tabular-nums;">${totalEvidences}</b> evidencias verificadas respaldadas por <b style="color: var(--mac-green); font-variant-numeric: tabular-nums;">${totalAllStoreSales || totalSales}</b> entregas totales.`;
         } else {
-            const pSales = platformSalesObj[platform] || filteredVerified.length || 0;
+            const pSales = platformSalesObj[platform] || filteredVerified.length || filteredRefs.length || 0;
             pElement.innerHTML = `Plataforma: <b style="color: var(--mac-orange); font-variant-numeric: tabular-nums;">${totalEvidences}</b> evidencias respaldadas por <b style="color: var(--mac-green); font-variant-numeric: tabular-nums;">${pSales}</b> entregas registradas.`;
         }
     }
@@ -18288,66 +19230,77 @@ window.filterPublicReferences = (platform) => {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 
-    // 1. Renderizar capturas de referencias y recibos automáticos enmascarados (storeReferences)
-    filteredRefs.forEach(r => {
-        const isAutoRec = Boolean(r?.isAutoEvidence || r?.evidenceId || /\/ev_ped_|%2Fev_ped_/i.test(String(r?.url || '')));
-        const card = document.createElement('div');
-        card.className = `ref-gallery-card${isAutoRec ? ' is-auto-receipt' : ''}`;
-        const safeUrl = escHtml(r.url || '');
-        card.innerHTML = `
-            <img src="${safeUrl}" alt="${escHtml(r.platform)}" class="ref-gallery-img" loading="lazy" decoding="async"
-                onerror="window.handleStoreImageError(this, 'ref')">
-            <div style="padding: 14px 15px;">
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-                    <span class="vd-plat-badge">${escHtml(r.platform)}</span>
-                    ${isAutoRec ? `<span class="vd-verified-pill"><i class='bx bxs-badge-check'></i> Verificado</span>` : ''}
-                </div>
-                <p style="margin: 9px 0 0 0; font-size: 12.5px; color: var(--mac-text-main); font-weight: 700; font-variant-numeric: tabular-nums;">${escHtml(r.description || 'Cliente satisfecho')}</p>
-            </div>
-        `;
-        const imgNode = card.querySelector('img');
-        if (imgNode && r.url) {
-            imgNode.onclick = () => window.viewFullReference(r.url);
-        }
-        grid.appendChild(card);
-    });
+    // Unificar y ordenar storeReferences + entregasVerificadas por timestamp descendente (lo más reciente primero)
+    const combinedFeed = [
+        ...filteredRefs.map((r, idx) => ({ kind: 'ref', item: r, ts: getReferenceTimestampMs(r), orderTie: idx })),
+        ...filteredVerified.map((ev, idx) => ({ kind: 'ev', item: ev, ts: getReferenceTimestampMs(ev), orderTie: idx + 1000 }))
+    ].sort((a, b) => (b.ts - a.ts) || (a.orderTie - b.orderTie));
 
-    // 2. Renderizar entregas automáticas verificadas y anonimizadas (respaldo sin duplicar recibos gráficos)
-    filteredVerified.forEach(ev => {
-        const isRenov = String(ev.tipo || '').toLowerCase().includes('renov');
-        const tipoClass = isRenov ? 'is-renovacion' : 'is-compra';
-        const tipoLabel = isRenov ? 'Renovación' : 'Compra';
-        const tipoIcon = isRenov ? 'bx-refresh' : 'bx-shopping-bag';
-        const card = document.createElement('div');
-        card.className = 'verified-delivery-card';
-        card.innerHTML = `
-            <div class="vd-card-header">
-                <div class="vd-badges-left">
-                    <span class="vd-plat-badge">${escHtml(ev.plataforma || 'Streaming')}</span>
-                    <span class="vd-type-badge ${tipoClass}"><i class='bx ${tipoIcon}'></i> ${tipoLabel}</span>
+    combinedFeed.forEach(entry => {
+        if (entry.kind === 'ref') {
+            const r = entry.item;
+            const isAutoRec = Boolean(r?.isAutoEvidence || r?.evidenceId || /\/ev_ped_|%2Fev_ped_/i.test(String(r?.url || '')));
+            const card = document.createElement('div');
+            card.className = `ref-gallery-card${isAutoRec ? ' is-auto-receipt' : ''}`;
+            const safeUrl = escHtml(r.url || '');
+            card.innerHTML = `
+                <img src="${safeUrl}" alt="${escHtml(r.platform)}" class="ref-gallery-img" loading="lazy" decoding="async"
+                    onerror="window.handleStoreImageError(this, 'ref')">
+                <div style="padding: 14px 15px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                        <span class="vd-plat-badge">${escHtml(r.platform)}</span>
+                        ${isAutoRec ? `<span class="vd-verified-pill"><i class='bx bxs-badge-check'></i> Verificado</span>` : ''}
+                    </div>
+                    <p style="margin: 9px 0 0 0; font-size: 12.5px; color: var(--mac-text-main); font-weight: 700; font-variant-numeric: tabular-nums;">${escHtml(r.description || 'Cliente satisfecho')}</p>
                 </div>
-                <span class="vd-verified-pill"><i class='bx bxs-badge-check'></i> Verificado</span>
-            </div>
-            <div class="vd-meta-rows">
-                <div class="vd-meta-row">
-                    <span class="vd-meta-label"><i class='bx bx-user'></i> Cliente</span>
-                    <span class="vd-meta-val">${escHtml(ev.nombreMask || 'Cli**')}</span>
+            `;
+            const imgNode = card.querySelector('img');
+            if (imgNode && r.url) {
+                imgNode.onclick = () => window.viewFullReference(r.url);
+            }
+            grid.appendChild(card);
+        } else {
+            const ev = entry.item;
+            const rawTipo = String(ev.tipo || '').toLowerCase();
+            const isRenov = rawTipo.includes('renov');
+            const isRec = rawTipo.includes('recarga') || ev.deliveryMode === 'one_time_recharge';
+            const isLic = rawTipo.includes('licencia') || String(ev.deliveryMode || '').startsWith('license_');
+            const tipoClass = isRenov ? 'is-renovacion' : 'is-compra';
+            const tipoLabel = isRenov ? 'Renovación' : (isRec ? 'Recarga' : (isLic ? 'Licencia' : 'Compra'));
+            const tipoIcon = isRenov ? 'bx-refresh' : (isRec ? 'bx-joystick' : (isLic ? 'bx-key' : 'bx-shopping-bag'));
+            const hideCode = isRec || ev.deliveryMode === 'license_perpetual' || !ev.codigoMask || ev.codigoMask === '—';
+            const card = document.createElement('div');
+            card.className = 'verified-delivery-card';
+            card.innerHTML = `
+                <div class="vd-card-header">
+                    <div class="vd-badges-left">
+                        <span class="vd-plat-badge">${escHtml(ev.plataforma || 'Streaming')}</span>
+                        <span class="vd-type-badge ${tipoClass}"><i class='bx ${tipoIcon}'></i> ${tipoLabel}</span>
+                    </div>
+                    <span class="vd-verified-pill"><i class='bx bxs-badge-check'></i> Verificado</span>
                 </div>
-                <div class="vd-meta-row">
-                    <span class="vd-meta-label"><i class='bx bxl-whatsapp'></i> WhatsApp</span>
-                    <span class="vd-meta-val">${escHtml(ev.telefonoMask || '+51 *** *** ***')}</span>
+                <div class="vd-meta-rows">
+                    <div class="vd-meta-row">
+                        <span class="vd-meta-label"><i class='bx bx-user'></i> Cliente</span>
+                        <span class="vd-meta-val">${escHtml(ev.nombreMask || 'Cliente')}</span>
+                    </div>
+                    <div class="vd-meta-row">
+                        <span class="vd-meta-label"><i class='bx bxl-whatsapp'></i> WhatsApp</span>
+                        <span class="vd-meta-val">${escHtml(ev.telefonoMask || '+51 *** *** ***')}</span>
+                    </div>
+                    ${hideCode ? '' : `
+                    <div class="vd-meta-row">
+                        <span class="vd-meta-label"><i class='bx bx-key'></i> Código Portal</span>
+                        <span class="vd-meta-val">${escHtml(ev.codigoMask)}</span>
+                    </div>`}
                 </div>
-                <div class="vd-meta-row">
-                    <span class="vd-meta-label"><i class='bx bx-key'></i> Código Portal</span>
-                    <span class="vd-meta-val">${escHtml(ev.codigoMask || 'A**C')}</span>
+                <div class="vd-card-footer">
+                    <span><i class='bx bx-time-five'></i> ${escHtml(formatVerifiedDeliveryDateTime(ev.fecha))}</span>
+                    <span>Entrega real</span>
                 </div>
-            </div>
-            <div class="vd-card-footer">
-                <span><i class='bx bx-time-five'></i> ${escHtml(formatVerifiedDeliveryDateTime(ev.fecha))}</span>
-                <span>Entrega real</span>
-            </div>
-        `;
-        grid.appendChild(card);
+            `;
+            grid.appendChild(card);
+        }
     });
 };
 

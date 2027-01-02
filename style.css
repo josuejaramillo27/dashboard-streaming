@@ -5047,16 +5047,37 @@ body.dark-mode .store-category-title {
 .pdp-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
-    gap: 32px;
+    column-gap: 32px;
+    row-gap: 24px;
     align-items: start;
 }
 
 .pdp-left-col,
-.pdp-right-col {
+.pdp-right-col,
+.pdp-media-area,
+.pdp-purchase-area,
+.pdp-details-area {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 18px;
+}
+
+.pdp-media-area {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+.pdp-details-area {
+    grid-column: 1;
+    grid-row: 2;
+}
+
+.pdp-purchase-area {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    position: sticky;
+    top: 20px;
 }
 
 .pdp-visual-wrap {
@@ -5162,6 +5183,203 @@ body.dark-mode .store-category-title {
 .pdp-delivery-badge.is-auto { background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.35); }
 .pdp-delivery-badge.is-manual { background: rgba(0, 102, 255, 0.12); color: var(--mac-blue); border: 1px solid rgba(0, 102, 255, 0.3); }
 .pdp-delivery-badge.is-invite { background: rgba(245, 158, 11, 0.14); color: var(--mac-orange); border: 1px solid rgba(245, 158, 11, 0.34); }
+.pdp-delivery-badge.is-mode-sub { background: rgba(99, 102, 241, 0.12); color: var(--mac-indigo, #6366F1); border: 1px solid rgba(99, 102, 241, 0.3); }
+.pdp-delivery-badge.is-mode-recharge { background: rgba(245, 158, 11, 0.15); color: #F59E0B; border: 1px solid rgba(245, 158, 11, 0.38); }
+.pdp-delivery-badge.is-mode-lic-temp { background: rgba(14, 165, 233, 0.14); color: #0EA5E9; border: 1px solid rgba(14, 165, 233, 0.35); }
+.pdp-delivery-badge.is-mode-lic-perp { background: rgba(16, 185, 129, 0.14); color: var(--mac-green); border: 1px solid rgba(16, 185, 129, 0.36); }
+
+body.dark-mode .pdp-delivery-badge.is-mode-sub { color: #A5B4FC; }
+body.dark-mode .pdp-delivery-badge.is-mode-recharge { color: #FBBF24; }
+body.dark-mode .pdp-delivery-badge.is-mode-lic-temp { color: #38BDF8; }
+
+.pdp-player-fields-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 15px;
+    border-radius: 16px;
+    background: var(--mac-surface);
+    border: 1.5px solid rgba(0, 102, 255, 0.32);
+}
+
+.pdp-player-fields-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 10px;
+}
+
+.pdp-player-field-col {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.pdp-player-field-col label {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--mac-text-main);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.pdp-player-field-col input {
+    width: 100%;
+    height: 42px;
+    min-height: 42px;
+    padding: 0 12px;
+    border-radius: 11px;
+    background: var(--mac-input-bg);
+    border: 1px solid var(--mac-border);
+    color: var(--mac-text-main);
+    font-size: 13.5px;
+    font-family: var(--font-mono);
+    box-sizing: border-box;
+}
+
+.pdp-player-field-col input.is-missing {
+    border-color: var(--mac-red);
+    box-shadow: 0 0 0 3px rgba(255, 59, 48, 0.16);
+}
+
+/* Configurador de modalidad de entrega e ID de jugador en Tiendita Admin */
+.store-delivery-config-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--mac-surface);
+    border: 1px solid var(--mac-border);
+}
+
+.store-delivery-config-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
+}
+
+.store-mini-field-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--mac-text-secondary);
+    margin-bottom: 5px;
+}
+
+.store-delivery-config-grid select,
+.store-playerid-config-row input[type="text"] {
+    width: 100%;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 11px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    background: var(--mac-input-bg);
+    border: 1px solid var(--mac-border);
+    color: var(--mac-text-main);
+    box-sizing: border-box;
+}
+
+.store-playerid-config-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--mac-border);
+}
+
+.store-playerid-chk-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--mac-text-main);
+    cursor: pointer;
+}
+
+.store-playerid-chk-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+}
+
+/* Acciones rápidas de Recarga / Licencia en Ventas Pendientes */
+.pedido-onetime-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: rgba(0, 102, 255, 0.06);
+    border: 1px solid rgba(0, 102, 255, 0.24);
+}
+
+.pedido-player-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 11px;
+    border-radius: 10px;
+    background: var(--mac-surface);
+    border: 1px solid var(--mac-border);
+    font-size: 12.5px;
+}
+
+.pedido-player-val {
+    font-family: var(--font-mono);
+    font-weight: 800;
+    color: var(--mac-blue);
+    font-variant-numeric: tabular-nums;
+}
+
+.pedido-onetime-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* Acciones Editar + Eliminar en Muro de Referencias Admin */
+.ref-admin-actions {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    z-index: 4;
+}
+
+.ref-admin-icon-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 50%;
+    border: none;
+    color: #FFFFFF;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.ref-admin-icon-btn.is-edit {
+    background: rgba(0, 102, 255, 0.88);
+}
+
+.ref-admin-icon-btn.is-del {
+    background: rgba(239, 68, 68, 0.9);
+}
 
 .pdp-price-hero {
     display: flex;
@@ -6812,6 +7030,18 @@ body.dark-mode .vd-type-badge.is-renovacion {
     color: #A5B4FC;
 }
 
+#ticketTemplate .agc-ticket-verified-pill.is-recarga {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(251, 191, 36, 0.4);
+    color: #FCD34D;
+}
+
+#ticketTemplate .agc-ticket-verified-pill.is-licencia {
+    background: rgba(14, 165, 233, 0.16);
+    border-color: rgba(56, 189, 248, 0.4);
+    color: #7DD3FC;
+}
+
 #ticketTemplate .agc-ticket-verified-pill .bx {
     margin: 0;
     font-size: 14px;
@@ -7931,6 +8161,26 @@ body.dark-mode .vd-type-badge.is-renovacion {
     .pdp-grid {
         grid-template-columns: 1fr;
         gap: 18px;
+    }
+
+    .pdp-media-area {
+        grid-column: 1;
+        grid-row: 1;
+    }
+
+    .pdp-purchase-area {
+        grid-column: 1;
+        grid-row: 2;
+        position: static;
+    }
+
+    .pdp-details-area {
+        grid-column: 1;
+        grid-row: 3;
+    }
+
+    .pdp-player-fields-grid {
+        grid-template-columns: 1fr;
     }
 
     .pdp-visual-wrap {

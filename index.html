@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#090A0F">
-    <link rel="stylesheet" href="style.css?v=43">
+    <link rel="stylesheet" href="style.css?v=44">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -1000,6 +1000,38 @@
                                             </select>
                                         </div>
                                     </div>
+                                    <!-- FILA: Modalidad de Entrega, Métricas e ID de Jugador -->
+                                    <div class="store-delivery-config-box">
+                                        <div class="store-delivery-config-grid">
+                                            <div>
+                                                <label class="store-mini-field-label"><i class='bx bx-package'></i> Modalidad de Entrega:</label>
+                                                <select id="storeDeliveryMode" onchange="window.onStoreDeliveryModeChange('create')">
+                                                    <option value="subscription">📺 Suscripción Renovable (Streaming)</option>
+                                                    <option value="one_time_recharge">🎮 Recarga Única (Juegos / Monedas)</option>
+                                                    <option value="license_temp">🔑 Licencia Temporal (Con vigencia)</option>
+                                                    <option value="license_perpetual">🛡️ Licencia Perpetua (Windows / Office)</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label class="store-mini-field-label"><i class='bx bx-bar-chart-alt-2'></i> Destino en Métricas:</label>
+                                                <select id="storeMetricsBucket">
+                                                    <option value="subscription">📊 Ventas Generales (Suscripciones)</option>
+                                                    <option value="recharge_license">🎮 Contador Separado (Recargas / Licencias)</option>
+                                                    <option value="both">📈 Sumar en Ambos Contadores</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="store-playerid-config-row">
+                                            <label class="store-playerid-chk-label">
+                                                <input type="checkbox" id="storeRequiresPlayerId" onchange="window.togglePlayerIdFieldConfig('create')">
+                                                <span><i class='bx bx-joystick' style="color: var(--mac-blue);"></i> Solicitar ID de Jugador / UID en la compra</span>
+                                            </label>
+                                            <div id="storePlayerIdLabelWrap" style="display: none; flex: 1; min-width: 220px;">
+                                                <input type="text" id="storePlayerIdLabel" placeholder="Ej: ID de jugador Free Fire" value="ID de jugador Free Fire">
+                                            </div>
+                                        </div>
+                                    </div>
+
                                     <div id="storeStockConfig"
                                         style="display: none; flex-direction: column; gap: 8px; border-top: 1px solid var(--mac-border); padding-top: 10px;">
                                         <label id="storeStockLabel"
@@ -2822,9 +2854,9 @@
                 </div>
             </div>
 
-            <!-- Resumen inferior: Vigencia + Total Abonado -->
+            <!-- Resumen inferior: Vigencia / Modalidad + Total Abonado -->
             <div class="agc-ticket-totals-bar">
-                <div class="agc-ticket-total-col">
+                <div id="ticketDateCol" class="agc-ticket-total-col">
                     <span id="ticketDateLabel" class="agc-ticket-kicker">Válido hasta</span>
                     <p id="ticketDate" class="agc-ticket-date"></p>
                 </div>
@@ -3525,6 +3557,15 @@
                     <small class="checkout-field-hint">Aquí te llegará la confirmación y podrás entrar a tu Portal Web.</small>
                 </div>
 
+                <div id="checkoutPlayerDataContainer" class="checkout-form-group" style="display: none;">
+                    <label for="checkoutPlayerIdInput" style="color: var(--mac-blue);">
+                        <i class='bx bx-joystick'></i> <span id="checkoutPlayerIdLabelText">ID de jugador</span>
+                    </label>
+                    <input type="text" id="checkoutPlayerIdInput" placeholder="Ej: 123456789" autocomplete="off">
+                    <input type="text" id="checkoutPlayerServerInput" placeholder="Servidor / Región (opcional, ej: LATAM)" autocomplete="off" style="margin-top: 6px;">
+                    <small class="checkout-field-hint">Verifica que tu ID sea exacto para procesar la entrega sin demoras.</small>
+                </div>
+
                 <div id="checkoutEmailContainer" class="checkout-form-group" style="display: none;">
                     <label for="checkoutClientEmail" style="color: var(--mac-orange);"><i class='bx bx-envelope'></i> Correo para recibir la invitación</label>
                     <input type="email" id="checkoutClientEmail" placeholder="Ej: tucorreo@gmail.com" autocomplete="off">
@@ -3868,7 +3909,7 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=56"></script>
+    <script type="module" src="app.js?v=57"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">
@@ -3972,6 +4013,37 @@
                         <input type="checkbox" id="editProdAutoDeliver"
                             style="width: 14px; height: 14px; cursor: pointer;">
                     </label>
+                </div>
+
+                <div class="store-delivery-config-box">
+                    <div class="store-delivery-config-grid">
+                        <div>
+                            <label class="store-mini-field-label"><i class='bx bx-package'></i> Modalidad de Entrega:</label>
+                            <select id="editProdDeliveryMode" onchange="window.onStoreDeliveryModeChange('edit')">
+                                <option value="subscription">📺 Suscripción Renovable (Streaming)</option>
+                                <option value="one_time_recharge">🎮 Recarga Única (Juegos / Monedas)</option>
+                                <option value="license_temp">🔑 Licencia Temporal (Con vigencia)</option>
+                                <option value="license_perpetual">🛡️ Licencia Perpetua (Windows / Office)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="store-mini-field-label"><i class='bx bx-bar-chart-alt-2'></i> Destino en Métricas:</label>
+                            <select id="editProdMetricsBucket">
+                                <option value="subscription">📊 Ventas Generales (Suscripciones)</option>
+                                <option value="recharge_license">🎮 Contador Separado (Recargas / Licencias)</option>
+                                <option value="both">📈 Sumar en Ambos Contadores</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="store-playerid-config-row">
+                        <label class="store-playerid-chk-label">
+                            <input type="checkbox" id="editProdRequiresPlayerId" onchange="window.togglePlayerIdFieldConfig('edit')">
+                            <span><i class='bx bx-joystick' style="color: var(--mac-blue);"></i> Solicitar ID de Jugador / UID en la compra</span>
+                        </label>
+                        <div id="editProdPlayerIdLabelWrap" style="display: none; flex: 1; min-width: 200px;">
+                            <input type="text" id="editProdPlayerIdLabel" placeholder="Ej: ID de jugador Free Fire">
+                        </div>
+                    </div>
                 </div>
 
                 <div>
