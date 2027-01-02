@@ -9,7 +9,7 @@
     <title>A.G.C. - Área de Gestión y Control</title>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#090A0F">
-    <link rel="stylesheet" href="style.css?v=44">
+    <link rel="stylesheet" href="style.css?v=45">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
@@ -3909,7 +3909,39 @@
             </div>
         </div>
     </div>
-    <script type="module" src="app.js?v=57"></script>
+    <!-- MODAL / POPOVER COMPACTO: SELECTOR DE CUENTAS PARA DESPACHO DE PEDIDOS -->
+    <div id="dispatchAccountPickerModal" class="modal-overlay dispatch-picker-overlay" style="display: none;"
+        onclick="if(event.target === this) window.closeDispatchAccountPicker()">
+        <div class="modal-card dispatch-picker-card" role="dialog" aria-modal="true" aria-labelledby="dispatchPickerTitle">
+            <div class="dispatch-picker-header">
+                <div class="dispatch-picker-title-col">
+                    <h3 id="dispatchPickerTitle"><i class='bx bx-key'></i> Seleccionar cuenta</h3>
+                    <span id="dispatchPickerSubtitle" class="dispatch-picker-subtitle">Inventario disponible</span>
+                </div>
+                <button type="button" class="dispatch-picker-close-btn" onclick="window.closeDispatchAccountPicker()" aria-label="Cerrar selector">
+                    <i class='bx bx-x'></i>
+                </button>
+            </div>
+
+            <div class="dispatch-picker-controls">
+                <div class="dispatch-picker-search-wrap">
+                    <i class='bx bx-search'></i>
+                    <input type="text" id="dispatchPickerSearchInput"
+                        placeholder="Buscar correo, plataforma, perfil o tipo..."
+                        autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true"
+                        oninput="window.onDispatchPickerSearch(this.value)">
+                    <button type="button" id="dispatchPickerClearSearchBtn" class="dispatch-picker-clear-search"
+                        style="display: none;" onclick="window.clearDispatchPickerSearch()" aria-label="Limpiar búsqueda">
+                        <i class='bx bx-x'></i>
+                    </button>
+                </div>
+                <div id="dispatchPickerPlatformChips" class="dispatch-picker-chips" role="tablist" aria-label="Filtrar por plataforma"></div>
+            </div>
+
+            <div id="dispatchPickerList" class="dispatch-picker-list"></div>
+        </div>
+    </div>
+    <script type="module" src="app.js?v=58"></script>
     <!-- MODAL DE PROVEEDORES -->
     <div id="providersModal" class="modal-overlay" style="display: none; z-index: 10005;">
         <div class="modal-card" style="max-width: 500px;">

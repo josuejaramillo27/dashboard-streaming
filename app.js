@@ -3,7 +3,7 @@ import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, se
 import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where, setDoc, getDoc, limit, startAfter, getCountFromServer, arrayUnion, writeBatch, increment, onSnapshot } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-storage.js";
 import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-messaging.js";
-import { analizarComprobantePago } from "./ocr-comprobantes.js?v=3";
+import { analizarComprobantePago } from "./ocr-comprobantes.js?v=4";
 
 const firebaseConfig = {
     apiKey: "AIzaSyAUKSeBHdB9An-01RdHx_vYg8yq3UY-bzw",
@@ -9467,6 +9467,417 @@ function formatInventoryOptionLabel(acc, isRuleMatch = false) {
     return `${prefix}[${acc.platform} - ${acc.type}${monthsTag}] ${acc.email}${profTag}`;
 }
 
+/* =========================================================
+   SELECTOR COMPACTO DE CUENTAS / MATRICES EN VENTAS Y PEDIDOS
+========================================================= */
+window._dispatchPickerRegistry = {
+    freeInventory: [],
+    matrices: [],
+    slots: {},
+    ordersMeta: {},
+    seq: 0
+};
+
+window._activeDispatchPicker = {
+    slotUid: null,
+    search: '',
+    platformFilter: 'ALL'
+};
+
+function normalizeDispatchBasePlatform(raw) {
+    const fn = typeof window.getBasePlatformName === 'function' ? window.getBasePlatformName : null;
+    const base = fn ? fn(raw) : String(raw || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+    return String(base || raw || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+}
+
+function formatDispatchAccountShortMeta(entry, kind = 'inventory') {
+    if (!entry) return '';
+    if (kind === 'matrix') {
+        return entry.isInvite ? 'Invitación' : `${Math.max(1, parseInt(entry.maxProfiles, 10) || 1)} cupos`;
+    }
+    const st = normalizeSaleTypeValue(entry.type);
+    const monthsVal = parseInt(entry.months, 10) || 1;
+    const parts = [st];
+    if (st === 'Perfil' && entry.profile) parts.push(`P:${entry.profile}`);
+    if (monthsVal > 1) parts.push(`${monthsVal}M`);
+    return parts.join(' · ');
+}
+
+function buildDispatchTriggerInnerHtml(selectedObj, isRecommended = false, kind = 'inventory') {
+    if (!selectedObj) {
+        const iconCls = kind === 'matrix' ? 'bx-git-branch' : 'bx-layer';
+        const placeholderTxt = kind === 'matrix'
+            ? 'Elegir Cuenta Matriz...'
+            : 'Seleccionar cuenta para entregar...';
+        return `
+            <span class="dispatch-trig-placeholder">
+                <i class='bx ${iconCls}'></i>
+                <span>${placeholderTxt}</span>
+            </span>
+            <i class='bx bx-chevron-down dispatch-trig-chevron'></i>
+        `;
+    }
+
+    const metaShort = formatDispatchAccountShortMeta(selectedObj, kind);
+    const iconCls = isRecommended ? 'bxs-star' : (kind === 'matrix' ? 'bx-git-branch' : 'bx-key');
+    return `
+        <span class="dispatch-trig-content">
+            <span class="dispatch-trig-plat ${isRecommended ? 'is-rec' : ''}">
+                <i class='bx ${iconCls}'></i> ${escapeDispatchHtml(selectedObj.platform || 'Cuenta')}
+            </span>
+            <span class="dispatch-trig-main">${escapeDispatchHtml(selectedObj.email || '-')}</span>
+            ${metaShort ? `<span class="dispatch-trig-meta">${escapeDispatchHtml(metaShort)}</span>` : ''}
+        </span>
+        <i class='bx bx-chevron-down dispatch-trig-chevron'></i>
+    `;
+}
+
+function computeDispatchGroupsForSlot(slotMeta) {
+    const reg = window._dispatchPickerRegistry || {};
+    const kind = slotMeta?.kind === 'matrix' ? 'matrix' : 'inventory';
+    const pool = kind === 'matrix' ? (reg.matrices || []) : (reg.freeInventory || []);
+    const targetRaw = slotMeta?.itemDetail?.basePlatform
+        || slotMeta?.itemDetail?.platform
+        || slotMeta?.targetPlatform
+        || '';
+    const targetBaseNorm = normStockStr(normalizeDispatchBasePlatform(targetRaw));
+
+    let recommended = [];
+    if (kind === 'inventory') {
+        if (slotMeta?.itemDetail) {
+            recommended = findMatchingInventoryAccounts(slotMeta.itemDetail, pool);
+        }
+        if (recommended.length === 0 && targetBaseNorm) {
+            recommended = pool.filter(acc => normStockStr(normalizeDispatchBasePlatform(acc.platform)) === targetBaseNorm);
+        }
+    } else if (targetBaseNorm) {
+        recommended = pool.filter(m => normStockStr(normalizeDispatchBasePlatform(m.platform)) === targetBaseNorm);
+    }
+
+    const recIds = new Set(recommended.map(x => x.id));
+    const others = pool
+        .filter(x => !recIds.has(x.id))
+        .sort((a, b) => {
+            const aSamePlat = targetBaseNorm && normStockStr(normalizeDispatchBasePlatform(a.platform)) === targetBaseNorm ? 0 : 1;
+            const bSamePlat = targetBaseNorm && normStockStr(normalizeDispatchBasePlatform(b.platform)) === targetBaseNorm ? 0 : 1;
+            if (aSamePlat !== bSamePlat) return aSamePlat - bSamePlat;
+            const pCmp = String(a.platform || '').localeCompare(String(b.platform || ''));
+            if (pCmp !== 0) return pCmp;
+            return String(a.email || '').localeCompare(String(b.email || ''));
+        });
+
+    return { pool, recommended, others, recIds, targetRaw };
+}
+
+function renderDispatchPickerSlotHtml({
+    pedidoId,
+    slotUid,
+    kind = 'inventory',
+    itemDetail = null,
+    targetPlatform = '',
+    title = '',
+    ruleBadge = '',
+    selectedId = '',
+    itemIndex = null
+}) {
+    const reg = window._dispatchPickerRegistry;
+    const slotMeta = {
+        pedidoId,
+        slotUid,
+        kind,
+        itemDetail,
+        targetPlatform: targetPlatform || itemDetail?.basePlatform || itemDetail?.platform || '',
+        title,
+        ruleBadge,
+        itemIndex
+    };
+    reg.slots[slotUid] = slotMeta;
+
+    const { pool, recIds } = computeDispatchGroupsForSlot(slotMeta);
+    const selectedObj = selectedId ? (pool.find(x => x.id === selectedId) || null) : null;
+    const isRecommended = Boolean(selectedObj && recIds.has(selectedObj.id));
+    const inputClass = kind === 'matrix' ? `select_matriz_${pedidoId}` : `select_acc_${pedidoId}`;
+    const idxAttr = itemIndex !== null && itemIndex !== undefined ? ` data-item-index="${itemIndex}"` : '';
+
+    return `
+        <div class="dispatch-picker-slot" data-slot-uid="${escapeDispatchHtml(slotUid)}">
+            <input type="hidden" id="dispatch_val_${escapeDispatchHtml(slotUid)}" class="${escapeDispatchHtml(inputClass)}" data-slot-uid="${escapeDispatchHtml(slotUid)}"${idxAttr} value="${escapeDispatchHtml(selectedObj ? selectedObj.id : '')}">
+            <button type="button" id="dispatch_btn_${escapeDispatchHtml(slotUid)}" class="select-box dispatch-picker-trigger ${selectedObj ? 'has-selection' : ''}" onclick="window.openDispatchAccountPicker('${escapeDispatchHtml(slotUid)}')">
+                ${buildDispatchTriggerInnerHtml(selectedObj, isRecommended, kind)}
+            </button>
+        </div>
+    `;
+}
+
+function getOtherSelectedIdsInOrder(pedidoId, currentSlotUid, kind = 'inventory') {
+    const selector = kind === 'matrix' ? `.select_matriz_${pedidoId}` : `.select_acc_${pedidoId}`;
+    const inputs = document.querySelectorAll(selector);
+    const used = new Set();
+    inputs.forEach(inp => {
+        if (inp.getAttribute('data-slot-uid') === currentSlotUid) return;
+        if (inp.value) used.add(inp.value);
+    });
+    return used;
+}
+
+window.openDispatchAccountPicker = (slotUid) => {
+    const slotMeta = window._dispatchPickerRegistry?.slots?.[slotUid];
+    const modal = document.getElementById('dispatchAccountPickerModal');
+    if (!slotMeta || !modal) return;
+
+    window._activeDispatchPicker = {
+        slotUid,
+        search: '',
+        platformFilter: 'ALL'
+    };
+
+    const titleEl = document.getElementById('dispatchPickerTitle');
+    const subEl = document.getElementById('dispatchPickerSubtitle');
+    const searchInput = document.getElementById('dispatchPickerSearchInput');
+    const clearBtn = document.getElementById('dispatchPickerClearSearchBtn');
+
+    if (titleEl) {
+        titleEl.innerHTML = slotMeta.kind === 'matrix'
+            ? `<i class='bx bx-git-branch'></i> Elegir Cuenta Matriz`
+            : `<i class='bx bx-key'></i> Seleccionar cuenta`;
+    }
+    if (subEl) {
+        const subtitleParts = [slotMeta.title, slotMeta.ruleBadge].filter(Boolean);
+        subEl.textContent = subtitleParts.length > 0
+            ? subtitleParts.join(' · ')
+            : (slotMeta.targetPlatform || 'Inventario libre');
+    }
+    if (searchInput) {
+        searchInput.value = '';
+        searchInput.placeholder = slotMeta.kind === 'matrix'
+            ? 'Buscar matriz por correo o plataforma...'
+            : 'Buscar correo, plataforma, perfil o tipo...';
+    }
+    if (clearBtn) clearBtn.style.display = 'none';
+
+    window.renderDispatchPickerModalContent();
+    modal.style.display = 'flex';
+};
+
+window.closeDispatchAccountPicker = () => {
+    const modal = document.getElementById('dispatchAccountPickerModal');
+    if (modal) modal.style.display = 'none';
+    if (window._activeDispatchPicker) window._activeDispatchPicker.slotUid = null;
+};
+
+window.onDispatchPickerSearch = (val) => {
+    if (!window._activeDispatchPicker) return;
+    window._activeDispatchPicker.search = String(val || '');
+    const clearBtn = document.getElementById('dispatchPickerClearSearchBtn');
+    if (clearBtn) clearBtn.style.display = window._activeDispatchPicker.search ? 'inline-flex' : 'none';
+    window.renderDispatchPickerModalContent(false);
+};
+
+window.clearDispatchPickerSearch = () => {
+    const searchInput = document.getElementById('dispatchPickerSearchInput');
+    if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus();
+    }
+    window.onDispatchPickerSearch('');
+};
+
+window.setDispatchPickerPlatformFilter = (platKey) => {
+    if (!window._activeDispatchPicker) return;
+    window._activeDispatchPicker.platformFilter = platKey || 'ALL';
+    window.renderDispatchPickerModalContent(true);
+};
+
+window.renderDispatchPickerModalContent = (rebuildChips = true) => {
+    const state = window._activeDispatchPicker;
+    const slotMeta = state?.slotUid ? window._dispatchPickerRegistry?.slots?.[state.slotUid] : null;
+    if (!slotMeta) return;
+
+    const chipsWrap = document.getElementById('dispatchPickerPlatformChips');
+    const listEl = document.getElementById('dispatchPickerList');
+    if (!listEl) return;
+
+    const { pool, recommended, others, targetRaw } = computeDispatchGroupsForSlot(slotMeta);
+    const currentVal = document.getElementById(`dispatch_val_${slotMeta.slotUid}`)?.value || '';
+    const usedElsewhere = getOtherSelectedIdsInOrder(slotMeta.pedidoId, slotMeta.slotUid, slotMeta.kind);
+    const targetBaseNorm = normStockStr(normalizeDispatchBasePlatform(targetRaw));
+
+    // 1. Chips de filtro por plataforma (con la plataforma comprada destacada primero)
+    if (chipsWrap && rebuildChips) {
+        const countsMap = new Map();
+        const labelMap = new Map();
+        pool.forEach(item => {
+            const pLabel = String(item.platform || 'Otra').trim() || 'Otra';
+            const pKey = normStockStr(pLabel);
+            countsMap.set(pKey, (countsMap.get(pKey) || 0) + 1);
+            if (!labelMap.has(pKey)) labelMap.set(pKey, pLabel);
+        });
+
+        const orderedKeys = Array.from(countsMap.keys()).sort((a, b) => {
+            const aTarget = targetBaseNorm && (a === targetBaseNorm || normStockStr(normalizeDispatchBasePlatform(labelMap.get(a))) === targetBaseNorm) ? 0 : 1;
+            const bTarget = targetBaseNorm && (b === targetBaseNorm || normStockStr(normalizeDispatchBasePlatform(labelMap.get(b))) === targetBaseNorm) ? 0 : 1;
+            if (aTarget !== bTarget) return aTarget - bTarget;
+            return String(labelMap.get(a)).localeCompare(String(labelMap.get(b)));
+        });
+
+        let chipsHtml = `
+            <button type="button" class="dispatch-picker-chip ${state.platformFilter === 'ALL' ? 'active' : ''}" onclick="window.setDispatchPickerPlatformFilter('ALL')">
+                Todas <span class="chip-count">${pool.length}</span>
+            </button>
+        `;
+        orderedKeys.forEach(pKey => {
+            const lbl = labelMap.get(pKey);
+            const cnt = countsMap.get(pKey) || 0;
+            const isTargetChip = targetBaseNorm && (pKey === targetBaseNorm || normStockStr(normalizeDispatchBasePlatform(lbl)) === targetBaseNorm);
+            const safeKeyAttr = pKey.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            chipsHtml += `
+                <button type="button" class="dispatch-picker-chip ${state.platformFilter === pKey ? 'active' : ''}" onclick="window.setDispatchPickerPlatformFilter('${safeKeyAttr}')">
+                    ${isTargetChip ? '★ ' : ''}${escapeDispatchHtml(lbl)} <span class="chip-count">${cnt}</span>
+                </button>
+            `;
+        });
+        chipsWrap.innerHTML = chipsHtml;
+        chipsWrap.style.display = pool.length > 0 ? 'flex' : 'none';
+    } else if (chipsWrap) {
+        chipsWrap.querySelectorAll('.dispatch-picker-chip').forEach((btn, idx) => {
+            if (idx === 0) {
+                btn.classList.toggle('active', state.platformFilter === 'ALL');
+            }
+        });
+    }
+
+    // 2. Filtrado por plataforma + búsqueda rápida
+    const qNorm = normStockStr(state.search);
+    const matchesFilters = (entry) => {
+        if (state.platformFilter && state.platformFilter !== 'ALL') {
+            const entryKey = normStockStr(String(entry.platform || 'Otra').trim() || 'Otra');
+            if (entryKey !== state.platformFilter) return false;
+        }
+        if (!qNorm) return true;
+        const haystack = [
+            entry.platform,
+            entry.email,
+            entry.type,
+            entry.profile ? `perfil ${entry.profile} p:${entry.profile}` : '',
+            entry.months ? `${entry.months}m ${entry.months} mes` : ''
+        ].join(' ').toLowerCase();
+        return haystack.includes(qNorm);
+    };
+
+    const recFiltered = recommended.filter(matchesFilters);
+    const otherFiltered = others.filter(matchesFilters);
+
+    if (pool.length === 0) {
+        listEl.innerHTML = `<div class="dispatch-picker-empty">No hay ${slotMeta.kind === 'matrix' ? 'cuentas matrices registradas' : 'cuentas libres en tu inventario'} en este momento.</div>`;
+        return;
+    }
+
+    if (recFiltered.length === 0 && otherFiltered.length === 0) {
+        listEl.innerHTML = `<div class="dispatch-picker-empty">Sin coincidencias para tu búsqueda o filtro actual.</div>`;
+        return;
+    }
+
+    const renderOptionBtn = (entry, isRec) => {
+        const isSel = currentVal && entry.id === currentVal;
+        const isUsed = !isSel && usedElsewhere.has(entry.id);
+        const metaTxt = formatDispatchAccountShortMeta(entry, slotMeta.kind);
+        const safeIdJs = String(entry.id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        return `
+            <button type="button" class="dispatch-picker-option ${isRec ? 'is-recommended' : ''} ${isSel ? 'is-selected' : ''} ${isUsed ? 'is-used-elsewhere' : ''}" onclick="window.selectDispatchPickerOption('${safeIdJs}')">
+                <div class="dispatch-picker-opt-main">
+                    <div class="dispatch-picker-opt-top">
+                        <span class="dispatch-picker-opt-plat">${isRec ? '★ ' : ''}${escapeDispatchHtml(entry.platform || 'Cuenta')}</span>
+                        ${metaTxt ? `<span class="dispatch-picker-opt-meta">${escapeDispatchHtml(metaTxt)}</span>` : ''}
+                        ${isUsed ? `<span class="dispatch-picker-opt-used">En otro ítem</span>` : ''}
+                    </div>
+                    <div class="dispatch-picker-opt-email">${escapeDispatchHtml(entry.email || '-')}</div>
+                </div>
+                ${isSel ? `<i class='bx bxs-check-circle dispatch-picker-opt-check'></i>` : `<i class='bx bx-chevron-right' style="font-size:17px; color:var(--mac-text-secondary); flex-shrink:0;"></i>`}
+            </button>
+        `;
+    };
+
+    let listHtml = '';
+    if (currentVal) {
+        listHtml += `
+            <button type="button" class="dispatch-picker-clear-row" onclick="window.selectDispatchPickerOption('')">
+                <i class='bx bx-x-circle'></i> Quitar selección actual
+            </button>
+        `;
+    }
+
+    if (recFiltered.length > 0) {
+        const recLabel = targetRaw
+            ? `Recomendada · ${normalizeDispatchBasePlatform(targetRaw)} (${recFiltered.length})`
+            : `Cuentas recomendadas (${recFiltered.length})`;
+        listHtml += `<div class="dispatch-picker-group-label is-recommended"><i class='bx bxs-star'></i> ${escapeDispatchHtml(recLabel)}</div>`;
+        recFiltered.forEach(acc => {
+            listHtml += renderOptionBtn(acc, true);
+        });
+    }
+
+    if (otherFiltered.length > 0) {
+        const otherTitle = slotMeta.kind === 'matrix'
+            ? `Otras matrices disponibles (${otherFiltered.length})`
+            : `Otras cuentas disponibles (${otherFiltered.length})`;
+        listHtml += `<div class="dispatch-picker-group-label">${escapeDispatchHtml(otherTitle)}</div>`;
+        otherFiltered.forEach(acc => {
+            listHtml += renderOptionBtn(acc, false);
+        });
+    }
+
+    listEl.innerHTML = listHtml;
+};
+
+window.selectDispatchPickerOption = (optionId) => {
+    const slotUid = window._activeDispatchPicker?.slotUid;
+    const slotMeta = slotUid ? window._dispatchPickerRegistry?.slots?.[slotUid] : null;
+    if (!slotMeta) return;
+
+    const valInput = document.getElementById(`dispatch_val_${slotUid}`);
+    const btnEl = document.getElementById(`dispatch_btn_${slotUid}`);
+    const { pool, recIds } = computeDispatchGroupsForSlot(slotMeta);
+    const selectedObj = optionId ? (pool.find(x => x.id === optionId) || null) : null;
+    const isRec = Boolean(selectedObj && recIds.has(selectedObj.id));
+
+    if (valInput) valInput.value = selectedObj ? selectedObj.id : '';
+    if (btnEl) {
+        btnEl.classList.toggle('has-selection', Boolean(selectedObj));
+        btnEl.innerHTML = buildDispatchTriggerInnerHtml(selectedObj, isRec, slotMeta.kind);
+    }
+
+    // Sincronizar estado visual de la tarjeta del ítem cuando se asigna manualmente
+    const itemBox = document.getElementById(`dispatch_box_${slotUid}`);
+    if (itemBox) {
+        const pillEl = itemBox.querySelector('.dispatch-match-pill');
+        const alertEl = itemBox.querySelector('.dispatch-missing-alert');
+        if (selectedObj) {
+            if (pillEl) {
+                pillEl.className = 'dispatch-match-pill is-ready';
+                pillEl.innerHTML = `<i class='bx bx-check-circle'></i> ${isRec ? 'Recomendada' : 'Asignada'}`;
+            }
+            if (alertEl) alertEl.style.display = 'none';
+        } else {
+            if (pillEl) {
+                pillEl.className = 'dispatch-match-pill is-missing';
+                pillEl.innerHTML = `<i class='bx bx-error-circle'></i> Sin asignar`;
+            }
+            if (alertEl) alertEl.style.display = 'flex';
+        }
+    }
+
+    window.closeDispatchAccountPicker();
+};
+
+document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+        const modal = document.getElementById('dispatchAccountPickerModal');
+        if (modal && modal.style.display !== 'none') {
+            window.closeDispatchAccountPicker();
+        }
+    }
+});
+
 function buildRuleSelectOptionsHtml(detail, freeInventory, selectedId = '') {
     const matchingAccounts = findMatchingInventoryAccounts(detail, freeInventory);
     const matchingIds = new Set(matchingAccounts.map(a => a.id));
@@ -9657,19 +10068,29 @@ window.openPedidosModal = async () => {
         // 1. Obtener Cuentas libres (para compras normales) y reglas vinculadas
         const inventarioLimpio = (currentUserData.inventory || []).filter(i => i.status === 'libre');
         const stockRules = currentUserData.storeStockRules || {};
-        window.opcionesCuentasGlobal = `<option value="">-- Selecciona una cuenta para entregar --</option>`;
-        inventarioLimpio.forEach(acc => {
-            window.opcionesCuentasGlobal += `<option value="${escapeDispatchHtml(acc.id)}">${escapeDispatchHtml(formatInventoryOptionLabel(acc, false))}</option>`;
-        });
 
         // 2. Obtener Matrices (para compras por invitación)
         const qMat = query(collection(db, "masterAccounts"), where("userId", "==", currentUser.uid));
         const snapMat = await getDocs(qMat);
-        let opcionesMatricesGlobal = `<option value="">-- Elige la Cuenta Matriz --</option>`;
+        const listaMatricesLimpias = [];
         snapMat.forEach(d => {
-            const m = d.data();
-            opcionesMatricesGlobal += `<option value="${escapeDispatchHtml(d.id)}">[${escapeDispatchHtml(m.platform)}] ${escapeDispatchHtml(m.email)}</option>`;
+            const m = d.data() || {};
+            listaMatricesLimpias.push({
+                id: d.id,
+                platform: m.platform || 'Matriz',
+                email: m.email || '-',
+                isInvite: Boolean(m.isInvite),
+                maxProfiles: parseInt(m.maxProfiles, 10) || 1
+            });
         });
+
+        window._dispatchPickerRegistry = {
+            freeInventory: inventarioLimpio,
+            matrices: listaMatricesLimpias,
+            slots: {},
+            ordersMeta: {},
+            seq: 0
+        };
 
         snapshot.forEach(docSnap => {
             const pedido = docSnap.data();
@@ -9766,14 +10187,25 @@ window.openPedidosModal = async () => {
                     <i class='bx bx-check-shield'></i> Aprobar y Actualizar Fecha
                 </button>`;
             } else {
+                window._dispatchPickerRegistry.ordersMeta[pId] = {
+                    plataforma: pedido.plataforma || ''
+                };
                 if (pedido.requiereInvitacion) {
+                    const matSlotUid = `mat_${pId}_0`;
+                    const matrixPickerHtml = renderDispatchPickerSlotHtml({
+                        pedidoId: pId,
+                        slotUid: matSlotUid,
+                        kind: 'matrix',
+                        targetPlatform: pedido.plataforma || '',
+                        title: pedido.plataforma || 'Invitación',
+                        ruleBadge: 'Cuenta Matriz',
+                        selectedId: ''
+                    });
                     dynamicControls = `
                         <p style="font-size: 13px; color: var(--mac-orange); font-weight: bold; margin-bottom:10px; background: rgba(255, 149, 0, 0.1); padding: 8px; border-radius: 6px;"><i class='bx bx-envelope'></i> Correo cliente: ${escapeDispatchHtml(pedido.clienteCorreo)}</p>
                         <label style="font-size: 11px; font-weight:bold; color:var(--mac-text-secondary);">¿En qué Matriz vas a guardar este registro?</label>
-                        <div id="cuentas_container_${pId}" data-default-months="${parseInt(pedido.months, 10) || 1}">
-                            <select class="select_matriz_${pId}" style="width:100%; margin-bottom:5px; padding:8px; border-radius:6px; background:var(--mac-surface); color:var(--mac-text-main); border:1px solid var(--mac-border);">
-                                ${opcionesMatricesGlobal}
-                            </select>
+                        <div id="cuentas_container_${pId}" data-default-months="${parseInt(pedido.months, 10) || 1}" style="margin-bottom:5px;">
+                            ${matrixPickerHtml}
                             <input type="hidden" id="input_perfil_${pId}" value="Invitación">
                         </div>
                     `;
@@ -9792,12 +10224,6 @@ window.openPedidosModal = async () => {
                         const allMatching = findMatchingInventoryAccounts(itemDetail, inventarioLimpio);
                         const preselected = allMatching.find(acc => !usedPreselectIds.has(acc.id)) || null;
                         if (preselected) usedPreselectIds.add(preselected.id);
-
-                        const { html: selectOptionsHtml } = buildRuleSelectOptionsHtml(
-                            itemDetail,
-                            inventarioLimpio,
-                            preselected ? preselected.id : ''
-                        );
 
                         let statusPillHtml = '';
                         let missingAlertHtml = '';
@@ -9825,8 +10251,21 @@ window.openPedidosModal = async () => {
                             ? `Ítem ${idx + 1}: ${itemDetail.platform || itemDetail.basePlatform}`
                             : `${itemDetail.platform || itemDetail.basePlatform}`;
 
+                        const slotUid = `acc_${pId}_${idx}`;
+                        const slotTriggerHtml = renderDispatchPickerSlotHtml({
+                            pedidoId: pId,
+                            slotUid,
+                            kind: 'inventory',
+                            itemDetail,
+                            targetPlatform: itemDetail.basePlatform || itemDetail.platform || pedido.plataforma || '',
+                            title: itemTitle,
+                            ruleBadge,
+                            selectedId: preselected ? preselected.id : '',
+                            itemIndex: idx
+                        });
+
                         dispatchRowsHtml += `
-                            <div class="dispatch-item-box">
+                            <div class="dispatch-item-box" id="dispatch_box_${escapeDispatchHtml(slotUid)}">
                                 <div class="dispatch-item-header">
                                     <div class="dispatch-item-title-wrap">
                                         <span class="dispatch-item-title">${escapeDispatchHtml(itemTitle)}</span>
@@ -9834,9 +10273,7 @@ window.openPedidosModal = async () => {
                                     </div>
                                     ${statusPillHtml}
                                 </div>
-                                <select class="select_acc_${pId} dispatch-select" data-item-index="${idx}">
-                                    ${selectOptionsHtml}
-                                </select>
+                                ${slotTriggerHtml}
                                 ${missingAlertHtml}
                             </div>
                         `;
@@ -9946,17 +10383,31 @@ window.openPedidosModal = async () => {
 window.addSelectToPedido = (pId) => {
     const container = document.getElementById(`cuentas_container_${pId}`);
     if (!container) return;
+    const reg = window._dispatchPickerRegistry;
+    reg.seq = (reg.seq || 0) + 1;
+    const slotUid = `acc_extra_${pId}_${reg.seq}`;
+    const orderPlat = reg.ordersMeta?.[pId]?.plataforma || '';
+    const slotHtml = renderDispatchPickerSlotHtml({
+        pedidoId: pId,
+        slotUid,
+        kind: 'inventory',
+        itemDetail: null,
+        targetPlatform: orderPlat,
+        title: 'Cuenta adicional',
+        ruleBadge: orderPlat || 'Inventario libre',
+        selectedId: ''
+    });
+
     const wrapper = document.createElement('div');
     wrapper.className = 'dispatch-extra-row';
     wrapper.innerHTML = `
-        <select class="select_acc_${pId} dispatch-select">
-            ${window.opcionesCuentasGlobal}
-        </select>
-        <button type="button" class="dispatch-remove-extra-btn" title="Quitar cuenta adicional" onclick="this.parentElement.remove()">
+        ${slotHtml}
+        <button type="button" class="dispatch-remove-extra-btn" title="Quitar cuenta adicional" onclick="delete window._dispatchPickerRegistry?.slots?.['${escapeDispatchHtml(slotUid)}']; this.parentElement.remove()">
             <i class='bx bx-x'></i>
         </button>
     `;
     container.appendChild(wrapper);
+    window.openDispatchAccountPicker(slotUid);
 };
 
 // Acciones rápidas para productos de entrega única (Recargas de juegos y Licencias perpetuas) SIN crear ficha en `clients`

@@ -319,7 +319,7 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
 
         // A) Líneas posteriores a encabezados de pago exitoso
         for (let i = 0; i < lineas.length; i++) {
-            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?|¡?\s*pline[oó]!?|enviaste|pago\s+exitoso)/i.test(lineas[i])) {
+            if (/(?:¡?\s*yapeaste!?|yapeo\s+exitoso|¡?\s*plineaste!?|¡?\s*pline[oó](?:\s+exitoso)?!?|enviaste|pago\s+exitoso)/i.test(lineas[i])) {
                 for (let j = i + 1; j <= Math.min(i + 3, lineas.length - 1); j++) {
                     const val = extraerCandidatoLineaMonto(lineas[j]);
                     if (val !== null) {
@@ -334,8 +334,8 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
         // B) Hasta 2 líneas inmediatamente anteriores a la fecha o al nombre del titular
         if (candidatos.length === 0) {
             const regexFechaLinea = /(?:\d{1,2}\s*(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)|(?:\d{1,2}[\/\-]){2}20\d{2})/i;
-            const regexTitularLinea = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ*]{1,20}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ*.]{1,20}){1,3}$/;
-            const palabrasExcluidas = /\b(yape|yapeaste|plin|plineaste|destino|origen|operacion|celular|comision|enviaste|exitoso|pago)\b/i;
+            const regexTitularLinea = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ*.]{0,20}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ*.]{1,20}){1,5}$/;
+            const palabrasExcluidas = /\b(yape|yapeaste|plin|plineaste|plineo|destino|origen|operacion|celular|comision|enviaste|enviado|exitoso|pago|interbank)\b/i;
 
             for (let i = 1; i < lineas.length; i++) {
                 const esFecha = regexFechaLinea.test(lineas[i]);
@@ -384,13 +384,16 @@ export function extraerMonto(textoLimpio, montoEsperado = null, monedaVendedor =
 
 /**
  * 3. Extracción de Destino (Yape, Plin, Lemon u otros bancos explícitos en destino):
- * - Busca junto a Destino, Entidad de destino, o en línea independiente en mayúsculas (YAPE / PLIN en BCP).
+ * - Busca junto a Destino, Entidad de destino, "Enviado a ... - <Entidad>" (ej. Interbank "953 066 853 - Yape" / "Plin"),
+ *   línea independiente en mayúsculas (YAPE / PLIN en BCP), o encabezado nativo ("Plineo exitoso", "¡Yapeaste!").
  */
 export function extraerDestino(textoLimpio) {
     const texto = String(textoLimpio || '');
     const textoSinTildes = normalizarTextoSinTildes(texto);
     const entidadesPattern = 'yape|plin|plineo|dale|lemon|bcp|bbva|interbank|scotiabank|bim|tunki|agora';
     const regexEntidad = new RegExp(`\\b(${entidadesPattern})\\b`, 'i');
+    const regexGuionEntidad = new RegExp(`[-–—~|•·]\\s*(${entidadesPattern})\\b`, 'i');
+    const regexTelefonoGuionEntidad = new RegExp(`(?:\\+?\\d[\\d\\s.*•·]{4,16}\\d|[*•·xX]{2,}[\\s.*•·xX]*\\d{3})\\s*[-–—~|•·]\\s*(${entidadesPattern})\\b`, 'i');
 
     const normalizarDestino = v => {
         if (!v) return null;
@@ -411,22 +414,23 @@ export function extraerDestino(textoLimpio) {
     };
 
     const lineas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const lineasNorm = lineas.map(l => normalizarTextoSinTildes(l));
     let tuvoCampoDestinoExplicito = false;
 
     // Prioridad 1: Etiqueta explícita "Destino" o "Entidad de destino" (misma línea o siguiente línea)
     const regexDestinoMismaLinea = new RegExp(`(?:entidad\\s+de\\s+|billetera\\s+de\\s+|cuenta\\s+de\\s+)?destino\\s*[:\\-]?\\s*(?:[^\\n]*?\\b(${entidadesPattern})\\b|\\r?\\n\\s*(${entidadesPattern})\\b)`, 'i');
-    const matchDirecto = texto.match(regexDestinoMismaLinea);
+    const matchDirecto = textoSinTildes.match(regexDestinoMismaLinea);
     if (matchDirecto) {
         return normalizarDestino(matchDirecto[1] || matchDirecto[2]);
     }
 
     // Prioridad 2: Buscar dentro de las siguientes líneas después de "Destino" (sin confundir con "origen")
     for (let i = 0; i < lineas.length; i++) {
-        if (/(?:entidad\s+de\s+|billetera\s+de\s+)?destino\b/i.test(lineas[i]) && !/origen/i.test(lineas[i])) {
+        if (/(?:entidad\s+de\s+|billetera\s+de\s+)?destino\b/i.test(lineasNorm[i]) && !/origen/i.test(lineasNorm[i])) {
             tuvoCampoDestinoExplicito = true;
 
             // Si en la misma línea después de "Destino:" hay un texto de entidad distinto (ej. "Destino: Dale")
-            const postLabel = normalizarTextoSinTildes(lineas[i]).replace(/^.*?(?:entidad\s+de\s+|billetera\s+de\s+|cuenta\s+de\s+)?destino\s*[:\-]?\s*/i, '').trim();
+            const postLabel = lineasNorm[i].replace(/^.*?(?:entidad\s+de\s+|billetera\s+de\s+|cuenta\s+de\s+)?destino\s*[:\-]?\s*/i, '').trim();
             if (postLabel) {
                 const mPost = postLabel.match(regexEntidad);
                 if (mPost) return normalizarDestino(mPost[1]);
@@ -436,23 +440,64 @@ export function extraerDestino(textoLimpio) {
             }
 
             for (let j = i + 1; j < Math.min(i + 4, lineas.length); j++) {
-                const m = normalizarTextoSinTildes(lineas[j]).match(regexEntidad);
+                const m = lineasNorm[j].match(regexEntidad);
                 if (m) return normalizarDestino(m[1]);
             }
 
             // Si había un valor alfabético limpio inmediatamente debajo de "Destino"
-            if (i + 1 < lineas.length && /^[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,20}$/.test(lineas[i + 1]) && !/^(celular|numero|nro|monto|fecha|hora|operacion)$/i.test(normalizarTextoSinTildes(lineas[i + 1]))) {
+            if (i + 1 < lineas.length && /^[a-zA-ZáéíóúÁÉÍÓÚñÑ]{2,20}$/.test(lineas[i + 1]) && !/^(celular|numero|nro|monto|fecha|hora|operacion)$/i.test(lineasNorm[i + 1])) {
                 return normalizarDestino(lineas[i + 1]);
             }
         }
     }
 
+    // Prioridad 2B: Bloque "Enviado a ... - <Entidad>" (Interbank "Plineo exitoso": ej. "953 066 853 - Yape" / "Plin")
+    for (let i = 0; i < lineasNorm.length; i++) {
+        const ln = lineasNorm[i];
+        if (/\benviado\s+a\b/i.test(ln) && !/enviado\s+desde|origen/i.test(ln)) {
+            const ventanaEnviado = lineasNorm.slice(i, Math.min(i + 5, lineasNorm.length));
+            // 1) Coincidencia explícita con guion/separador "- <Entidad>" en la misma línea o siguientes
+            for (let k = 0; k < ventanaEnviado.length; k++) {
+                const cand = ventanaEnviado[k];
+                if (k > 0 && /\b(?:origen|enviado\s+desde|cuenta\s+cargo|comision|cod(?:igo)?\s+de|operac)\b/i.test(cand)) break;
+                const mGuion = cand.match(regexGuionEntidad);
+                if (mGuion) return normalizarDestino(mGuion[1]);
+            }
+            // 2) Coincidencia si el OCR omitió el guion junto al celular o en las líneas del destinatario (ej. "953 066 853 Yape")
+            for (let k = 0; k < ventanaEnviado.length; k++) {
+                const cand = k === 0 ? ventanaEnviado[0].replace(/^.*?\benviado\s+a\s*[:\-]?\s*/i, '') : ventanaEnviado[k];
+                if (k > 0 && /\b(?:origen|enviado\s+desde|cuenta\s+cargo|comision|cod(?:igo)?\s+de|operac)\b/i.test(cand)) break;
+                const mEnt = cand.match(regexEntidad);
+                if (mEnt) return normalizarDestino(mEnt[1]);
+            }
+        }
+    }
+
+    // Prioridad 2C: Línea explícita "<celular/máscara> - <Entidad>" aunque el OCR no haya leído "Enviado a"
+    for (let i = 0; i < lineasNorm.length; i++) {
+        const prev = i > 0 ? lineasNorm[i - 1] : '';
+        if (/\b(?:origen|enviado\s+desde|cuenta\s+de\s+origen|cuenta\s+cargo)\b/i.test(lineasNorm[i]) || /\b(?:origen|enviado\s+desde|cuenta\s+de\s+origen|cuenta\s+cargo)\b/i.test(prev)) {
+            continue;
+        }
+        const mTelEnt = lineasNorm[i].match(regexTelefonoGuionEntidad);
+        if (mTelEnt) {
+            return normalizarDestino(mTelEnt[1]);
+        }
+    }
+
+    // Índice del encabezado nativo ("Plineo exitoso", "Yapeaste", etc.) para no confundir el logo superior del banco emisor (ej. "Interbank") con el destino
+    const idxHeaderPago = lineasNorm.findIndex(ln => /(?:yapeaste|yapeo\s+exitoso|plineaste|plineo(?:\s+exitoso)?|enviado\s+a)/i.test(ln));
+    const esLogoBancoEmisorSuperior = (idx, valNorm) => {
+        if (idxHeaderPago <= 0 || idx >= idxHeaderPago) return false;
+        return /^(interbank|bcp|bbva|scotiabank)$/.test(valNorm);
+    };
+
     // Prioridad 3: Línea independiente en mayúsculas o exacta (YAPE / PLIN / DALE / LEMON / etc.)
     const regexLineaExactaUpper = new RegExp(`^(${entidadesPattern.toUpperCase()})$`);
     for (let i = 0; i < lineas.length; i++) {
         const l = lineas[i];
-        if (regexLineaExactaUpper.test(l)) {
-            const anterior = i > 0 ? lineas[i - 1] : '';
+        if (regexLineaExactaUpper.test(l) && !esLogoBancoEmisorSuperior(i, lineasNorm[i])) {
+            const anterior = i > 0 ? lineasNorm[i - 1] : '';
             if (!/origen|enviado\s+desde|cuenta\s+de\s+origen/i.test(anterior)) {
                 return normalizarDestino(l);
             }
@@ -461,8 +506,8 @@ export function extraerDestino(textoLimpio) {
     const regexLineaExacta = new RegExp(`^(${entidadesPattern})$`, 'i');
     for (let i = 0; i < lineas.length; i++) {
         const l = lineas[i];
-        if (regexLineaExacta.test(l)) {
-            const anterior = i > 0 ? lineas[i - 1] : '';
+        if (regexLineaExacta.test(l) && !esLogoBancoEmisorSuperior(i, lineasNorm[i])) {
+            const anterior = i > 0 ? lineasNorm[i - 1] : '';
             if (!/origen|enviado\s+desde|cuenta\s+de\s+origen/i.test(anterior)) {
                 return normalizarDestino(l);
             }
@@ -471,10 +516,17 @@ export function extraerDestino(textoLimpio) {
 
     // Prioridad 4: Constancia nativa SOLO si NO existía ningún campo explícito "Destino"
     if (!tuvoCampoDestinoExplicito) {
-        const tieneYape = /yapeaste|yapeo\s+exitoso|\byape\b/i.test(textoSinTildes);
-        const tienePlin = /\b(?:plineaste|plineo|plin)\b/i.test(textoSinTildes);
+        const tieneHeaderPlineo = /\b(?:plineo\s+exitoso|plineaste|plineo)\b/i.test(textoSinTildes);
+        const tieneHeaderYape = /\b(?:yapeaste|yapeo\s+exitoso)\b/i.test(textoSinTildes);
+        const tieneYape = tieneHeaderYape || /\byape\b/i.test(textoSinTildes);
+        const tienePlin = tieneHeaderPlineo || /\bplin\b/i.test(textoSinTildes);
+
+        if (tieneHeaderPlineo && !tieneYape) return 'Plin';
+        if (tieneHeaderYape && !tienePlin) return 'Yape';
         if (tieneYape && !tienePlin) return 'Yape';
         if (tienePlin && !tieneYape) return 'Plin';
+        if (tieneHeaderPlineo) return 'Plin';
+        if (tieneHeaderYape) return 'Yape';
     }
 
     return null;
@@ -482,39 +534,76 @@ export function extraerDestino(textoLimpio) {
 
 /**
  * 4. Extracción de Código de Operación:
- * - Cadena alfanumérica de 6 a 32 caracteres junto o debajo de "operación"
- * - Soporta 7-8 dígitos de Yape/BCP, 12 alfanuméricos de BBVA (43D0DC69D39E), 28 dígitos de Lemon.
+ * - Cadena alfanumérica de 6 a 32 caracteres junto o en líneas siguientes a "Código de" / "operación"
+ * - Soporta etiquetas partidas en 2 líneas ("Código de" / "operación" en Interbank), columnas intercaladas,
+ *   7-8 dígitos de Yape/BCP/Interbank, 12 alfanuméricos de BBVA (43D0DC69D39E) y 28 dígitos de Lemon.
  */
 export function extraerCodigoOperacion(textoLimpio) {
     const texto = String(textoLimpio || '');
-    const regexLabel = /(?:n[°ºo.]*\s*(?:de\s*)?|nro\.?\s*(?:de\s*)?|c[oó0]digo\s*(?:de\s*)?)?operaci[oó06e]n/gi;
-    let match;
+    const lineasRaw = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const lineasNorm = lineasRaw.map(l => normalizarTextoSinTildes(l));
 
-    while ((match = regexLabel.exec(texto)) !== null) {
-        const despues = texto.slice(match.index + match[0].length, match.index + match[0].length + 180);
-        const lineasPost = despues.split(/\r?\n/);
+    const regexOperacionLinea = /(?:n[°ºo.]*\s*(?:de\s*)?|nro\.?\s*(?:de\s*)?|cod(?:igo|\.?)\s*(?:de\s*)?)?operac[i1l|][o06ea]n\b/i;
+    const regexCodigoDeLinea = /\bcod(?:igo|\.?)\s+de\b/i;
+    const regexSoloEtiquetaOp = /^(?:operac[i1l|][o06ea]n)\s*[:.\-]?$/i;
+    const regexLineaNoCodigo = /(?:\benviado\s+a\b|\bdestino\b|\borigen\b|[-–—]\s*(?:yape|plin|bcp|bbva|interbank|scotiabank)|\b(?:a|p)\.?\s*m\.?\b|(?:s|5|\$)\s*\/)/i;
 
-        // 1) Misma línea después de la palabra "operación"
-        const mismaLinea = lineasPost[0] || '';
-        const matchMismaLinea = mismaLinea.match(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6,32}\b/i);
-        if (matchMismaLinea) {
-            return matchMismaLinea[0].toUpperCase();
+    const extraerTokenCodigoDeLinea = (rawLine, normLine) => {
+        if (!rawLine || regexLineaNoCodigo.test(normLine)) return null;
+        const cleanCandidate = rawLine
+            .replace(/^.*?(?:n[°ºo.]*\s*(?:de\s*)?|nro\.?\s*(?:de\s*)?|c[oó0]d(?:igo|\.?)\s*(?:de\s*)?)?operac[ií1l|][oóéè06ea]n\s*[:.\-]?\s*/i, '')
+            .replace(/^.*?c[oó0]d(?:igo|\.?)\s+de\s*[:.\-]?\s*/i, '')
+            .trim();
+        if (!cleanCandidate || /^(?:operac[ií1l|][oóéè06ea]n|seguridad|gratis)\s*[:.\-]?$/i.test(normalizarTextoSinTildes(cleanCandidate))) {
+            return null;
+        }
+        // Si es puramente numérico partido en 2 bloques por espacio OCR (ej. "0492 8174"), unirlo (evitando celulares de 9 dígitos 9xx xxx xxx)
+        if (/^\d{3,6}[ \t]+\d{3,6}$/.test(cleanCandidate)) {
+            const unido = cleanCandidate.replace(/\s+/g, '');
+            if (unido.length >= 6 && unido.length <= 12 && !(unido.length === 9 && unido.startsWith('9'))) {
+                return unido;
+            }
+        }
+        const m = cleanCandidate.match(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6,32}\b/i);
+        return m ? m[0].toUpperCase() : null;
+    };
+
+    for (let i = 0; i < lineasNorm.length; i++) {
+        const ln = lineasNorm[i];
+        if (/seguridad/i.test(ln)) continue;
+
+        const tieneOp = regexOperacionLinea.test(ln);
+        const tieneCodigoDeSeguidoDeOp = !tieneOp
+            && regexCodigoDeLinea.test(ln)
+            && (
+                (i + 1 < lineasNorm.length && regexOperacionLinea.test(lineasNorm[i + 1]))
+                || (i + 2 < lineasNorm.length && regexOperacionLinea.test(lineasNorm[i + 2]))
+            );
+
+        if (!tieneOp && !tieneCodigoDeSeguidoDeOp) continue;
+
+        // 1) Misma línea (ej. "Código de operación: 04928174" o 2 columnas "Código de 04928174" + siguiente línea "operación")
+        const tokMisma = extraerTokenCodigoDeLinea(lineasRaw[i], ln);
+        if (tokMisma) return tokMisma;
+
+        // 2) Siguientes líneas inmediatas (saltando la continuación "operación" si la etiqueta venía partida en 2 líneas)
+        const candidatosPost = [];
+        for (let j = i + 1; j < Math.min(i + 5, lineasRaw.length); j++) {
+            if (/seguridad/i.test(lineasNorm[j])) break;
+            if (regexSoloEtiquetaOp.test(lineasNorm[j])) continue;
+            candidatosPost.push({ raw: lineasRaw[j], norm: lineasNorm[j] });
         }
 
-        // 2) Líneas inmediatamente debajo (soporta hasta 28 dígitos, incluso si un código largo hace wrap en 2 líneas de dígitos)
-        const siguientesNoVacias = lineasPost.slice(1).map(l => l.trim()).filter(Boolean).slice(0, 3);
-        if (siguientesNoVacias.length >= 2 && /^\d{10,27}$/.test(siguientesNoVacias[0]) && /^\d{1,18}$/.test(siguientesNoVacias[1])) {
-            const combinado = siguientesNoVacias[0] + siguientesNoVacias[1];
+        if (candidatosPost.length >= 2 && /^\d{10,27}$/.test(candidatosPost[0].raw) && /^\d{1,18}$/.test(candidatosPost[1].raw)) {
+            const combinado = candidatosPost[0].raw + candidatosPost[1].raw;
             if (combinado.length >= 6 && combinado.length <= 32) {
                 return combinado.toUpperCase();
             }
         }
 
-        for (const linea of siguientesNoVacias) {
-            const mLinea = linea.match(/\b(?=[A-Z0-9]*\d)[A-Z0-9]{6,32}\b/i);
-            if (mLinea) {
-                return mLinea[0].toUpperCase();
-            }
+        for (const cand of candidatosPost) {
+            const tok = extraerTokenCodigoDeLinea(cand.raw, cand.norm);
+            if (tok) return tok;
         }
     }
 
@@ -522,12 +611,13 @@ export function extraerCodigoOperacion(textoLimpio) {
 }
 
 /**
- * 5. Extracción de Fecha y Hora Peruana (4 formatos principales + variantes OCR)
+ * 5. Extracción de Fecha y Hora Peruana (4 formatos principales + variantes OCR y salto de línea en Interbank)
  */
 export function extraerFechaHoraPeruana(textoLimpio) {
     const textoNorm = normalizarTextoSinTildes(textoLimpio);
+    const sepFechaHora = '(?:a\\s+las\\s+|(?:[ \\t]*\\r?\\n[ \\t]*(?:hora\\s*[:\\-]?\\s*)?)|[^\\d\\n\\r]{1,10})';
 
-    const regexMes = /(?:(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo),?\s+)?(\d{1,2})\s*(?:de\s+)?(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|set(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\.?\s*(?:del?\s+)?(20\d{2})\s*(?:a\s+las\s+|[^\d\n\r]{1,8})(\d{1,2})\s*:\s*(\d{2})(?:\s*:\s*\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?|hs?\.?)?/i;
+    const regexMes = new RegExp(`(?:(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo),?\\s+)?(\\d{1,2})\\s*(?:de\\s+)?(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|set(?:iembre)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\\.?\\s*(?:del?\\s+)?(20\\d{2})\\s*${sepFechaHora}(\\d{1,2})\\s*:\\s*(\\d{2})(?:\\s*:\\s*\\d{2})?\\s*(a\\.?\\s*m\\.?|p\\.?\\s*m\\.?|hs?\\.?)?`, 'i');
 
     const match = textoNorm.match(regexMes);
     let dia, mesIdx, anio, hora, minuto, sufijo, rawMatch;
@@ -542,8 +632,8 @@ export function extraerFechaHoraPeruana(textoLimpio) {
         sufijo = match[6] ? match[6].replace(/\s+/g, '').toLowerCase() : '';
         rawMatch = match[0];
     } else {
-        // Fallback numérico: DD/MM/YYYY - HH:MM (am/pm/h/hs), tolerando íconos OCR entre año y hora
-        const regexNum = /(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\s*(?:a\s+las\s+|[^\d\n\r]{1,8})(\d{1,2})\s*:\s*(\d{2})(?:\s*:\s*\d{2})?\s*(a\.?\s*m\.?|p\.?\s*m\.?|hs?\.?)?/i;
+        // Fallback numérico: DD/MM/YYYY - HH:MM (am/pm/h/hs), tolerando íconos OCR o salto de línea entre año y hora
+        const regexNum = new RegExp(`(\\d{1,2})[\\/\\-](\\d{1,2})[\\/\\-](20\\d{2})\\s*${sepFechaHora}(\\d{1,2})\\s*:\\s*(\\d{2})(?:\\s*:\\s*\\d{2})?\\s*(a\\.?\\s*m\\.?|p\\.?\\s*m\\.?|hs?\\.?)?`, 'i');
         const mNum = textoNorm.match(regexNum);
         if (!mNum) return null;
         dia = parseInt(mNum[1], 10);
@@ -672,6 +762,12 @@ export function verificarDestinatario(textoLimpio, datosVendedor = {}, opts = {}
         .replace(/[^a-z0-9\s]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
+    // Versión con iniciales sueltas colapsadas (ej. "josue a jaramillo m" -> "josue jaramillo")
+    const ocrSinIniciales = ocrNormClean
+        .split(' ')
+        .filter(tok => tok.length > 1 || /\d/.test(tok))
+        .join(' ');
+    const conectoresNombre = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'san', 'sta', 'sto']);
     const escapeReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     let celularCoincide = false;
@@ -689,28 +785,58 @@ export function verificarDestinatario(textoLimpio, datosVendedor = {}, opts = {}
             }
         }
 
-        // B) Candado Titular: primer nombre completo + >= 3 primeras letras del apellido
+        // B) Candado Titular: normaliza segundos nombres e iniciales intermedias/finales (ej. "Josue A Jaramillo M")
         if (!nombreCoincide && titularPago) {
-            const titularNorm = normalizarTextoSinTildes(titularPago).replace(/[^a-z0-9\s]/g, ' ');
-            const palabrasTitular = titularNorm.split(/\s+/).filter(Boolean);
+            const titularNorm = normalizarTextoSinTildes(titularPago)
+                .replace(/[*•·._\-]+/g, ' ')
+                .replace(/[^a-z0-9\s]/g, ' ');
+            const palabrasRaw = titularNorm
+                .split(/\s+/)
+                .filter(w => w && !conectoresNombre.has(w));
+            const palabrasPlenas = palabrasRaw.filter(w => w.length >= 2);
 
-            if (palabrasTitular.length >= 1) {
-                const primerNombre = palabrasTitular[0];
-                const tieneNombre = new RegExp(`(?:^|\\s)${escapeReg(primerNombre)}(?:$|\\s)`).test(ocrNormClean);
+            if (palabrasPlenas.length === 1 && palabrasRaw.length === 1) {
+                const unico = palabrasPlenas[0];
+                nombreCoincide = new RegExp(`(?:^|\\s)${escapeReg(unico)}(?:$|\\s)`).test(ocrNormClean);
+            } else if (palabrasPlenas.length >= 2) {
+                const primerNombre = palabrasPlenas[0];
+                let indiceNombreUsado = -1;
 
-                if (tieneNombre) {
-                    if (palabrasTitular.length === 1) {
-                        nombreCoincide = true;
-                    } else {
-                        const conectores = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'san']);
-                        const candidatosApellido = palabrasTitular.slice(1).filter(w => !conectores.has(w));
-                        const listaChequeo = candidatosApellido.length > 0 ? candidatosApellido : palabrasTitular.slice(1);
+                if (new RegExp(`(?:^|\\s)${escapeReg(primerNombre)}(?:$|\\s)`).test(ocrNormClean)) {
+                    indiceNombreUsado = 0;
+                } else if (
+                    palabrasPlenas.length >= 3
+                    && new RegExp(`(?:^|\\s)${escapeReg(primerNombre[0])}\\s+${escapeReg(palabrasPlenas[1])}(?:$|\\s)`).test(ocrNormClean)
+                ) {
+                    // Caso donde el primer nombre aparece como inicial y el segundo nombre completo (ej. "M Fernanda Lopez")
+                    indiceNombreUsado = 1;
+                }
 
-                        nombreCoincide = listaChequeo.some(apellido => {
-                            const prefijo = apellido.slice(0, Math.min(3, apellido.length));
-                            return new RegExp(`(?:^|\\s)${escapeReg(prefijo)}[a-z0-9]*`).test(ocrNormClean);
-                        });
+                if (indiceNombreUsado !== -1) {
+                    const restantes = palabrasPlenas.filter((_, idx) => idx !== indiceNombreUsado);
+                    // Coincidencia de al menos 3 letras iniciales del apellido (ignorando iniciales de 1 letra como "A" o "M")
+                    nombreCoincide = restantes.some(palabra => {
+                        const prefijo = palabra.slice(0, Math.min(3, palabra.length));
+                        const regPref = new RegExp(`(?:^|\\s)${escapeReg(prefijo)}[a-z0-9]*`);
+                        return regPref.test(ocrSinIniciales) || regPref.test(ocrNormClean);
+                    });
+
+                    // Respaldo cuando el titular tiene 2 palabras (ej. "Josue Alberto" o apellido abreviado "Josue J.") y la captura abrevia la segunda a su inicial exacta inmediatamente después del nombre
+                    if (!nombreCoincide && palabrasPlenas.length === 2 && indiceNombreUsado === 0) {
+                        const inicialSegunda = palabrasPlenas[1][0];
+                        nombreCoincide = new RegExp(`(?:^|\\s)${escapeReg(primerNombre)}\\s+${escapeReg(inicialSegunda)}(?:$|\\s)`).test(ocrNormClean);
                     }
+                }
+            } else if (palabrasPlenas.length === 1 && palabrasRaw.length >= 2) {
+                // Titular configurado con inicial + apellido (ej. "J. Jaramillo" vs captura "Josue A Jaramillo M")
+                const palabraPlena = palabrasPlenas[0];
+                const prefijoPlena = palabraPlena.slice(0, Math.min(3, palabraPlena.length));
+                if (palabrasRaw[0].length === 1 && palabrasRaw[0] !== palabraPlena) {
+                    const ini = palabrasRaw[0];
+                    nombreCoincide = new RegExp(`(?:^|\\s)${escapeReg(ini)}[a-z0-9]*\\s+(?:[a-z]\\s+)*${escapeReg(prefijoPlena)}[a-z0-9]*`).test(ocrNormClean);
+                } else {
+                    const iniFin = palabrasRaw[palabrasRaw.length - 1];
+                    nombreCoincide = new RegExp(`(?:^|\\s)${escapeReg(palabraPlena)}\\s+${escapeReg(iniFin)}[a-z0-9]*`).test(ocrNormClean);
                 }
             }
         }
@@ -1048,10 +1174,10 @@ function calcularBandaMontoDesdeLineas(w, h, ocrLines) {
 
     if (validLines.length === 0) return defaultBand;
 
-    const regexHeaderTop = /(?:yapeaste|yapeo\s+exitoso|plineaste|plineo|enviaste|pago\s+exitoso|transferencia\s+exitosa|constancia\s+de\s+pago|jose\s+quinones|quinones)/i;
-    const regexBottomMeta = /(?:(?:\d{1,2}\s*(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic))|(?:\d{1,2}[\/\-]){2}20\d{2}|\d{1,2}\s*:\s*\d{2}\s*(?:a|p)\.?\s*m|c[o0]d(?:igo|\.?)\s+de\s+seguridad|\bdestino\b|\borigen\b|operaci[o06e]n|\bcelular\b|\bmensaje\b)/i;
-    const regexTitular = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ*]{1,22}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ*.]{1,22}){1,3}$/;
-    const regexPalabrasNoTitular = /\b(yape|yapeaste|plin|plineaste|plineo|destino|origen|operacion|celular|comision|enviaste|exitoso|pago|quinones|codigo|seguridad|datos|transaccion)\b/i;
+    const regexHeaderTop = /(?:yapeaste|yapeo\s+exitoso|plineaste|plineo(?:\s+exitoso)?|enviaste|pago\s+exitoso|transferencia\s+exitosa|constancia\s+de\s+pago|jose\s+quinones|quinones)/i;
+    const regexBottomMeta = /(?:(?:\d{1,2}\s*(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic))|(?:\d{1,2}[\/\-]){2}20\d{2}|\d{1,2}\s*:\s*\d{2}\s*(?:a|p)\.?\s*m|c[o0]d(?:igo|\.?)\s+de\s+seguridad|\bdestino\b|\benviado\s+a\b|\borigen\b|operaci[o06e]n|\bcelular\b|\bmensaje\b)/i;
+    const regexTitular = /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ*.]{0,22}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ*.]{1,22}){1,5}$/;
+    const regexPalabrasNoTitular = /\b(yape|yapeaste|plin|plineaste|plineo|destino|origen|operacion|celular|comision|enviaste|enviado|exitoso|pago|quinones|codigo|seguridad|datos|transaccion|interbank)\b/i;
 
     let topY = null;
     for (const ln of validLines) {
